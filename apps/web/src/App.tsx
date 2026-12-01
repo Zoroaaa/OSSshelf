@@ -23,6 +23,7 @@ import {
   LazyResetPassword,
   LazyDashboard,
   LazyFiles,
+  LazyMediaLibrary,
   LazyShares,
   LazySettings,
   LazyTrash,
@@ -81,6 +82,10 @@ function App() {
     const path = location.pathname;
     const titleMap: Array<[RegExp, string]> = [
       [/^\/files/, '文件'],
+      [/^\/photos/, '相册'],
+      [/^\/videos/, '视频'],
+      [/^\/audio/, '音频'],
+      [/^\/documents/, '文档'],
       [/^\/starred/, '收藏'],
       [/^\/tags/, '标签'],
       [/^\/trash/, '回收站'],
@@ -215,6 +220,38 @@ function App() {
             element={
               <LazyWrapper>
                 <LazyFiles />
+              </LazyWrapper>
+            }
+          />
+          <Route
+            path="/photos"
+            element={
+              <LazyWrapper>
+                <LazyMediaLibrary category="image" />
+              </LazyWrapper>
+            }
+          />
+          <Route
+            path="/videos"
+            element={
+              <LazyWrapper>
+                <LazyMediaLibrary category="video" />
+              </LazyWrapper>
+            }
+          />
+          <Route
+            path="/audio"
+            element={
+              <LazyWrapper>
+                <LazyMediaLibrary category="audio" />
+              </LazyWrapper>
+            }
+          />
+          <Route
+            path="/documents"
+            element={
+              <LazyWrapper>
+                <LazyMediaLibrary category="document" />
               </LazyWrapper>
             }
           />

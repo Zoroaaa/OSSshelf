@@ -35,9 +35,9 @@ interface UseFolderUploadOptions {
   teamId?: string | null;
   onFileStart?: (name: string, key: string) => void;
   onFileProgress?: (key: string, progress: number) => void;
-  onFileDone?: (key: string) => void;
+  onFileDone?: (key: string, deduped?: boolean) => void;
   onFileError?: (key: string, error: any) => void;
-  onAllDone?: (stats?: { uploaded: number; failed: number }) => void;
+  onAllDone?: (stats?: { uploaded: number; failed: number; deduped?: number }) => void;
 }
 
 export function useFolderUpload({
@@ -127,6 +127,7 @@ export function useFolderUpload({
 
       let uploadedCount = 0;
       let failedCount = 0;
+      let dedupedCount = 0;
 
       await runWithConcurrency(filesWithPaths, UPLOAD_CONCURRENCY, async ({ file, relativePath }) => {
         const parts = relativePath.split('/');
@@ -145,7 +146,7 @@ export function useFolderUpload({
         }
 
         try {
-          await presignUpload({
+          const result = await presignUpload({
             file,
             parentId,
             bucketId,
@@ -153,7 +154,8 @@ export function useFolderUpload({
             onProgress: (progress) => onFileProgress?.(key, progress),
           });
           uploadedCount++;
-          onFileDone?.(key);
+          if (result.deduped) dedupedCount++;
+          onFileDone?.(key, result.deduped);
         } catch (e: any) {
           failedCount++;
           onFileError?.(key, e);
@@ -162,7 +164,7 @@ export function useFolderUpload({
 
       queryClient.invalidateQueries({ queryKey: ['files'] });
       queryClient.invalidateQueries({ queryKey: ['stats'] });
-      onAllDone?.({ uploaded: uploadedCount, failed: failedCount });
+      onAllDone?.({ uploaded: uploadedCount, failed: failedCount, deduped: dedupedCount });
     },
     [
       currentFolderId,
@@ -258,14 +260,14 @@ export function useFolderUpload({
         }
 
         try {
-          await presignUpload({
+          const result = await presignUpload({
             file,
             parentId,
             bucketId,
             teamId,
             onProgress: (progress) => onFileProgress?.(key, progress),
           });
-          onFileDone?.(key);
+          onFileDone?.(key, result.deduped);
         } catch (e) {
           onFileError?.(key, e);
         }

@@ -799,6 +799,7 @@ app.post('/complete', async (c) => {
 
       let finalName: string;
       let path: string;
+      let deduped = false;
       const existingFile = await db.select().from(files).where(eq(files.id, fileId)).get();
       if (existingFile) {
         // 幂等重试：沿用已落库的名称/路径，不要重新解析出带后缀的新名字
@@ -815,6 +816,7 @@ app.post('/complete', async (c) => {
             isDedupHit = true;
           }
         }
+        deduped = isDedupHit;
         // ─────────────────────────────────────────────────────────────────
 
         const inserted = await insertFileWithUniqueName(db, {
@@ -895,6 +897,7 @@ app.post('/complete', async (c) => {
           mimeType: task.mimeType,
           path,
           bucketId: task.bucketId,
+          deduped,
           createdAt: now,
         },
       });
@@ -933,6 +936,7 @@ app.post('/complete', async (c) => {
 
       let finalName: string;
       let path: string;
+      let deduped = false;
       // 检查是否已写入（幂等）
       const existingFile = await db.select().from(files).where(eq(files.id, fileId)).get();
       if (existingFile) {
@@ -949,6 +953,7 @@ app.post('/complete', async (c) => {
             isDedupHit = true;
           }
         }
+        deduped = isDedupHit;
         // ─────────────────────────────────────────────────────────────────
 
         const inserted = await insertFileWithUniqueName(db, {
@@ -1030,6 +1035,7 @@ app.post('/complete', async (c) => {
           mimeType: task.mimeType,
           path,
           bucketId: task.bucketId,
+          deduped,
           createdAt: now,
         },
       });
@@ -1061,6 +1067,7 @@ app.post('/complete', async (c) => {
     // ── CoW 去重：使用前端上报的 SHA-256 hash ─────────────────────────────
     let finalR2Key = task.r2Key;
     let finalRefCount = 1;
+    let deduped = false;
     if (hash && task.bucketId) {
       const dedupResult = await checkAndClaimDedup(db, hash, task.bucketId, userId);
       if (dedupResult.isDuplicate && dedupResult.existingR2Key) {
@@ -1073,6 +1080,7 @@ app.post('/complete', async (c) => {
           reason: 'dedup-redundant-upload',
         });
         finalR2Key = dedupResult.existingR2Key;
+        deduped = true;
         // 去重命中时 ref_count 已在 checkAndClaimDedup 内递增，新记录从 1 开始
         finalRefCount = 1;
       }
@@ -1142,6 +1150,7 @@ app.post('/complete', async (c) => {
         mimeType: task.mimeType,
         path,
         bucketId: task.bucketId,
+        deduped,
         createdAt: now,
       },
     });

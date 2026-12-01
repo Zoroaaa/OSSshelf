@@ -66,6 +66,8 @@ export interface UploadedFile {
   path: string;
   bucketId: string | null;
   createdAt: string;
+  /** 命中去重（秒传）：服务端已存在相同哈希文件，本次未重复占用存储 */
+  deduped?: boolean;
 }
 
 export type FileType = 'file' | 'folder';

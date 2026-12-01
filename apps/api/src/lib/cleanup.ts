@@ -15,6 +15,7 @@ import {
   getDb,
   files,
   shares,
+  shareAccessLogs,
   uploadTasks,
   loginAttempts,
   userDevices,
@@ -454,7 +455,9 @@ export async function runSessionCleanup(
   };
 }
 
-export async function runShareCleanup(db: ReturnType<typeof getDb>): Promise<{ sharesCleaned: number }> {
+export async function runShareCleanup(
+  db: ReturnType<typeof getDb>
+): Promise<{ sharesCleaned: number; accessLogsCleaned: number }> {
   const now = new Date().toISOString();
 
   const expiredShares = await db
@@ -462,9 +465,19 @@ export async function runShareCleanup(db: ReturnType<typeof getDb>): Promise<{ s
     .where(and(isNotNull(shares.expiresAt), lt(shares.expiresAt, now)))
     .returning({ id: shares.id });
 
-  logger.info('CLEANUP', `分享清理完成: ${expiredShares.length} 条过期分享`);
+  // 访问明细只服务近 7 日趋势，保留 90 天足够；避免明细无限增长。
+  const logThreshold = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  const oldLogs = await db
+    .delete(shareAccessLogs)
+    .where(lt(shareAccessLogs.createdAt, logThreshold))
+    .returning({ id: shareAccessLogs.id });
 
-  return { sharesCleaned: expiredShares.length };
+  logger.info(
+    'CLEANUP',
+    `分享清理完成: ${expiredShares.length} 条过期分享，${oldLogs.length} 条访问明细`
+  );
+
+  return { sharesCleaned: expiredShares.length, accessLogsCleaned: oldLogs.length };
 }
 
 export async function runAuditLogCleanup(db: ReturnType<typeof getDb>, env: Env): Promise<{ cleaned: number }> {

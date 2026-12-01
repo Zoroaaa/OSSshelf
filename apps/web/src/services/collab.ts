@@ -75,6 +75,25 @@ export interface UploadLinkInfo {
   uploadCount: number;
 }
 
+/** 分享访问统计（所有者可见） */
+export interface ShareAccessStats {
+  id: string;
+  isUploadLink: boolean;
+  viewCount: number;
+  downloadCount: number;
+  uploadCount: number;
+  lastAccessedAt: string | null;
+  createdAt: string;
+  daily: Array<{ date: string; views: number; downloads: number; uploads: number }>;
+  recent: Array<{
+    id: string;
+    action: 'view' | 'download' | 'upload' | string;
+    ipAddress: string | null;
+    userAgent: string | null;
+    createdAt: string;
+  }>;
+}
+
 /** 创建上传链接的参数 */
 export interface CreateUploadLinkParams {
   folderId: string;
@@ -92,6 +111,8 @@ export interface CreateUploadLinkParams {
 export const shareApi = {
   create: (params: ShareCreateParams) => api.post<ApiResponse<Share>>('/api/share', params),
   list: () => api.get<ApiResponse<any[]>>('/api/share'),
+  /** 分享访问统计（仅所有者）：浏览/下载/上传次数 + 近 7 日趋势 + 最近访问 */
+  stats: (id: string) => api.get<ApiResponse<ShareAccessStats>>(`/api/share/${id}/stats`),
   delete: (id: string) => api.delete<ApiResponse<{ message: string }>>(`/api/share/${id}`),
   get: (id: string, password?: string) =>
     api.post<ApiResponse<ShareInfo>>(`/api/share/${id}`, password ? { password } : {}),
@@ -280,6 +301,14 @@ export const permissionsApi = {
   getUserTags: () => api.get<ApiResponse<FileTag[]>>('/api/permissions/tags/user'),
   getBatchFileTags: (fileIds: string[]) =>
     api.post<ApiResponse<Record<string, FileTag[]>>>('/api/permissions/tags/batch', { fileIds }),
+  batchAddTags: (data: { fileIds: string[]; tags: Array<{ name: string; color?: string }> }) =>
+    api.post<
+      ApiResponse<{ succeeded: number; failed: number; errors: Array<{ fileId: string; error: string }>; added: number }>
+    >('/api/permissions/tags/batch-add', data),
+  batchRemoveTags: (data: { fileIds: string[]; tagNames: string[] }) =>
+    api.post<
+      ApiResponse<{ succeeded: number; failed: number; errors: Array<{ fileId: string; error: string }>; removed: number }>
+    >('/api/permissions/tags/batch-remove', data),
   getTagStats: () => api.get<ApiResponse<Array<{ name: string; count: number }>>>('/api/permissions/tags/stats'),
   renameTag: (data: { oldName: string; newName: string }) =>
     api.put<ApiResponse<{ message: string }>>('/api/permissions/tags/rename', data),

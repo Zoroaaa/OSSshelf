@@ -7,7 +7,7 @@
  * - 批量下载后端单次上限 100，超限在此拦截并提示，避免直接 400。
  */
 
-import { CheckCircle2, Download, Trash2, Wand2, X } from 'lucide-react';
+import { CheckCircle2, Download, ListOrdered, ShieldCheck, Tag, Trash2, Wand2, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/useToast';
 import { aiApi } from '@/services/api';
@@ -23,6 +23,9 @@ interface FilesSelectionBarProps {
   onClear: () => void;
   onBatchDelete: () => void;
   onBatchZip: () => void;
+  onBatchTag: () => void;
+  onBatchPermission: () => void;
+  onBatchRename: () => void;
   onAiProcessed: () => void;
 }
 
@@ -35,6 +38,9 @@ export function FilesSelectionBar({
   onClear,
   onBatchDelete,
   onBatchZip,
+  onBatchTag,
+  onBatchPermission,
+  onBatchRename,
   onAiProcessed,
 }: FilesSelectionBarProps) {
   const { toast } = useToast();
@@ -92,6 +98,30 @@ export function FilesSelectionBar({
     onBatchZip();
   };
 
+  const handleBatchPermission = () => {
+    if (selectedIds.length > 50) {
+      toast({ title: '批量授权最多 50 个文件', description: '请减少选择后重试', variant: 'destructive' });
+      return;
+    }
+    onBatchPermission();
+  };
+
+  const handleBatchTag = () => {
+    if (selectedIds.length > 100) {
+      toast({ title: '批量打标签最多 100 个文件', description: '请减少选择后重试', variant: 'destructive' });
+      return;
+    }
+    onBatchTag();
+  };
+
+  const handleBatchRename = () => {
+    if (selectedIds.length > 100) {
+      toast({ title: '批量重命名最多 100 个文件', description: '请减少选择后重试', variant: 'destructive' });
+      return;
+    }
+    onBatchRename();
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 bg-primary/10 border border-primary/20 rounded-lg text-sm sm:gap-3 sm:px-4">
       <CheckCircle2 className="h-4 w-4 text-primary" />
@@ -107,6 +137,18 @@ export function FilesSelectionBar({
       <Button variant="outline" size="sm" onClick={handleAiProcess}>
         <Wand2 className="h-3.5 w-3.5 mr-1" />
         AI处理
+      </Button>
+      <Button variant="outline" size="sm" onClick={handleBatchTag}>
+        <Tag className="h-3.5 w-3.5 mr-1" />
+        打标签
+      </Button>
+      <Button variant="outline" size="sm" onClick={handleBatchPermission}>
+        <ShieldCheck className="h-3.5 w-3.5 mr-1" />
+        授权
+      </Button>
+      <Button variant="outline" size="sm" onClick={handleBatchRename}>
+        <ListOrdered className="h-3.5 w-3.5 mr-1" />
+        规则重命名
       </Button>
       <Button variant="outline" size="sm" onClick={handleBatchZip} disabled={isZipPending}>
         <Download className="h-3.5 w-3.5 mr-1" />

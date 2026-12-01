@@ -451,7 +451,7 @@ export default function Tags() {
             {tagFiles.length > 0 && !filesLoading && (
               <div
                 className={cn(
-                  'flex items-center gap-3 p-3 rounded-lg border transition-colors',
+                  'flex flex-wrap items-center gap-2 sm:gap-3 p-3 rounded-lg border transition-colors',
                   hasSelection ? 'bg-primary/5 border-primary/20' : 'bg-muted/30 border-transparent'
                 )}
               >

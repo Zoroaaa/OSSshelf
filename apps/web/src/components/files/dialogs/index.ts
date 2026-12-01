@@ -11,3 +11,5 @@ export { RenameDialog } from './RenameDialog';
 export { FolderPickerDialog, type FolderPickerMode, type FolderSelection } from './FolderPickerDialog';
 export { MigrateBucketDialog } from './MigrateBucketDialog';
 export { FileDetailPanel } from './FileDetailPanel';
+export { BatchTagDialog } from './BatchTagDialog';
+export { BatchRenameRulesDialog } from './BatchRenameRulesDialog';

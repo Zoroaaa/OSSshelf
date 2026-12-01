@@ -173,3 +173,59 @@ describe('标签重命名与删除', () => {
     expect(sqlite.prepare(`SELECT id FROM file_tags`).all()).toEqual([]);
   });
 });
+
+describe('批量打标签', () => {
+  const batchAdd = (fileIds: string[], tags: Array<{ name: string }>) =>
+    call('/tags/batch-add', { method: 'POST', body: JSON.stringify({ fileIds, tags }) });
+  const batchRemove = (fileIds: string[], tagNames: string[]) =>
+    call('/tags/batch-remove', { method: 'POST', body: JSON.stringify({ fileIds, tagNames }) });
+
+  it('给多个文件添加同一标签，并补建标签定义', async () => {
+    addFile('f1');
+    addFile('f2');
+    const res = await batchAdd(['f1', 'f2'], [{ name: '项目A' }]);
+    expect(res.status).toBe(200);
+    expect((res.body.data as { added: number }).added).toBe(2);
+
+    // 标签定义进入标签库，统计按文件数计
+    expect((await userTags()).map((t) => t.name)).toContain('项目A');
+    expect(await tagStats()).toEqual([{ name: '项目A', count: 2 }]);
+  });
+
+  it('重复添加不产生重复关联', async () => {
+    addFile('f1');
+    await batchAdd(['f1'], [{ name: '重复' }]);
+    const again = await batchAdd(['f1'], [{ name: '重复' }]);
+    expect((again.body.data as { added: number }).added).toBe(0);
+    expect(await tagStats()).toEqual([{ name: '重复', count: 1 }]);
+  });
+
+  it('批量移除只影响指定文件，标签定义保留', async () => {
+    addFile('f1');
+    addFile('f2');
+    await batchAdd(['f1', 'f2'], [{ name: '待移除' }]);
+
+    const removed = await batchRemove(['f2'], ['待移除']);
+    expect(removed.status).toBe(200);
+    expect((removed.body.data as { removed: number }).removed).toBe(1);
+    expect(await tagStats()).toEqual([{ name: '待移除', count: 1 }]);
+    expect((await userTags()).map((t) => t.name)).toContain('待移除');
+  });
+
+  it('无写权限的文件被跳过并计入失败', async () => {
+    addFile('f1');
+    run(
+      `INSERT INTO users (id, email, password_hash, created_at, updated_at)
+       VALUES ('u2','u2@t.dev','x','${NOW}','${NOW}')`
+    );
+    run(
+      `INSERT INTO files (id, user_id, name, path, r2_key, created_at, updated_at)
+       VALUES ('other', 'u2', 'other.txt', '/other.txt', 'k-other', '${NOW}', '${NOW}')`
+    );
+    const res = await batchAdd(['f1', 'other'], [{ name: '混合' }]);
+    const data = res.body.data as { succeeded: number; failed: number; added: number };
+    expect(data.succeeded).toBe(1);
+    expect(data.failed).toBe(1);
+    expect(data.added).toBe(1);
+  });
+});

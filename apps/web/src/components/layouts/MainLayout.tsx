@@ -46,6 +46,10 @@ import {
   Cpu,
   Tag,
   Users,
+  Images,
+  Video,
+  Music,
+  FileText,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { cn } from '@/utils';
@@ -54,6 +58,10 @@ import { KeyboardShortcutsDialog } from '@/components/ui/KeyboardShortcutsDialog
 const baseNavItems = [
   { path: '/', label: '概览', icon: LayoutDashboard, exact: true },
   { path: '/files', label: '文件', icon: FolderOpen, exact: false },
+  { path: '/photos', label: '相册', icon: Images, exact: false },
+  { path: '/videos', label: '视频', icon: Video, exact: false },
+  { path: '/audio', label: '音频', icon: Music, exact: false },
+  { path: '/documents', label: '文档', icon: FileText, exact: false },
   { path: '/starred', label: '收藏', icon: Star, exact: false },
   { path: '/tags', label: '标签', icon: Tag, exact: false },
   { path: '/shares', label: '分享', icon: Share2, exact: false },

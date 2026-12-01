@@ -33,9 +33,9 @@ import { useFileKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useFolderUpload } from '@/hooks/useFolderUpload';
 import { BreadcrumbNav, type BreadcrumbItem } from '@/components/ui/BreadcrumbNav';
 import { FilePreview } from '@/components/files/FilePreview';
-import { RenameDialog } from '@/components/files/dialogs';
+import { RenameDialog, BatchTagDialog, BatchRenameRulesDialog } from '@/components/files/dialogs';
 import { FileTagsManager } from '@/components/files/tags';
-import { FilePermissionManager } from '@/components/files/permissions';
+import { FilePermissionManager, FilePermissionsDialog } from '@/components/files/permissions';
 import { FolderSettings } from '@/components/files/FolderSettings';
 import { useToast } from '@/components/ui/useToast';
 import { Button } from '@/components/ui/Button';
@@ -60,6 +60,7 @@ import { useFileHandlers } from '@/hooks/useFileHandlers';
 import { LocalFilePreviewDialog } from '@/components/files/LocalFilePreviewDialog';
 import { MobileFilesToolbar, MobileSearchPanel } from '@/components/files/MobileFilesToolbar';
 import { FilesDesktopToolbar } from '@/components/files/FilesDesktopToolbar';
+import { AiOrganizeDialog } from '@/components/ai/organize/AiOrganizeDialog';
 import { FilesSelectionBar } from '@/components/files/FilesSelectionBar';
 import { FilesUploadProgress } from '@/components/files/FilesUploadProgress';
 import { OfflineQueueButton } from '@/components/files/OfflineQueueButton';
@@ -146,6 +147,7 @@ export default function Files() {
   const [uploadLinkFolder, setUploadLinkFolder] = useState<{ id: string; name: string } | null>(null);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [showMigrateDialog, setShowMigrateDialog] = useState(false);
+  const [showAiOrganize, setShowAiOrganize] = useState(false);
   const [shareFileItem, setShareFileItem] = useState<{ id: string; isFolder: boolean } | null>(null);
   const [directLinkFile, setDirectLinkFile] = useState<{ id: string; name: string } | null>(null);
 
@@ -435,7 +437,7 @@ export default function Files() {
       }
       setUploadProgresses((p) => ({ ...p, [key]: 0 }));
       try {
-        await presignUpload({
+        const result = await presignUpload({
           file,
           parentId: folderId || null,
           bucketId: bucket?.id ?? null,
@@ -450,7 +452,11 @@ export default function Files() {
           queryClient.invalidateQueries({ queryKey: ['files'] });
           queryClient.invalidateQueries({ queryKey: ['stats'] });
         }
-        toast({ title: '上传成功' });
+        if (result.deduped) {
+          toast({ title: '秒传成功', description: '服务器已有相同文件，未重复占用存储' });
+        } else {
+          toast({ title: '上传成功' });
+        }
         return true;
       } catch (e: any) {
         setUploadProgresses((p) => {
@@ -526,12 +532,13 @@ export default function Files() {
     },
     onAllDone: (stats) => {
       if (stats) {
+        const dedupedText = stats.deduped ? `，其中 ${stats.deduped} 个秒传` : '';
         if (stats.failed === 0) {
-          toast({ title: '文件夹上传完成', description: `成功上传 ${stats.uploaded} 个文件` });
+          toast({ title: '文件夹上传完成', description: `成功上传 ${stats.uploaded} 个文件${dedupedText}` });
         } else {
           toast({
             title: '文件夹上传完成（部分失败）',
-            description: `成功 ${stats.uploaded} 个，失败 ${stats.failed} 个`,
+            description: `成功 ${stats.uploaded} 个${dedupedText}，失败 ${stats.failed} 个`,
             variant: 'destructive',
           });
         }
@@ -800,6 +807,9 @@ export default function Files() {
 
   // ── 文件详情面板状态（功能4）──────────────────────────────────────
   const [detailFile, setDetailFile] = useState<FileItem | null>(null);
+  const [batchTagOpen, setBatchTagOpen] = useState(false);
+  const [batchPermissionOpen, setBatchPermissionOpen] = useState(false);
+  const [batchRenameOpen, setBatchRenameOpen] = useState(false);
 
   // ── 换桶对话框状态（功能5）────────────────────────────────────────
   const [migrateBucketFile, setMigrateBucketFile] = useState<FileItem | null>(null);
@@ -1092,6 +1102,7 @@ export default function Files() {
           onNewFolder={() => setShowNewFolderDialog(true)}
           onUpload={() => fileInputRef.current?.click()}
           onUploadFolder={() => folderInputRef.current?.click()}
+          onAiOrganize={() => setShowAiOrganize(true)}
         />
 
         <FilesDesktopToolbar
@@ -1113,8 +1124,17 @@ export default function Files() {
           onUploadFiles={handleUploadFilesInput}
           onUploadFolder={handleFolderInputChange}
           onNavigateAiChat={() => navigate("/ai-chat?folderId=" + folderId)}
+          onAiOrganize={() => setShowAiOrganize(true)}
           onClearHistory={handleClearSearchHistory}
           onDeleteHistoryItem={handleDeleteSearchHistoryItem}
+        />
+
+        <AiOrganizeDialog
+          open={showAiOrganize}
+          onClose={() => setShowAiOrganize(false)}
+          folderId={folderId ?? null}
+          folderName={currentFolderInfo?.name}
+          onApplied={() => refetch()}
         />
       </div>
 
@@ -1128,7 +1148,36 @@ export default function Files() {
           onClear={clearSelection}
           onBatchDelete={handleBatchDelete}
           onBatchZip={() => batchZipMutation.mutate({ fileIds: selectedFiles })}
+          onBatchTag={() => setBatchTagOpen(true)}
+          onBatchPermission={() => setBatchPermissionOpen(true)}
+          onBatchRename={() => setBatchRenameOpen(true)}
           onAiProcessed={clearSelection}
+        />
+      )}
+
+      {batchTagOpen && (
+        <BatchTagDialog
+          fileIds={selectedFiles}
+          onClose={() => setBatchTagOpen(false)}
+          onDone={clearSelection}
+        />
+      )}
+
+      {batchPermissionOpen && selectedFiles.length > 0 && (
+        <FilePermissionsDialog
+          fileId={selectedFiles[0] ?? ''}
+          fileName={selectedFileItems[0]?.name ?? ''}
+          isFolder={false}
+          fileIds={selectedFiles}
+          onClose={() => setBatchPermissionOpen(false)}
+        />
+      )}
+
+      {batchRenameOpen && (
+        <BatchRenameRulesDialog
+          items={selectedFileItems}
+          onClose={() => setBatchRenameOpen(false)}
+          onDone={clearSelection}
         />
       )}
 

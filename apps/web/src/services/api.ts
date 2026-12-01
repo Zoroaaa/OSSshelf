@@ -75,6 +75,7 @@ export type {
   SharePreviewInfo,
   UploadLinkInfo,
   CreateUploadLinkParams,
+  ShareAccessStats,
   GlobalPermission,
   ResolvedPermission,
   SearchableUser,

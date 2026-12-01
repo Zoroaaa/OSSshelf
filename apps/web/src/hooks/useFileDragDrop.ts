@@ -35,13 +35,17 @@ export function useFileDragDrop({ folderId, setUploadProgresses, bucketId, teamI
     teamId,
     onFileStart: (name, key) => setUploadProgresses((p) => ({ ...p, [key]: 0 })),
     onFileProgress: (key, progress) => setUploadProgresses((p) => ({ ...p, [key]: progress })),
-    onFileDone: (key) => {
+    onFileDone: (key, deduped) => {
       setUploadProgresses((p) => {
         const n = { ...p };
         delete n[key];
         return n;
       });
-      toast({ title: '上传成功' });
+      toast(
+        deduped
+          ? { title: '秒传成功', description: '服务器已有相同文件，未重复占用存储' }
+          : { title: '上传成功' }
+      );
     },
     onFileError: (key, e: any) => {
       setUploadProgresses((p) => {

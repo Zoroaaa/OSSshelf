@@ -9,7 +9,7 @@
  */
 
 import { FolderInput, FolderPlus, Search, SlidersHorizontal, RefreshCw, History } from 'lucide-react';
-import { FilePlus, X, Upload, CheckSquare, Tag, SortAsc, SortDesc, Grid, List, Sparkles, MessageSquare } from 'lucide-react';
+import { FilePlus, X, Upload, CheckSquare, Tag, SortAsc, SortDesc, Grid, List, Sparkles, MessageSquare, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils';
 import type { ViewMode, SortField, SortOrder } from '@/stores/files';
@@ -36,6 +36,7 @@ interface FilesDesktopToolbarProps {
   onUploadFiles: (files: File[]) => void;
   onUploadFolder: (files: FileList) => void;
   onNavigateAiChat: () => void;
+  onAiOrganize?: () => void;
   onClearHistory: () => void;
   onDeleteHistoryItem: (id: string) => void;
 }
@@ -64,6 +65,7 @@ export function FilesDesktopToolbar({
   onUploadFiles,
   onUploadFolder,
   onNavigateAiChat,
+  onAiOrganize,
   onClearHistory,
   onDeleteHistoryItem,
 }: FilesDesktopToolbarProps) {
@@ -367,6 +369,19 @@ export function FilesDesktopToolbar({
         <FolderPlus className="h-4 w-4 mr-1.5" />
         新建文件夹
       </Button>
+
+      {onAiOrganize && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onAiOrganize}
+          className="hidden sm:flex"
+          title="AI 整理当前文件夹：先生成预览，确认后移动，可撤销"
+        >
+          <Wand2 className="h-4 w-4 mr-1.5" />
+          AI 整理
+        </Button>
+      )}
 
       {aiConfigured && folderId && (
         <Button

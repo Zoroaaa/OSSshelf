@@ -475,7 +475,7 @@ function BucketCard({
       </div>
 
       {/* Stats bar */}
-      <div className="px-4 pb-3 flex items-center gap-4 text-xs text-muted-foreground">
+      <div className="px-4 pb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1">
           <Database className="h-3.5 w-3.5" />
           {formatBytes(bucket.storageUsed)}

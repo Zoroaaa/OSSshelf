@@ -32,6 +32,11 @@ import {
   BarChart3,
   Cpu,
   Tag,
+  Users,
+  Images,
+  Video,
+  Music,
+  FileText,
 } from 'lucide-react';
 import { cn } from '@/utils';
 import { useFileStore } from '@/stores/files';
@@ -40,11 +45,13 @@ import { filesApi } from '@/services/api';
 import { useState, useEffect } from 'react';
 import { StorageBar } from '@/components/files/StorageBar';
 
+// 底部只保留 5 个高频入口（含“更多”）。团队是协作主入口，替换原“下载”；
+// 下载仍可在“更多”抽屉中进入，避免功能丢失。
 const NAV_ITEMS = [
   { path: '/', label: '概览', icon: LayoutDashboard, exact: true },
   { path: '/files', label: '文件', icon: FolderOpen, exact: false },
   { path: '/starred', label: '收藏', icon: Star, exact: false },
-  { path: '/downloads', label: '下载', icon: Download, exact: false },
+  { path: '/teams', label: '团队', icon: Users, exact: false },
 ];
 
 const QUICK_ACTIONS = [
@@ -52,12 +59,22 @@ const QUICK_ACTIONS = [
   { path: '/tags', label: '标签', icon: Tag },
   { path: '/shares', label: '分享', icon: Share2 },
   { path: '/tasks', label: '上传任务', icon: Upload },
+  { path: '/downloads', label: '离线下载', icon: Download },
   { path: '/analytics', label: '存储分析', icon: BarChart3 },
   { path: '/trash', label: '回收站', icon: Trash2, showBadge: true },
   { path: '/buckets', label: '存储桶', icon: Database },
   { path: '/permissions', label: '权限管理', icon: ShieldCheck },
   { path: '/ai-settings', label: 'AI 配置', icon: Cpu },
   { path: '/settings', label: '设置', icon: Settings },
+];
+
+// 媒体库四入口在移动端抽屉中以宫格呈现：底部导航只有 5 个位置，
+// 放不下四个类型入口，抽屉宫格保证每个入口都在一次点击内可达。
+const MEDIA_ITEMS = [
+  { path: '/photos', label: '相册', icon: Images },
+  { path: '/videos', label: '视频', icon: Video },
+  { path: '/audio', label: '音频', icon: Music },
+  { path: '/documents', label: '文档', icon: FileText },
 ];
 
 interface MobileBottomNavProps {
@@ -181,6 +198,26 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
                     <span>存储空间</span>
                   </div>
                   <StorageBar used={user?.storageUsed || 0} quota={user?.storageQuota || 0} />
+                </div>
+              </div>
+
+              <div className="px-4 pb-4">
+                <p className="text-xs text-muted-foreground px-1 mb-2">媒体库</p>
+                <div className="grid grid-cols-4 gap-2">
+                  {MEDIA_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.path}
+                        to={item.path}
+                        onClick={() => setShowDrawer(false)}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-xl bg-muted/40 py-3 active:bg-accent transition-colors"
+                      >
+                        <Icon className="h-5 w-5 text-primary" />
+                        <span className="text-[11px]">{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
                 </div>
               </div>
 

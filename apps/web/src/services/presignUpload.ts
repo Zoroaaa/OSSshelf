@@ -734,6 +734,7 @@ async function telegramProxyUpload({
     path: string;
     bucketId: string;
     createdAt: string;
+    deduped?: boolean;
   }>('/api/tasks/complete', {
     taskId,
     parts: [],
@@ -748,6 +749,7 @@ async function telegramProxyUpload({
     path: completeRes.path || '',
     bucketId: completeRes.bucketId || '',
     createdAt: completeRes.createdAt || new Date().toISOString(),
+    deduped: completeRes.deduped,
   };
 }
 

@@ -328,8 +328,9 @@ export function StorageAuditTab() {
                 <span className="text-sm text-muted-foreground">正在解析文件夹路径...</span>
               </div>
             ) : (
-              <div className="rounded-lg border border-red-200/40 overflow-hidden">
-                <table className="w-full text-xs">
+              /* 四列表格在 375px 下会挤压文件名/路径，允许横向滚动而非折行 */
+              <div className="rounded-lg border border-red-200/40 overflow-x-auto">
+                <table className="w-full min-w-[640px] text-xs">
                   <thead>
                     <tr className="bg-red-100/50 dark:bg-red-900/10 border-b border-border">
                       <th className="px-3 py-2 text-left font-medium text-muted-foreground w-[35%]">文件名</th>

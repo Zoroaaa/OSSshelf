@@ -33,6 +33,7 @@ vi.mock('./LazyComponents', () => {
     LazyResetPassword: Stub,
     LazyDashboard: Stub,
     LazyFiles: Stub,
+    LazyMediaLibrary: Stub,
     LazyShares: Stub,
     LazySettings: Stub,
     LazyTrash: Stub,

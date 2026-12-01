@@ -30,6 +30,14 @@ export interface AiTaskMessage {
 export interface Env {
   DB: D1Database;
   FILES?: R2Bucket;
+  /** Cloudflare Images 绑定（可选）：存在时缩略图接口会真正缩放，否则回退原图 */
+  IMAGES?: {
+    input(stream: ReadableStream): {
+      transform(options: { width?: number; height?: number; fit?: 'scale-down' | 'contain' | 'cover' | 'crop' }): {
+        output(options?: { format?: string; quality?: number }): Promise<Response>;
+      };
+    };
+  };
   KV: KVNamespace;
   AI?: Ai;
   VECTORIZE?: VectorizeIndex;

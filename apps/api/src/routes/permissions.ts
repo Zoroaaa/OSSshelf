@@ -656,6 +656,168 @@ app.post('/tags/remove', async (c) => {
   return c.json({ success: true, data: { message: '标签已移除' } });
 });
 
+const batchAddTagsSchema = z.object({
+  fileIds: z.array(z.string().min(1)).min(1).max(100),
+  tags: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(50),
+        color: z
+          .string()
+          .regex(/^#[0-9a-fA-F]{6}$/)
+          .optional(),
+      })
+    )
+    .min(1)
+    .max(20),
+});
+
+const batchRemoveTagsSchema = z.object({
+  fileIds: z.array(z.string().min(1)).min(1).max(100),
+  tagNames: z.array(z.string().min(1).max(50)).min(1).max(20),
+});
+
+/** 批量打标签：逐个文件校验写权限；标签库不存在时顺手创建定义行。 */
+app.post('/tags/batch-add', async (c) => {
+  const userId = c.get('userId')!;
+  const body = await c.req.json();
+  const parsed = batchAddTagsSchema.safeParse(body);
+  if (!parsed.success) {
+    throwAppError('VALIDATION_ERROR', parsed.error.issues[0].message);
+  }
+
+  const { fileIds, tags } = parsed.data;
+  const db = getDb(c.env.DB);
+  const now = new Date().toISOString();
+
+  const permittedFileIds: string[] = [];
+  const errors: Array<{ fileId: string; error: string }> = [];
+  for (const fileId of fileIds) {
+    const { hasAccess } = await checkFilePermission(db, fileId, userId, 'write', c.env);
+    if (hasAccess) permittedFileIds.push(fileId);
+    else errors.push({ fileId, error: '无权修改此文件' });
+  }
+  if (permittedFileIds.length === 0) {
+    return c.json({
+      success: true,
+      data: { succeeded: 0, failed: errors.length, errors, added: 0 },
+    });
+  }
+
+  // 标签定义：同名标签沿用已有颜色，不存在的补一条 file_id = NULL 的定义行。
+  const definitions = await db
+    .select()
+    .from(fileTags)
+    .where(and(eq(fileTags.userId, userId), isNotNull(fileTags.name)))
+    .all();
+  const definitionByName = new Map<string, { color: string }>();
+  for (const row of definitions) {
+    if (!definitionByName.has(row.name)) definitionByName.set(row.name, { color: row.color || '#6366f1' });
+  }
+
+  const resolvedTags: Array<{ name: string; color: string }> = [];
+  for (const tag of tags) {
+    const name = tag.name.trim();
+    if (!name) continue;
+    const existing = definitionByName.get(name);
+    if (existing) {
+      resolvedTags.push({ name, color: existing.color });
+      continue;
+    }
+    const color = tag.color || TAG_COLORS[Math.floor(Math.random() * TAG_COLORS.length)] || '#6366f1';
+    await db.insert(fileTags).values({
+      id: crypto.randomUUID(),
+      fileId: null,
+      userId,
+      name,
+      color,
+      createdAt: now,
+    });
+    definitionByName.set(name, { color });
+    resolvedTags.push({ name, color });
+  }
+
+  const existingLinks = await db
+    .select({ fileId: fileTags.fileId, name: fileTags.name })
+    .from(fileTags)
+    .where(and(inArray(fileTags.fileId, permittedFileIds), eq(fileTags.userId, userId)))
+    .all();
+  const linkSet = new Set(existingLinks.map((row) => `${row.fileId}::${row.name}`));
+
+  let added = 0;
+  for (const fileId of permittedFileIds) {
+    for (const tag of resolvedTags) {
+      if (linkSet.has(`${fileId}::${tag.name}`)) continue;
+      await db.insert(fileTags).values({
+        id: crypto.randomUUID(),
+        fileId,
+        userId,
+        name: tag.name,
+        color: tag.color,
+        createdAt: now,
+      });
+      added++;
+    }
+  }
+
+  logger.info('Permissions', 'Batch tags added', {
+    userId,
+    files: permittedFileIds.length,
+    tags: resolvedTags.length,
+    added,
+  });
+
+  return c.json({
+    success: true,
+    data: { succeeded: permittedFileIds.length, failed: errors.length, errors, added },
+  });
+});
+
+/** 批量移除标签：只删当前用户的关联行，标签定义保留在标签库。 */
+app.post('/tags/batch-remove', async (c) => {
+  const userId = c.get('userId')!;
+  const body = await c.req.json();
+  const parsed = batchRemoveTagsSchema.safeParse(body);
+  if (!parsed.success) {
+    throwAppError('VALIDATION_ERROR', parsed.error.issues[0].message);
+  }
+
+  const { fileIds, tagNames } = parsed.data;
+  const db = getDb(c.env.DB);
+
+  const permittedFileIds: string[] = [];
+  const errors: Array<{ fileId: string; error: string }> = [];
+  for (const fileId of fileIds) {
+    const { hasAccess } = await checkFilePermission(db, fileId, userId, 'write', c.env);
+    if (hasAccess) permittedFileIds.push(fileId);
+    else errors.push({ fileId, error: '无权修改此文件' });
+  }
+  if (permittedFileIds.length === 0) {
+    return c.json({ success: true, data: { succeeded: 0, failed: errors.length, errors, removed: 0 } });
+  }
+
+  const result = await db
+    .delete(fileTags)
+    .where(
+      and(
+        eq(fileTags.userId, userId),
+        inArray(fileTags.fileId, permittedFileIds),
+        inArray(fileTags.name, tagNames)
+      )
+    )
+    .run();
+
+  return c.json({
+    success: true,
+    data: {
+      succeeded: permittedFileIds.length,
+      failed: errors.length,
+      errors,
+      removed: result.meta.changes ?? 0,
+    },
+  });
+});
+
 const batchTagsSchema = z.object({
   fileIds: z.array(z.string().min(1)).max(100),
 });

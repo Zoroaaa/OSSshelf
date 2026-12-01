@@ -86,6 +86,7 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
+  const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
   const [previewInfo, setPreviewInfo] = useState<PreviewInfo | null>(null);
   const [zoomLevel, setZoomLevel] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 75 : 100
@@ -279,6 +280,30 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
       });
   }, [file.id, resolvedUrl, isText, isMarkdown, isCsv, canPreview]);
 
+  // 视频字幕：后端把同目录同名 .vtt/.srt 统一转成 WebVTT 文本，这里转 blob URL 挂到 <track>
+  useEffect(() => {
+    if (!isVideo) return;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+
+    filesApi
+      .getSubtitle(file.id)
+      .then((text) => {
+        if (cancelled || !text) return;
+        objectUrl = URL.createObjectURL(new Blob([text], { type: 'text/vtt;charset=utf-8' }));
+        setSubtitleUrl(objectUrl);
+      })
+      .catch(() => {
+        // 没有字幕或读取失败时保持无字幕播放
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setSubtitleUrl(null);
+    };
+  }, [file.id, isVideo]);
+
   const refreshTextContent = useCallback(async () => {
     if (!isText && !isMarkdown && !isCsv) return;
     try {
@@ -381,7 +406,7 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
           maxWidth: sizeConfig.maxWidth,
         }}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b flex-shrink-0">
+        <div className="flex items-center gap-3 px-4 py-3 border-b flex-shrink-0 safe-top">
           <FileIcon mimeType={file.mimeType} isFolder={file.isFolder} size="sm" />
           <div className="flex-1 min-w-0">
             <p className="font-medium truncate text-sm">{decodeFileName(file.name)}</p>
@@ -539,9 +564,20 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
               onTap={isMobileFullscreen ? toggleMobileBar : undefined}
             />
           ) : isVideo ? (
-            <VideoPreview resolvedUrl={resolvedUrl} onLoadError={() => setLoadError(true)} />
+            <VideoPreview
+              resolvedUrl={resolvedUrl}
+              fileName={file.name}
+              fileId={file.id}
+              subtitleUrl={subtitleUrl ?? undefined}
+              onLoadError={() => setLoadError(true)}
+            />
           ) : isAudio ? (
-            <AudioPreview resolvedUrl={resolvedUrl} fileName={file.name} onLoadError={() => setLoadError(true)} />
+            <AudioPreview
+              resolvedUrl={resolvedUrl}
+              fileName={file.name}
+              fileId={file.id}
+              onLoadError={() => setLoadError(true)}
+            />
           ) : isPdf ? (
             <PdfPreview resolvedUrl={resolvedUrl} zoomLevel={zoomLevel} onLoadError={() => setLoadError(true)} />
           ) : isMarkdown ? (
@@ -592,7 +628,9 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
       </div>
 
       {/* 移动端/窄屏侧边栏：覆盖整个预览区 */}
-      {sidebarOpen && isBelowLg && <div className="fixed inset-0 z-popover bg-card">{sidebarContent}</div>}
+      {sidebarOpen && isBelowLg && (
+        <div className="fixed inset-0 z-popover bg-card safe-top safe-bottom">{sidebarContent}</div>
+      )}
 
       {showSmartRename && (
         <SmartRenameDialog
@@ -627,7 +665,8 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
           isMobileFullscreen && !showMobileBar && 'translate-y-full'
         )}
       >
-        <div className="flex items-center justify-around h-14 px-2">
+        {/* 窄屏（≤375px）下缩放组 + 6 个操作按钮会超宽，横向滚动兜底，避免按钮被裁掉 */}
+        <div className="flex items-center justify-start gap-1 h-14 px-2 overflow-x-auto no-scrollbar [&>*]:flex-shrink-0">
           {showZoomControls && (
             <div className="flex items-center gap-1 px-2 py-1 bg-muted/50 rounded-md">
               <Button

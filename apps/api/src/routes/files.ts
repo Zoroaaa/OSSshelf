@@ -69,7 +69,10 @@ import { checkFolderMimeTypeRestriction } from '../lib/folderPolicy';
 import { getEncryptionKey } from '../lib/crypto';
 import { createZipStream, assertZipLimits } from '../lib/zipStream';
 import { openFileStream } from '../lib/fileContentHelper';
+import { readFileContent } from '../lib/fileContentHelper';
+import { toWebVtt } from '../lib/subtitles';
 import { createAuditLog, getClientIp, getUserAgent } from '../lib/audit';
+import { contentRangeHeader, parseRangeHeader, type ByteRange } from '../lib/httpRange';
 import { recordActivityWithEnv } from '../lib/teamActivityService';
 import { tgUploadFile, tgDownloadFile, TG_MAX_CHUNKED_FILE_SIZE, type TelegramBotConfig } from '../lib/telegramClient';
 import {
@@ -182,12 +185,34 @@ app.get('/:id/preview', async (c) => {
   if (file.isFolder) throwAppError('FOLDER_VERSION_NOT_SUPPORTED', '无法预览文件夹');
   if (!isPreviewableMimeType(file.mimeType, file.name)) throwAppError('FILE_PREVIEW_NOT_SUPPORTED');
   const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId, file.parentId);
-  const pvHeaders = {
+  const baseHeaders = {
     'Content-Type': file.mimeType || 'application/octet-stream',
-    'Content-Length': file.size.toString(),
     // 私有文件不允许被共享缓存；同时禁止浏览器嗅探 MIME，降低存储型 XSS 风险
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
+  };
+  // 播放器拖动进度依赖 206 + Content-Range；不支持的存储路径显式声明 Accept-Ranges: none
+  const rangeHeader = c.req.header('Range');
+  // 历史数据可能没有 size：无法校验范围时退回完整响应，避免播放器收到 416
+  const parsedRange = file.size > 0 ? parseRangeHeader(rangeHeader, file.size) : null;
+  if (parsedRange === 'invalid') {
+    return new Response(null, {
+      status: 416,
+      headers: { 'Content-Range': `bytes */${file.size}`, 'Accept-Ranges': 'bytes' },
+    });
+  }
+  const range: ByteRange | null = parsedRange;
+
+  const rangedHeaders = (r: ByteRange) => ({
+    ...baseHeaders,
+    'Content-Length': String(r.end - r.start + 1),
+    'Content-Range': contentRangeHeader(r, file.size),
+    'Accept-Ranges': 'bytes' as const,
+  });
+  const fullHeaders = {
+    ...baseHeaders,
+    'Content-Length': String(file.size),
+    'Accept-Ranges': 'bytes' as const,
   };
 
   // ── Telegram 桶预览路径 ───────────────────────────────────────────────
@@ -206,7 +231,8 @@ app.get('/:id/preview', async (c) => {
         const body = isChunkedFileId(ref.tgFileId)
           ? await tgDownloadChunked(tgConfig, ref.tgFileId, db)
           : (await tgDownloadFile(tgConfig, ref.tgFileId)).body;
-        return new Response(body, { headers: pvHeaders });
+        // Telegram 分片文件无法低成本随机访问，明确不支持 Range，避免播放器误以为可拖动
+        return new Response(body, { headers: { ...baseHeaders, 'Content-Length': String(file.size), 'Accept-Ranges': 'none' } });
       } catch (e: any) {
         throwAppError('TG_DOWNLOAD_FAILED', String(e?.message || 'Telegram 下载失败'));
       }
@@ -214,15 +240,99 @@ app.get('/:id/preview', async (c) => {
   }
 
   if (bucketConfig) {
-    const s3Res = await s3Get(bucketConfig, file.r2Key);
-    return new Response(s3Res.body, { headers: pvHeaders });
+    const s3Res = await s3Get(
+      bucketConfig,
+      file.r2Key,
+      range ? { range: `bytes=${range.start}-${range.end}` } : undefined
+    );
+    if (range && s3Res.status === 206) {
+      return new Response(s3Res.body, { status: 206, headers: rangedHeaders(range) });
+    }
+    return new Response(s3Res.body, { headers: fullHeaders });
   }
   if (c.env.FILES) {
-    const obj = await c.env.FILES.get(file.r2Key);
+    const obj = await c.env.FILES.get(
+      file.r2Key,
+      range ? { range: { offset: range.start, length: range.end - range.start + 1 } } : undefined
+    );
     if (!obj) throwAppError('FILE_CONTENT_NOT_FOUND');
-    return new Response(obj.body, { headers: pvHeaders });
+    return range
+      ? new Response(obj.body, { status: 206, headers: rangedHeaders(range) })
+      : new Response(obj.body, { headers: fullHeaders });
   }
   throwAppError('NO_STORAGE_CONFIGURED', '存储桶未配置');
+});
+
+// ── Thumbnail (before authMiddleware, supports token query param) ───────────
+/**
+ * 相册缩略图：`<img>` 无法带 Authorization 头，因此与 preview 一样支持 ?token=。
+ * 绑定 Cloudflare Images 时缩放为 WebP；未绑定时直接回退原图，接口契约保持一致。
+ */
+app.get('/:id/thumbnail', async (c) => {
+  const userId = await resolveUserFromRequest(c);
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const fileId = c.req.param('id');
+  const db = getDb(c.env.DB);
+  const encKey = getEncryptionKey(c.env);
+
+  const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
+  if (!hasAccess) throwAppError('FILE_ACCESS_DENIED', '无权访问此文件');
+
+  const file = await db
+    .select()
+    .from(files)
+    .where(and(eq(files.id, fileId), isNull(files.deletedAt)))
+    .get();
+  if (!file) throwAppError('FILE_NOT_FOUND');
+  if (file.isFolder) throwAppError('FOLDER_VERSION_NOT_SUPPORTED', '无法缩略文件夹');
+  if (!file.mimeType?.startsWith('image/')) {
+    throwAppError('VALIDATION_ERROR', '仅图片支持缩略图');
+  }
+
+  const widthRaw = parseInt(c.req.query('w') || '480', 10);
+  const width = Number.isFinite(widthRaw) ? Math.min(1280, Math.max(64, widthRaw)) : 480;
+
+  // 取原始对象流：Telegram / S3 兼容桶 / R2 三条路径与预览一致
+  let body: ReadableStream | null = null;
+  if (file.bucketId) {
+    const bkt = await db.select().from(storageBuckets).where(eq(storageBuckets.id, file.bucketId)).get();
+    if (bkt?.provider === 'telegram') {
+      const ref = await db.select().from(telegramFileRefs).where(eq(telegramFileRefs.fileId, fileId)).get();
+      if (!ref) throwAppError('TG_REF_NOT_FOUND', '未找到 Telegram 文件引用');
+      const tgConfig = await resolveTgBucketConfig(db, file.bucketId, encKey);
+      if (!tgConfig) throwAppError('TG_CONFIG_ERROR', '无法加载 Telegram 配置');
+      body = isChunkedFileId(ref.tgFileId)
+        ? await tgDownloadChunked(tgConfig, ref.tgFileId, db)
+        : (await tgDownloadFile(tgConfig, ref.tgFileId)).body;
+    } else {
+      const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId, file.parentId);
+      if (bucketConfig) body = (await s3Get(bucketConfig, file.r2Key)).body;
+    }
+  } else if (c.env.FILES) {
+    body = (await c.env.FILES.get(file.r2Key))?.body ?? null;
+  }
+  if (!body) throwAppError('FILE_CONTENT_NOT_FOUND');
+
+  if (c.env.IMAGES) {
+    const output = await c.env.IMAGES.input(body)
+      .transform({ width, fit: 'scale-down' })
+      .output({ format: 'image/webp', quality: 80 });
+    return new Response(output.body, {
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'private, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  return new Response(body, {
+    headers: {
+      'Content-Type': file.mimeType || 'application/octet-stream',
+      'Cache-Control': 'private, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 });
 
 // ── Download (before authMiddleware, supports token query param) ───────────
@@ -926,6 +1036,242 @@ app.get('/', async (c) => {
       totalPages: Math.ceil(total / limit),
     },
   });
+});
+
+// ── Media library ──────────────────────────────────────────────────────────
+// GET /api/files/media?type=image|video|audio|document
+// 媒体库入口专用：只返回当前用户自己的非文件夹文件，按类型与时间浏览。
+const MEDIA_CATEGORY_FILTERS: Record<
+  string,
+  { mimePrefixes: string[]; extensions: string[] }
+> = {
+  image: {
+    mimePrefixes: ['image/'],
+    extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp', 'svg', 'heic', 'heif', 'tiff'],
+  },
+  video: {
+    mimePrefixes: ['video/'],
+    extensions: ['mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi', 'ogv'],
+  },
+  audio: {
+    mimePrefixes: ['audio/'],
+    extensions: ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus', 'wma'],
+  },
+  document: {
+    mimePrefixes: [
+      'application/pdf',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument',
+      'application/vnd.ms-excel',
+      'application/vnd.ms-powerpoint',
+      'application/vnd.oasis.opendocument',
+      'application/rtf',
+      'application/epub+zip',
+      'text/plain',
+      'text/markdown',
+      'text/csv',
+    ],
+    extensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'markdown', 'csv', 'rtf', 'epub', 'odt', 'ods', 'odp'],
+  },
+};
+
+app.get('/media', async (c) => {
+  const userId = c.get('userId')!;
+  const category = c.req.query('type') || 'image';
+  const filter = MEDIA_CATEGORY_FILTERS[category];
+  if (!filter) {
+    throwAppError('VALIDATION_ERROR', '不支持的文件类型，可选 image/video/audio/document');
+  }
+
+  const rawPage = parseInt(c.req.query('page') || '1', 10);
+  const rawLimit = parseInt(c.req.query('limit') || '60', 10);
+  const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 60;
+  const offset = (page - 1) * limit;
+  const search = c.req.query('search') || '';
+
+  const ALLOWED_SORT_FIELDS = ['createdAt', 'updatedAt', 'name', 'size'] as const;
+  const sortByRaw = c.req.query('sortBy') || 'createdAt';
+  const sortBy = ALLOWED_SORT_FIELDS.includes(sortByRaw as any) ? sortByRaw : 'createdAt';
+  const sortOrder = c.req.query('sortOrder') === 'asc' ? sql`ASC` : sql`DESC`;
+
+  const db = getDb(c.env.DB);
+
+  const mimeConditions = filter.mimePrefixes.map((prefix) => like(files.mimeType, `${prefix}%`));
+  const extensionConditions = filter.extensions.map(
+    (ext) => sql`lower(${files.name}) LIKE ${`%.${ext}`}`
+  );
+  const categoryCondition = or(...mimeConditions, ...extensionConditions);
+
+  const conditions = [
+    isNull(files.deletedAt),
+    eq(files.isFolder, false),
+    eq(files.userId, userId),
+    categoryCondition,
+  ];
+  if (search) {
+    const escapedSearch = search.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+    conditions.push(like(files.name, `%${escapedSearch}%`));
+  }
+
+  const total = (
+    await db
+      .select({ count: count() })
+      .from(files)
+      .where(and(...conditions))
+      .get()
+  )?.count ?? 0;
+
+  const orderColumn = (() => {
+    switch (sortBy) {
+      case 'updatedAt':
+        return files.updatedAt;
+      case 'name':
+        return files.name;
+      case 'size':
+        return files.size;
+      default:
+        return files.createdAt;
+    }
+  })();
+
+  const items = await db
+    .select()
+    .from(files)
+    .where(and(...conditions))
+    .orderBy(sql`${orderColumn} ${sortOrder}`, sql`${files.id} DESC`)
+    .limit(limit)
+    .offset(offset)
+    .all();
+
+  return c.json({
+    success: true,
+    data: items,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  });
+});
+
+// ── Subtitle sidecar (same folder, same base name, .vtt/.srt) ──────────────
+/**
+ * 字幕约定：视频同目录下同名 `xxx.vtt` 或 `xxx.srt` 视为字幕侧车文件。
+ * 返回统一转成 WebVTT 的文本，前端用 blob URL 挂到 <track>，避免再开一条直链。
+ */
+app.get('/:id/subtitle', async (c) => {
+  const userId = c.get('userId')!;
+  const fileId = c.req.param('id');
+  const db = getDb(c.env.DB);
+
+  const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
+  if (!hasAccess) throwAppError('FILE_ACCESS_DENIED', '无权访问此文件');
+
+  const file = await db
+    .select()
+    .from(files)
+    .where(and(eq(files.id, fileId), isNull(files.deletedAt)))
+    .get();
+  if (!file || file.isFolder) throwAppError('FILE_NOT_FOUND');
+
+  const base = file.name.replace(/\.[^.]+$/, '');
+  const candidates = new Set<string>([`${base}.vtt`, `${base}.srt`]);
+  try {
+    const decoded = decodeURIComponent(base);
+    if (decoded !== base) {
+      candidates.add(`${decoded}.vtt`);
+      candidates.add(`${decoded}.srt`);
+    }
+  } catch {
+    // 非法百分号编码时只用原始名匹配
+  }
+
+  const namespaceCondition = file.teamId ? eq(files.teamId, file.teamId) : isNull(files.teamId);
+  const parentCondition = file.parentId ? eq(files.parentId, file.parentId) : isNull(files.parentId);
+  const siblings = await db
+    .select()
+    .from(files)
+    .where(
+      and(
+        eq(files.userId, file.userId),
+        namespaceCondition,
+        parentCondition,
+        eq(files.isFolder, false),
+        isNull(files.deletedAt),
+        inArray(files.name, [...candidates])
+      )
+    )
+    .all();
+
+  if (siblings.length === 0) {
+    return c.body(null, 204);
+  }
+
+  const preferred =
+    siblings.find((s) => s.name.toLowerCase().endsWith('.vtt')) ??
+    siblings.find((s) => s.name.toLowerCase().endsWith('.srt'));
+  if (!preferred) return c.body(null, 204);
+
+  const read = await readFileContent(c.env, preferred, userId);
+  if (!read.success || read.content == null) {
+    throwAppError('FILE_CONTENT_NOT_FOUND', '字幕文件读取失败');
+  }
+
+  let content = read.content;
+  content = toWebVtt(content, preferred.name);
+
+  return c.body(content, 200, {
+    'Content-Type': 'text/vtt; charset=utf-8',
+    'Cache-Control': 'private, max-age=60',
+    'X-Content-Type-Options': 'nosniff',
+  });
+});
+
+// ── Playback progress (KV) ─────────────────────────────────────────────────
+const progressSchema = z.object({
+  position: z.number().finite().min(0),
+  duration: z.number().finite().min(0).optional(),
+});
+
+app.get('/:id/progress', async (c) => {
+  const userId = c.get('userId')!;
+  const fileId = c.req.param('id');
+  const db = getDb(c.env.DB);
+  const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
+  if (!hasAccess) throwAppError('FILE_ACCESS_DENIED', '无权访问此文件');
+  if (!c.env.KV) return c.json({ success: true, data: null });
+
+  const raw = await c.env.KV.get(`progress:${userId}:${fileId}`);
+  if (!raw) return c.json({ success: true, data: null });
+  try {
+    return c.json({ success: true, data: JSON.parse(raw) });
+  } catch {
+    return c.json({ success: true, data: null });
+  }
+});
+
+app.put('/:id/progress', async (c) => {
+  const userId = c.get('userId')!;
+  const fileId = c.req.param('id');
+  const parsed = progressSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throwAppError('VALIDATION_ERROR', parsed.error.issues[0]?.message ?? '参数错误');
+
+  const db = getDb(c.env.DB);
+  const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
+  if (!hasAccess) throwAppError('FILE_ACCESS_DENIED', '无权访问此文件');
+
+  const { position, duration } = parsed.data;
+  // 防止把超过时长的位置写进去导致下次直接跳到末尾
+  const safePosition = duration && duration > 0 ? Math.min(position, duration) : position;
+  const payload = { position: safePosition, duration: duration ?? null, updatedAt: new Date().toISOString() };
+  if (c.env.KV) {
+    await c.env.KV.put(`progress:${userId}:${fileId}`, JSON.stringify(payload), {
+      expirationTtl: 60 * 60 * 24 * 180,
+    });
+  }
+  return c.json({ success: true, data: payload });
 });
 
 // ── Batch folder size stats ──────────────────────────────────────────────

@@ -10,9 +10,9 @@
  * - 上传链接：无需账号，遵循文件夹 MIME 类型限制
  */
 
-import { Hono } from 'hono';
-import { eq, and, inArray, isNull, sql, gt, count } from 'drizzle-orm';
-import { getDb, files, shares, storageBuckets, telegramFileRefs, users, loginAttempts } from '../db';
+import { Hono, type Context } from 'hono';
+import { eq, and, inArray, isNull, sql, gt, count, desc, gte } from 'drizzle-orm';
+import { getDb, files, shares, shareAccessLogs, storageBuckets, telegramFileRefs, users, loginAttempts } from '../db';
 import { s3Get, s3Put } from '../lib/s3client';
 import { resolveBucketConfig } from '../lib/bucketResolver';
 import { authMiddleware, requireApiKeyScope } from '../middleware/auth';
@@ -169,6 +169,40 @@ async function resolveDownloadShare(db: ReturnType<typeof getDb>, shareId: strin
     if (!verified.ok) return { error: verified.error, status: verified.status };
   }
   return { share };
+}
+
+/**
+ * 记录一次分享访问。
+ * - view 额外累加 shares.view_count；下载/上传只更新最近访问时间（次数已由各自字段维护）。
+ * - 明细日志用于所有者查看趋势与最近访问，失败不影响主流程。
+ */
+async function recordShareAccess(
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+  shareId: string,
+  action: 'view' | 'download' | 'upload'
+): Promise<void> {
+  const db = getDb(c.env.DB);
+  const now = new Date().toISOString();
+  try {
+    await db
+      .update(shares)
+      .set(
+        action === 'view'
+          ? { viewCount: sql`${shares.viewCount} + 1`, lastAccessedAt: now }
+          : { lastAccessedAt: now }
+      )
+      .where(eq(shares.id, shareId));
+    await db.insert(shareAccessLogs).values({
+      id: crypto.randomUUID(),
+      shareId,
+      action,
+      ipAddress: c.req.header('CF-Connecting-IP') || c.req.header('x-forwarded-for') || null,
+      userAgent: c.req.header('User-Agent') || null,
+      createdAt: now,
+    });
+  } catch (error) {
+    logger.warn('SHARE', '记录分享访问失败', { shareId, action }, error);
+  }
 }
 
 /**
@@ -358,6 +392,76 @@ app.get('/', authMiddleware, requireApiKeyScope('shares:read', 'shares:write'), 
   return c.json({ success: true, data: enriched });
 });
 
+// ── Share access stats (owner only) ───────────────────────────────────────
+app.get('/:id/stats', authMiddleware, requireApiKeyScope('shares:read', 'shares:write'), async (c) => {
+  const userId = c.get('userId')!;
+  const shareId = c.req.param('id');
+  const db = getDb(c.env.DB);
+
+  const share = await db
+    .select()
+    .from(shares)
+    .where(and(eq(shares.id, shareId), eq(shares.userId, userId)))
+    .get();
+  if (!share) throwAppError('SHARE_NOT_FOUND');
+
+  // 近 7 天（含今天）明细用于趋势；最近 20 条用于访问列表。
+  const since = new Date();
+  since.setUTCHours(0, 0, 0, 0);
+  since.setUTCDate(since.getUTCDate() - 6);
+
+  const [recent, recentLogs] = await Promise.all([
+    db
+      .select({ action: shareAccessLogs.action, createdAt: shareAccessLogs.createdAt })
+      .from(shareAccessLogs)
+      .where(and(eq(shareAccessLogs.shareId, shareId), gte(shareAccessLogs.createdAt, since.toISOString())))
+      .all(),
+    db
+      .select()
+      .from(shareAccessLogs)
+      .where(eq(shareAccessLogs.shareId, shareId))
+      .orderBy(desc(shareAccessLogs.createdAt))
+      .limit(20)
+      .all(),
+  ]);
+
+  const daily: Array<{ date: string; views: number; downloads: number; uploads: number }> = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(since);
+    d.setUTCDate(since.getUTCDate() + i);
+    daily.push({ date: d.toISOString().slice(0, 10), views: 0, downloads: 0, uploads: 0 });
+  }
+  const dayMap = new Map(daily.map((item) => [item.date, item]));
+  for (const log of recent) {
+    const bucket = dayMap.get(log.createdAt.slice(0, 10));
+    if (!bucket) continue;
+    if (log.action === 'view') bucket.views++;
+    else if (log.action === 'download') bucket.downloads++;
+    else if (log.action === 'upload') bucket.uploads++;
+  }
+
+  return c.json({
+    success: true,
+    data: {
+      id: share.id,
+      isUploadLink: share.isUploadLink,
+      viewCount: share.viewCount,
+      downloadCount: share.downloadCount,
+      uploadCount: share.uploadCount,
+      lastAccessedAt: share.lastAccessedAt,
+      createdAt: share.createdAt,
+      daily,
+      recent: recentLogs.map((log) => ({
+        id: log.id,
+        action: log.action,
+        ipAddress: log.ipAddress,
+        userAgent: log.userAgent,
+        createdAt: log.createdAt,
+      })),
+    },
+  });
+});
+
 // ── Delete share ──────────────────────────────────────────────────────────
 app.delete('/:id', authMiddleware, requireApiKeyScope('shares:read', 'shares:write'), async (c) => {
   const userId = c.get('userId')!;
@@ -467,6 +571,9 @@ app.post('/:id', async (c) => {
       updatedAt: f.updatedAt,
     }));
   }
+
+  // 只有成功拿到分享内容才计一次浏览：密码错误 / 过期在 resolveDownloadShare 就已拦截。
+  c.executionCtx.waitUntil(recordShareAccess(c, share.id, 'view'));
 
   return c.json({
     success: true,
@@ -876,6 +983,7 @@ app.get('/:id/download', async (c) => {
   if (atomicIncrement.meta.changes === 0) {
     throwAppError('SHARE_DOWNLOAD_LIMIT_EXCEEDED', '下载次数已达上限');
   }
+  c.executionCtx.waitUntil(recordShareAccess(c, shareId, 'download'));
 
   try {
     const stream = await openFileStream(c.env, file);
@@ -978,6 +1086,7 @@ app.get('/:id/zip', async (c) => {
   if (atomicIncrement.meta.changes === 0) {
     throwAppError('SHARE_DOWNLOAD_LIMIT_EXCEEDED', '下载次数已达上限');
   }
+  c.executionCtx.waitUntil(recordShareAccess(c, shareId, 'download'));
 
   // 流式打包：文件内容不进入 Worker 内存
   const sources = entries.map(({ file, relativePath }) => ({
@@ -1032,6 +1141,7 @@ app.get('/:id/file/:fileId/download', async (c) => {
 
   try {
     const stream = await openFileStream(c.env, childFile);
+    c.executionCtx.waitUntil(recordShareAccess(c, shareId, 'download'));
     return new Response(stream, {
       headers: {
         'Content-Type': childFile.mimeType || 'application/octet-stream',
@@ -1545,6 +1655,7 @@ app.post('/upload/:token', async (c) => {
   });
 
   // 存储统计由 files 触发器统一维护。
+  c.executionCtx.waitUntil(recordShareAccess(c, share.id, 'upload'));
 
   c.executionCtx.waitUntil(
     (async () => {

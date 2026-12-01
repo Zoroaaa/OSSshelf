@@ -51,17 +51,17 @@ export default function SharePage() {
 function Shell({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-background flex flex-col">
-      <header className="border-b px-6 py-4 flex items-center gap-3">
+      <header className="border-b px-4 sm:px-6 py-4 flex items-center gap-3 safe-top">
         <div className="w-7 h-7 rounded-md bg-primary flex items-center justify-center">
           <HardDrive className="h-4 w-4 text-primary-foreground" />
         </div>
         <span className="font-semibold text-sm">OSSshelf</span>
         <span className="text-muted-foreground text-sm ml-1">· {title}</span>
       </header>
-      <main className="flex-1 flex items-center justify-center p-6">
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
         <div className="w-full max-w-2xl space-y-4">{children}</div>
       </main>
-      <footer className="border-t px-6 py-3 text-center text-xs text-muted-foreground">
+      <footer className="border-t px-4 sm:px-6 py-3 text-center text-xs text-muted-foreground safe-bottom">
         Powered by OSSshelf · 多厂商 OSS 文件管理系统
       </footer>
     </div>

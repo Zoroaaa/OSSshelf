@@ -246,9 +246,44 @@ export const commentsApi = {
 // Files — 文件管理
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** 播放进度（KV 存储） */
+export interface PlaybackProgress {
+  position: number;
+  duration: number | null;
+  updatedAt: string;
+}
+
 export const filesApi = {
   list: (params?: Partial<FileListParams>) => api.get<ApiResponse<FileItem[]>>('/api/files', { params }),
+
+  /** 媒体库：按类型浏览当前用户的文件（相册/视频/音频/文档入口） */
+  listMedia: (params: {
+    type: 'image' | 'video' | 'audio' | 'document';
+    page?: number;
+    limit?: number;
+    search?: string;
+    sortBy?: 'createdAt' | 'updatedAt' | 'name' | 'size';
+    sortOrder?: 'asc' | 'desc';
+  }) =>
+    api.get<ApiResponse<FileItem[]> & { pagination: { page: number; limit: number; total: number; totalPages: number } }>(
+      '/api/files/media',
+      { params }
+    ),
   get: (id: string) => api.get<ApiResponse<FileItem>>(`/api/files/${id}`),
+
+  /** 视频字幕：同目录同名 .vtt/.srt 侧车文件，服务端统一转 WebVTT 文本；无字幕返回空串 */
+  getSubtitle: (id: string) =>
+    api
+      .get<string>(`/api/files/${id}/subtitle`, { responseType: 'text', transformResponse: [(d) => d] })
+      .then((res) => (typeof res.data === 'string' ? res.data : ''))
+      .catch(() => ''),
+
+  /** 播放进度：KV 存储，未播放过返回 null */
+  getProgress: (id: string) =>
+    api.get<ApiResponse<PlaybackProgress | null>>(`/api/files/${id}/progress`).then((res) => res.data.data ?? null),
+
+  saveProgress: (id: string, position: number, duration?: number) =>
+    api.put<ApiResponse<PlaybackProgress>>(`/api/files/${id}/progress`, { position, duration }),
 
   /** 批量取文件元数据：`[FILE:id:name]` 缺名时一次补齐，避免长回复里逐条请求 */
   batchGet: (ids: string[]) =>

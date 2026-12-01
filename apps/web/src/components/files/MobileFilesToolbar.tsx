@@ -24,6 +24,7 @@ import {
   Tag,
   Sparkles,
   FolderInput,
+  Wand2,
 } from 'lucide-react';
 import { cn } from '@/utils';
 import type { ViewMode, SortField } from '@/stores/files';
@@ -40,6 +41,7 @@ interface MobileFilesToolbarProps {
   onNewFolder: () => void;
   onUpload: () => void;
   onUploadFolder?: () => void;
+  onAiOrganize?: () => void;
 }
 
 const viewModes: { mode: ViewMode; icon: typeof List; label: string }[] = [
@@ -58,6 +60,7 @@ export function MobileFilesToolbar({
   onNewFolder,
   onUpload,
   onUploadFolder,
+  onAiOrganize,
 }: MobileFilesToolbarProps) {
   const navigate = useNavigate();
   const [showFabMenu, setShowFabMenu] = useState(false);
@@ -169,9 +172,22 @@ export function MobileFilesToolbar({
                 上传文件夹
               </button>
             )}
+            {onAiOrganize && (
+              <button
+                className="flex items-center gap-2 px-4 py-2.5 bg-card rounded-full shadow-lg border text-sm active:scale-95 transition-transform animate-fade-in"
+                style={{ animationDelay: '150ms' }}
+                onClick={() => {
+                  setShowFabMenu(false);
+                  onAiOrganize();
+                }}
+              >
+                <Wand2 className="h-4 w-4" />
+                AI 整理
+              </button>
+            )}
             <button
               className="flex items-center gap-2 px-4 py-2.5 bg-primary text-primary-foreground rounded-full shadow-lg text-sm active:scale-95 transition-transform animate-fade-in"
-              style={{ animationDelay: '150ms' }}
+              style={{ animationDelay: '200ms' }}
               onClick={() => {
                 setShowFabMenu(false);
                 onUpload();

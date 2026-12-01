@@ -159,6 +159,8 @@ export const shares = sqliteTable(
     uploadAllowedMimeTypes: text('upload_allowed_mime_types'),
     maxUploadCount: integer('max_upload_count'),
     uploadCount: integer('upload_count').default(0).notNull(),
+    viewCount: integer('view_count').default(0).notNull(),
+    lastAccessedAt: text('last_accessed_at'),
     createdAt: text('created_at').notNull(),
   },
   (table) => ({
@@ -167,6 +169,25 @@ export const shares = sqliteTable(
     fileActiveIdx: index('idx_shares_file_active').on(table.fileId, table.expiresAt),
     uploadTokenIdx: index('idx_shares_upload_token').on(table.uploadToken),
     uploadLinkIdx: index('idx_shares_upload_link').on(table.userId, table.isUploadLink),
+  })
+);
+
+// 分享访问明细：仅记录浏览/下载/上传动作，用于所有者查看 7 日趋势与最近访问。
+export const shareAccessLogs = sqliteTable(
+  'share_access_logs',
+  {
+    id: text('id').primaryKey(),
+    shareId: text('share_id')
+      .notNull()
+      .references(() => shares.id, { onDelete: 'cascade' }),
+    action: text('action').notNull(),
+    ipAddress: text('ip_address'),
+    userAgent: text('user_agent'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => ({
+    shareIdx: index('idx_share_access_logs_share').on(table.shareId, table.createdAt),
+    createdIdx: index('idx_share_access_logs_created').on(table.createdAt),
   })
 );
 

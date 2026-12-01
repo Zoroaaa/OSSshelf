@@ -77,7 +77,10 @@ export function ShareFilePreview({
   const [loadError, setLoadError] = useState(false);
   const [previewInfo, setPreviewInfo] = useState<PreviewInfo | null>(null);
   const [zoomLevel, setZoomLevel] = useState(100);
-  const [windowSize, setWindowSize] = useState<WindowSize>('medium');
+  // 移动端默认全屏：80vw/85vh 窗口在窄屏上会让头部工具栏溢出并压缩内容区
+  const [windowSize, setWindowSize] = useState<WindowSize>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'fullscreen' : 'medium'
+  );
   const overlayRef = useRef<HTMLDivElement>(null);
 
   const mimeType = file.mimeType;
@@ -131,7 +134,7 @@ export function ShareFilePreview({
     setTextContent(null);
     setPreviewInfo(null);
     setZoomLevel(100);
-    setWindowSize('medium');
+    setWindowSize(typeof window !== 'undefined' && window.innerWidth < 768 ? 'fullscreen' : 'medium');
   }, [shareId, file.id, password]);
 
   useEffect(() => {
@@ -207,7 +210,7 @@ export function ShareFilePreview({
           maxWidth: sizeConfig.maxWidth,
         }}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b flex-shrink-0">
+        <div className="flex items-center gap-3 px-4 py-3 border-b flex-shrink-0 safe-top">
           <FileIcon mimeType={mimeType} isFolder={false} size="sm" />
           <div className="flex-1 min-w-0">
             <p className="font-medium truncate text-sm">{decodeFileName(file.name)}</p>
@@ -219,6 +222,8 @@ export function ShareFilePreview({
             </p>
           </div>
           <div className="flex items-center gap-1 flex-shrink-0">
+            {/* 缩放/全屏/窗口尺寸仅桌面展示：窄屏下这组控件会把下载与关闭挤出视口 */}
+            <div className="hidden lg:flex items-center gap-1">
             {showZoomControls && (
               <div className="flex items-center gap-0.5 mr-2 px-2 py-1 bg-muted/50 rounded-md">
                 <Button
@@ -261,6 +266,7 @@ export function ShareFilePreview({
                 {windowSize === 'small' ? 'S' : windowSize === 'medium' ? 'M' : windowSize === 'large' ? 'L' : 'F'}
               </span>
             </Button>
+            </div>
             <Button variant="ghost" size="icon" className="h-8 w-8" title="下载" onClick={onDownload}>
               <Download className="h-4 w-4" />
             </Button>
@@ -305,7 +311,7 @@ export function ShareFilePreview({
               onLoadError={() => setLoadError(true)}
             />
           ) : isVideo ? (
-            <VideoPreview resolvedUrl={previewUrl} onLoadError={() => setLoadError(true)} />
+            <VideoPreview resolvedUrl={previewUrl} fileName={file.name} onLoadError={() => setLoadError(true)} />
           ) : isAudio ? (
             <AudioPreview resolvedUrl={previewUrl} fileName={file.name} onLoadError={() => setLoadError(true)} />
           ) : isPdf ? (

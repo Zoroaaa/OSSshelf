@@ -8,6 +8,7 @@ export const LazyForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 export const LazyResetPassword = lazy(() => import('./pages/ResetPassword'));
 export const LazyDashboard = lazy(() => import('./pages/Dashboard'));
 export const LazyFiles = lazy(() => import('./pages/Files'));
+export const LazyMediaLibrary = lazy(() => import('./pages/MediaLibrary'));
 export const LazyShares = lazy(() => import('./pages/Shares'));
 export const LazySettings = lazy(() => import('./pages/Settings'));
 export const LazyTrash = lazy(() => import('./pages/Trash'));
