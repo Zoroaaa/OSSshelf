@@ -537,6 +537,66 @@ export async function completeTextWithConfig(
   });
 }
 
+/**
+ * 音频转写（N-5）：Workers AI Whisper 是独立模态，不经过 AI SDK 的 LanguageModel。
+ * 仍复用配额预扣与用量记账，保证与聊天调用同一口径；模型 ID 可通过
+ * `ai.default_model.transcription` 覆盖，默认 @cf/openai/whisper。
+ */
+export async function transcribeAudio(
+  env: Env,
+  userId: string,
+  audio: ArrayBuffer,
+  options: { modelId?: string; signal?: AbortSignal } = {}
+): Promise<{ text: string; modelId: string }> {
+  if (!env.AI) {
+    throw new AiError('AI_CONFIG_INVALID', '未配置 Workers AI，无法进行音频转写');
+  }
+
+  const modelId =
+    options.modelId ?? (await getAiConfigString(env, 'ai.default_model.transcription', '@cf/openai/whisper'));
+  const reservation = await reserveAiQuota(env, userId, { estimatedTokens: 2000 });
+  if (!reservation.allowed) {
+    throw new AiError('AI_RATE_LIMIT', 'AI 配额或频率超限，请稍后重试');
+  }
+
+  const startedAt = Date.now();
+  try {
+    const result = await env.AI.run(modelId as never, {
+      audio: [...new Uint8Array(audio)],
+    } as never);
+    const output = result as unknown as { text?: unknown };
+    const text = typeof output?.text === 'string' ? output.text : '';
+
+    await recordUsage(env, {
+      userId,
+      feature: 'transcription',
+      provider: 'workers-ai',
+      modelId,
+      inputTokens: 0,
+      outputTokens: 0,
+      latencyMs: Date.now() - startedAt,
+      status: 'completed',
+    });
+    await reservation.reservation?.settle(0);
+    return { text, modelId };
+  } catch (error) {
+    const mapped = mapAiError(error);
+    await recordUsage(env, {
+      userId,
+      feature: 'transcription',
+      provider: 'workers-ai',
+      modelId,
+      inputTokens: 0,
+      outputTokens: 0,
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      errorCode: mapped.code,
+    });
+    await reservation.reservation?.release();
+    throw mapped;
+  }
+}
+
 /** 配置校验：替代三个 adapter 各自的 validateConfig */
 export function validateModelConfig(config: ModelConfig): { valid: boolean; error?: string } {
   if (config.provider === 'workers_ai') {

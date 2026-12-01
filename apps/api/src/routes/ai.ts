@@ -27,6 +27,8 @@ import {
   suggestFileName,
   suggestFileNameFromContent,
   canGenerateSummary,
+  generateImageOcr,
+  generateAudioTranscript,
 } from '../lib/ai/features';
 import { sendNotification } from '../lib/notificationUtils';
 import {
@@ -36,6 +38,8 @@ import {
   getLatestTaskByUserType,
   recoverStaleTasks,
   markTaskFailed,
+  getTaskRecord,
+  retryFailedTaskItems,
 } from '../lib/ai/aiTaskQueue';
 import { rebuildFtsForUser } from '../lib/ai/retrieval/fts';
 import { throwAppError } from '../middleware/error';
@@ -261,6 +265,28 @@ app.get('/tasks/failed-items', async (c) => {
       })),
     },
   });
+});
+
+/**
+ * 重试失败项：只允许任务归属者操作；可选 fileIds 精确重试。
+ * 复用队列幂等链路，不需要重建任务项。
+ */
+app.post('/tasks/retry-failed', async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const body = await c.req.json();
+  const parsed = z
+    .object({ taskId: z.string().min(1), fileIds: z.array(z.string().min(1)).max(500).optional() })
+    .safeParse(body);
+  if (!parsed.success) throwAppError('VALIDATION_ERROR', parsed.error.issues[0].message);
+
+  const task = await getTaskRecord(c.env, parsed.data.taskId);
+  if (!task || task.userId !== userId) throwAppError('NOT_FOUND', '任务不存在');
+  if (task.status === 'running') throwAppError('VALIDATION_ERROR', '任务正在运行，无需重试');
+  if (!c.env.AI_TASKS_QUEUE) throwAppError('VALIDATION_ERROR', 'AI 任务队列未配置');
+
+  const retried = await retryFailedTaskItems(c.env, task, parsed.data.fileIds);
+  return c.json({ success: true, data: { retried } });
 });
 
 app.get('/index/status', async (c) => {
@@ -850,6 +876,52 @@ app.post('/summarize/:fileId', async (c) => {
     return c.json({ success: true, data: result });
   } catch (error) {
     const message = error instanceof Error ? error.message : '生成摘要失败';
+    throwAppError('INTERNAL_ERROR', message);
+  }
+});
+
+/** 图片 OCR：提取文字并写入检索文本（N-5，复用视觉模型与配额计量） */
+app.post('/ocr/:fileId', async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const fileId = c.req.param('fileId');
+  const db = getDb(c.env.DB);
+
+  const file = await db
+    .select()
+    .from(files)
+    .where(and(eq(files.id, fileId), eq(files.userId, userId)))
+    .get();
+  if (!file) throwAppError('NOT_FOUND', '文件不存在');
+
+  try {
+    const result = await generateImageOcr(c.env, fileId, userId);
+    return c.json({ success: true, data: result });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'OCR 失败';
+    throwAppError('INTERNAL_ERROR', message);
+  }
+});
+
+/** 音视频转写：Whisper → files.transcript_text → 检索文本（N-5） */
+app.post('/transcribe/:fileId', async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const fileId = c.req.param('fileId');
+  const db = getDb(c.env.DB);
+
+  const file = await db
+    .select()
+    .from(files)
+    .where(and(eq(files.id, fileId), eq(files.userId, userId)))
+    .get();
+  if (!file) throwAppError('NOT_FOUND', '文件不存在');
+
+  try {
+    const result = await generateAudioTranscript(c.env, fileId, userId);
+    return c.json({ success: true, data: result });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '转写失败';
     throwAppError('INTERNAL_ERROR', message);
   }
 });

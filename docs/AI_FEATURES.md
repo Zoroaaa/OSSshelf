@@ -48,7 +48,7 @@
 | **token 估算可配置** | `estimateTokens(text, { charsPerToken, cjkTokensPerChar })` 按 CJK / 非 CJK 字符分别计数（不再按"中文占比整体切系数"）；系数注册为 `ai.agent.token_chars_per_token`（默认 4）与 `ai.agent.cjk_tokens_per_char`（默认 0.67），经 `ContextBudget.tokenEstimate` 单点下发给预算裁剪；真实用量仍以模型 `usage` 为准 |
 | **资产失效统一入口** | `invalidateAsset(env, fileId, { reason, reindex })`：改名/描述/摘要/标签/索引完成后统一同步 FTS，`reindex` 为真时重新排队向量索引；`fileService`、`features`、`aiTaskQueue` 共 6 个调用点收敛，动态导入避免模块环 |
 | **上传资产解析（IngestPolicy）** | 迁移 124 新建 `ai_ingest_assets`；`POST /api/ai-chat/assets` 登记 `{ steps: ['index'｜'summary'｜'tags'], ocr }` 并按步骤各自排队，`GET` 读状态、`POST /retry` 只重试失败步骤；`status` 由 `ai_tasks` 实际状态派生并回写（`ready/partial/failed/processing`），队列中断不会永远停在处理中；`ai.ingest.max_file_bytes` / `ai.ingest.max_attempts` 可配，设置页新增「上传解析」分类 |
-| **已知边界** | OCR 与页码/行号锚点未实现（`policy.ocr` 只记录意图，响应固定 `ocrSupported:false`）；资产卡片 UI 未接；token 估算仍是近似值而非厂商 tokenizer |
+| **已知边界** | OCR 与音视频转写均支持按文件手动触发（`POST /api/ai/ocr/:fileId`、`POST /api/ai/transcribe/:fileId`），结果写 `files.ocr_text` / `files.transcript_text` 并重建检索文本；上传解析的 `policy.ocr` 仍未接入自动 OCR（响应 `ocrSupported:false`），页码/行号锚点未实现；资产卡片 UI 未接；token 估算仍是近似值而非厂商 tokenizer |
 
 ### 上下文预算分层
 
@@ -997,6 +997,31 @@ v2.3.0 提供了 **100+ 个智能工具**，分为 13 个功能模块：
 - 单个图片：右键菜单 →「AI 描述」或「AI 标签」
 - 批量处理：AI 设置 → 索引与处理 →「批量生成标签」
 - AI 对话中：直接说"分析这张图片"
+
+### 2️⃣.5 图片 OCR（文字提取）
+
+**功能**：提取图片中的文字，写入 `files.ocr_text`，并由 `buildFileTextForVector` 拼进检索文本（FTS + 向量）。
+
+**使用方式**：文件详情 →「图片文字（OCR）」→「提取文字」。
+
+**约束**：
+
+- 仅支持 `image/*`，复用视觉模型与 `ai.tool.max_image_size_bytes`（默认 5MB）；
+- 结果缓存于 `files.ocr_text`，重复调用直接返回，不重复计费；重新提取会触发 `invalidateAsset(reason='ocr')`；
+- 当前为手动触发；上传解析中的 `policy.ocr` 自动链路尚未接入。
+
+### 2️⃣.6 音视频转写
+
+**功能**：用 Workers AI Whisper（`@cf/openai/whisper`）转写音频/视频语音，写入 `files.transcript_text`，并拼入检索文本。
+
+**使用方式**：文件详情 →「音视频转写」→「开始转写」。
+
+**约束**：
+
+- 仅支持 `audio/*`、`video/*`；体积上限 `ai.transcription.max_file_size_bytes`（默认 25MB）；
+- 模型 ID 可由 `ai.default_model.transcription` 覆盖；调用经 `transcribeAudio()` 统一预扣配额与记账；
+- Workers AI 必须可用（`env.AI`），否则返回明确配置错误；
+- 结果缓存于 `files.transcript_text`，重复调用直接返回。
 
 ### 3️⃣ 语义搜索
 

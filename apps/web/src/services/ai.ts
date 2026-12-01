@@ -497,6 +497,11 @@ export const aiApi = {
         }>;
       }>
     >('/api/ai/tasks/failed-items', { params: { taskId, limit } }),
+  retryFailedTaskItems: (taskId: string, fileIds?: string[]) =>
+    api.post<ApiResponse<{ retried: number }>>('/api/ai/tasks/retry-failed', { taskId, fileIds }),
+  ocr: (fileId: string) => api.post<ApiResponse<{ text: string; cached: boolean }>>(`/api/ai/ocr/${fileId}`),
+  transcribe: (fileId: string) =>
+    api.post<ApiResponse<{ text: string; cached: boolean }>>(`/api/ai/transcribe/${fileId}`),
   deleteIndex: (fileId: string) => api.delete<ApiResponse<{ message: string }>>(`/api/ai/index/${fileId}`),
 
   // ── 批量处理 ──

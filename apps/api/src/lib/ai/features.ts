@@ -22,7 +22,7 @@ import { isEditableFile, logger, logAiError } from '@osshelf/shared';
 import { indexFileVector, buildFileTextForVector } from './vectorIndex';
 import { createTaskRecord } from './aiTaskQueue';
 import { invalidateAsset } from './assetInvalidation';
-import { completeText, type CompleteRequest } from './modelRuntime';
+import { completeText, transcribeAudio, type CompleteRequest } from './modelRuntime';
 import { decryptSecret } from '../s3client';
 import { getAiConfigString, getAiConfigBoolean, getAiConfigNumber } from './aiConfigService';
 import { uint8ArrayToBase64, fetchFileBuffer, buildVisionMessageContent, formatBytes } from './utils';
@@ -518,6 +518,95 @@ export async function generateImageTags(
     return { tags, caption };
   } catch (error) {
     logAiError('生成图片标签', fileId, error);
+    throw error;
+  }
+}
+
+/**
+ * 图片 OCR：用视觉模型提取文字并落库，再触发资产失效重建检索文本。
+ * 与图片标签共用视觉模型与体积上限；无文字时写入空字符串，避免重复调用。
+ */
+export async function generateImageOcr(
+  env: Env,
+  fileId: string,
+  userId?: string
+): Promise<{ text: string; cached: boolean }> {
+  const db = getDb(env.DB);
+  const file = await db.select().from(files).where(eq(files.id, fileId)).get();
+  if (!file) throw new Error('File not found');
+  if (!file.mimeType || !file.mimeType.startsWith('image/')) {
+    throw new Error(`不支持的文件类型: ${file.mimeType || '未知'}，仅支持图片 OCR`);
+  }
+  if (file.ocrText) return { text: file.ocrText, cached: true };
+
+  const imageData = await fetchFileBuffer(env, file);
+  if (!imageData) throw new Error('无法获取图片数据，请检查文件存储配置');
+
+  const uint8Array = new Uint8Array(imageData);
+  const maxImageBytes = await getAiConfigNumber(env, 'ai.tool.max_image_size_bytes', 5 * 1024 * 1024);
+  if (uint8Array.byteLength > maxImageBytes) {
+    throw new Error(`图片过大（${formatBytes(uint8Array.byteLength)}），超过 OCR 上限`);
+  }
+
+  const effectiveUserId = userId || file.userId || 'default';
+  const defaultModels = await getDefaultModels(env);
+
+  try {
+    const raw = await callVisionModel(
+      env,
+      effectiveUserId,
+      defaultModels.imageCaption,
+      Array.from(uint8Array),
+      '请提取图片中的所有文字，按自然阅读顺序输出纯文本。不要描述图片，不要添加解释；没有文字则只输出空内容。',
+      file.mimeType || 'image/jpeg'
+    );
+    const text = raw.trim().slice(0, 20000);
+    const now = new Date().toISOString();
+    await db.update(files).set({ ocrText: text, updatedAt: now }).where(eq(files.id, fileId));
+    await invalidateAsset(env, fileId, { reason: 'ocr' });
+    return { text, cached: false };
+  } catch (error) {
+    logAiError('图片 OCR', fileId, error);
+    throw error;
+  }
+}
+
+/**
+ * 音视频转写：Workers AI Whisper → files.transcript_text → 重建检索文本。
+ * 体积上限默认 25MB（Whisper 输入上限量级），可用 ai.transcription.max_file_size_bytes 调整。
+ */
+export async function generateAudioTranscript(
+  env: Env,
+  fileId: string,
+  userId?: string
+): Promise<{ text: string; cached: boolean }> {
+  const db = getDb(env.DB);
+  const file = await db.select().from(files).where(eq(files.id, fileId)).get();
+  if (!file) throw new Error('File not found');
+
+  const mime = file.mimeType || '';
+  if (!mime.startsWith('audio/') && !mime.startsWith('video/')) {
+    throw new Error(`不支持的文件类型: ${mime || '未知'}，仅支持音频/视频转写`);
+  }
+  if (file.transcriptText) return { text: file.transcriptText, cached: true };
+
+  const buffer = await fetchFileBuffer(env, file);
+  if (!buffer) throw new Error('无法获取音视频数据，请检查文件存储配置');
+
+  const maxBytes = await getAiConfigNumber(env, 'ai.transcription.max_file_size_bytes', 25 * 1024 * 1024);
+  if (buffer.byteLength > maxBytes) {
+    throw new Error(`文件过大（${formatBytes(buffer.byteLength)}），超过转写上限 ${formatBytes(maxBytes)}`);
+  }
+
+  try {
+    const result = await transcribeAudio(env, userId || file.userId || 'default', buffer);
+    const text = result.text.trim().slice(0, 50000);
+    const now = new Date().toISOString();
+    await db.update(files).set({ transcriptText: text, updatedAt: now }).where(eq(files.id, fileId));
+    await invalidateAsset(env, fileId, { reason: 'transcript' });
+    return { text, cached: false };
+  } catch (error) {
+    logAiError('音视频转写', fileId, error);
     throw error;
   }
 }

@@ -531,6 +531,8 @@ export async function buildFileTextForVector(env: Env, fileId: string): Promise<
   }
 
   const aiSummaryText = file.aiSummary || '';
+  const ocrText = file.ocrText || '';
+  const transcriptText = file.transcriptText || '';
 
   let tagsText = '';
   if (file.aiTags) {
@@ -553,9 +555,9 @@ export async function buildFileTextForVector(env: Env, fileId: string): Promise<
 
   let bodyParts: string[];
   if (actualContent) {
-    bodyParts = [actualContent, aiSummaryText, tagsText];
-  } else if (aiSummaryText || tagsText) {
-    bodyParts = [aiSummaryText, tagsText];
+    bodyParts = [actualContent, ocrText, transcriptText, aiSummaryText, tagsText];
+  } else if (ocrText || transcriptText || aiSummaryText || tagsText) {
+    bodyParts = [ocrText, transcriptText, aiSummaryText, tagsText];
   } else {
     bodyParts = [];
   }

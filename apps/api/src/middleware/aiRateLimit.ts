@@ -11,6 +11,7 @@
 import type { MiddlewareHandler } from 'hono';
 import type { Env, Variables } from '../types/env';
 import { reserveAiQuota } from '../lib/ai/usage';
+import { AppError } from './error';
 
 type AiContext = { Bindings: Env; Variables: Variables };
 
@@ -30,22 +31,18 @@ export function aiRateLimit(options: { estimatedTokens?: number } = {}): Middlew
       const decision = result.decision;
       const message = REASON_MESSAGE[decision.reason ?? 'rate_limit'] ?? 'AI 配额不足';
 
-      return c.json(
-        {
-          success: false,
-          error: {
-            code: decision.reason === 'rate_limit' ? 'AI_RATE_LIMIT' : 'AI_QUOTA_EXCEEDED',
-            message,
-            quota: {
-              usedTokens: decision.usedTokens,
-              tokenLimit: decision.tokenLimit,
-              usedRequests: decision.usedRequests,
-              requestLimit: decision.requestLimit,
-            },
-          },
+      // 走统一错误契约，保证前端拿到 name/requestId/timestamp 并可按 code 处理；
+      // 配额明细放 details，不再自造顶层字段。
+      throw new AppError(decision.reason === 'rate_limit' ? 'AI_RATE_LIMIT' : 'AI_QUOTA_EXCEEDED', {
+        message,
+        details: {
+          reason: decision.reason ?? 'rate_limit',
+          usedTokens: decision.usedTokens,
+          tokenLimit: decision.tokenLimit,
+          usedRequests: decision.usedRequests,
+          requestLimit: decision.requestLimit,
         },
-        429
-      );
+      });
     }
 
     try {

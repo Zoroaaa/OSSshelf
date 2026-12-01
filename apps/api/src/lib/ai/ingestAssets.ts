@@ -5,7 +5,8 @@
  * 状态不靠队列回调维护：每次读取按 ai_tasks 的实际状态重算并回写，
  * 这样 Worker 回收、队列积压或手动取消后不会永远停在 processing。
  *
- * 已知边界：OCR 与页码锚点尚未实现，policy.ocr 只作为声明记录，响应里明确 ocrSupported=false。
+ * 已知边界：policy.ocr 尚未接入自动 OCR（手动入口见 POST /api/ai/ocr/:fileId），
+ * 因此这里只记录意图，响应明确 ocrSupported=false；页码锚点同样未实现。
  */
 
 import { and, eq, inArray, isNull } from 'drizzle-orm';

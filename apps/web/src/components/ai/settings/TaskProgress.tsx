@@ -9,9 +9,11 @@
  */
 
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, CheckCircle, RefreshCw, Square, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { useToast } from '@/components/ui/useToast';
+import { getErrorMessage } from '@/utils';
 import { aiApi } from '@/services/api';
 import type { AIIndexTask, AISummarizeTask, AITagsTask } from '@/services/api';
 
@@ -24,8 +26,20 @@ interface TaskProgressProps {
 
 export function TaskProgress({ task, onCancel }: TaskProgressProps) {
   const [showFailures, setShowFailures] = useState(false);
+  const toast = useToast().toast;
+  const queryClient = useQueryClient();
   const taskId = task?.id ?? '';
   const failedCount = task?.failed ?? 0;
+  const retryMutation = useMutation({
+    mutationFn: () => aiApi.retryFailedTaskItems(taskId),
+    onSuccess: (res) => {
+      const retried = res.data.data?.retried ?? 0;
+      toast({ title: retried > 0 ? `已重新入队 ${retried} 个文件` : '没有可重试的失败项' });
+      queryClient.invalidateQueries({ queryKey: ['ai-task-failed-items', taskId] });
+    },
+    onError: (error) =>
+      toast({ title: '重试失败', description: getErrorMessage(error), variant: 'destructive' }),
+  });
   const failedQuery = useQuery({
     queryKey: ['ai-task-failed-items', taskId],
     queryFn: () => aiApi.getFailedTaskItems(taskId, 50).then((res) => res.data.data),
@@ -89,6 +103,17 @@ export function TaskProgress({ task, onCancel }: TaskProgressProps) {
               <AlertTriangle className="h-3 w-3 text-red-500" />
               失败明细 ({failedCount})
               <ChevronDown className={`h-3 w-3 transition-transform ${showFailures ? 'rotate-180' : ''}`} />
+            </Button>
+          )}
+          {failedCount > 0 && task.status !== 'running' && Boolean(taskId) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => retryMutation.mutate()}
+              disabled={retryMutation.isPending}
+              className="text-xs"
+            >
+              {retryMutation.isPending ? '重试中…' : '重试失败项'}
             </Button>
           )}
           {onCancel && canCancel && (

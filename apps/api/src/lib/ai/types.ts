@@ -90,7 +90,8 @@ export type AiFeatureType =
   | 'chat'
   | 'file_summary'
   | 'summary'
-  | 'rename';
+  | 'rename'
+  | 'transcription';
 
 export interface TokenUsage {
   inputTokens: number;

@@ -123,6 +123,48 @@ export async function cancelTask(env: Env, userId: string, type: string): Promis
   return { ...existing, status: 'cancelled', completedAt: now, updatedAt: now, error: '用户手动取消' };
 }
 
+// ─── 重试失败项 ────────────────────────────────────────────────────────────
+
+/**
+ * 把某任务下 failed 的任务项重新入队。
+ *
+ * 复用 enqueueAiTasks 的幂等链路：claimTaskItem 允许 failed → running，
+ * 因此无需重建任务项；resumeFrom 传当前任务 id，避免误跳过本任务的失败文件。
+ */
+export async function retryFailedTaskItems(
+  env: Env,
+  task: TaskProgress,
+  fileIds?: string[]
+): Promise<number> {
+  const db = getDb(env.DB);
+  const rows = await db
+    .select({ fileId: aiTaskItems.fileId })
+    .from(aiTaskItems)
+    .where(and(eq(aiTaskItems.taskId, task.id), eq(aiTaskItems.status, 'failed')))
+    .all();
+
+  let targets = rows.map((row) => row.fileId);
+  if (fileIds && fileIds.length > 0) {
+    const allowed = new Set(fileIds);
+    targets = targets.filter((fileId) => allowed.has(fileId));
+  }
+  if (targets.length === 0) return 0;
+
+  const now = new Date().toISOString();
+  await db
+    .update(aiTasks)
+    .set({ status: 'running', completedAt: null, error: null, updatedAt: now })
+    .where(eq(aiTasks.id, task.id));
+
+  const type = (task.type === 'summarize' ? 'summary' : task.type) as
+    | 'index'
+    | 'summary'
+    | 'tags'
+    | 'agent_batch';
+  await enqueueAiTasks(env, type, targets, task.userId, task.id, task.id);
+  return targets.length;
+}
+
 // ─── 原子进度重算（关键：以任务项状态为准，避免重试重复计数）───────────────
 
 const STALE_TASK_MS = 30 * 60_000;
