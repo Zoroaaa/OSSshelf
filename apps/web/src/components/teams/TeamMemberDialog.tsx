@@ -11,41 +11,15 @@ import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/useToast';
 import { confirmAction } from '@/components/ui/useConfirm';
 import { teamsApi, permissionsApi, type TeamMember } from '@/services/collab';
-import { Loader2, X, UserPlus, Trash2, User, Shield, Crown, Pencil, EyeOff, Search } from 'lucide-react';
+import { Loader2, X, UserPlus, Trash2, User, Shield, Pencil, EyeOff, Search } from 'lucide-react';
 import { cn } from '@/utils';
+import { teamRoleMeta } from './TeamRoleBadge';
 
 interface TeamMemberDialogProps {
   teamId: string;
   teamName: string;
   onClose: () => void;
 }
-
-const roleColorMap: Record<string, { bg: string; text: string; label: string; icon: React.ReactNode }> = {
-  owner: {
-    bg: 'bg-purple-500/10',
-    text: 'text-purple-500',
-    label: '所有者',
-    icon: <Crown className="h-3 w-3" />,
-  },
-  admin: {
-    bg: 'bg-amber-500/10',
-    text: 'text-amber-500',
-    label: '管理员',
-    icon: <Shield className="h-3 w-3" />,
-  },
-  member: {
-    bg: 'bg-gray-500/10',
-    text: 'text-gray-500',
-    label: '成员',
-    icon: <User className="h-3 w-3" />,
-  },
-  guest: {
-    bg: 'bg-muted',
-    text: 'text-muted-foreground',
-    label: '访客',
-    icon: <EyeOff className="h-3 w-3" />,
-  },
-};
 
 type MemberRole = 'owner' | 'admin' | 'member' | 'guest';
 
@@ -264,7 +238,7 @@ const TeamMemberDialog: React.FC<TeamMemberDialogProps> = ({ teamId, teamName, o
                 <label className="text-xs font-medium">角色</label>
                 <div className="flex gap-2">
                   {roleOptions.map((opt) => {
-                    const colors = roleColorMap[opt.value as keyof typeof roleColorMap] ?? roleColorMap.member!;
+                    const colors = teamRoleMeta(opt.value);
                     return (
                       <button
                         key={opt.value}
@@ -353,7 +327,7 @@ const TeamMemberCard: React.FC<TeamMemberCardProps> = ({
   const canEditRole = isOwner && !isTeamOwner && !!onRoleChange;
 
   const currentRole = (member.role as MemberRole) || 'member';
-  const roleStyle = roleColorMap[currentRole as keyof typeof roleColorMap] ?? roleColorMap.member!;
+  const roleStyle = teamRoleMeta(currentRole);
 
   return (
     <div className="flex items-center gap-3 p-2 rounded-lg border bg-muted/30">

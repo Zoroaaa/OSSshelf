@@ -480,8 +480,8 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
         </div>
       )}
 
-      {/* 头部信息 */}
-      <div className="flex items-center justify-between">
+      {/* 头部信息（移动端上下分行，避免团队名与操作挤压） */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-semibold">{teamName}</h2>
@@ -533,7 +533,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
       {storageData && <TeamStorageBar stats={storageData} />}
 
       {/* Tab 切换 */}
-      <div className="flex gap-1 border-b">
+      <div className="flex gap-1 border-b overflow-x-auto no-scrollbar">
         {[
           { key: 'files' as WorkspaceTab, label: '文件', icon: <FolderOpen className="h-4 w-4" /> },
           { key: 'activity' as WorkspaceTab, label: '动态', icon: <Users className="h-4 w-4" /> },
@@ -542,7 +542,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
             key={tab.key}
             onClick={() => setActiveTab(tab.key)}
             className={cn(
-              'flex items-center gap-1.5 px-4 py-2 text-sm font-medium border-b-2 transition-colors',
+              'flex shrink-0 items-center gap-1.5 px-4 py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
               activeTab === tab.key
                 ? 'border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -558,7 +558,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
         <div className="space-y-3">
           {/* 工具栏 */}
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {/* 视图切换 */}
               <div className="flex border rounded-md overflow-hidden">
                 <Button
@@ -585,7 +585,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
               <div className="relative">
                 <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                 <input
-                  className="pl-8 pr-7 h-8 w-40 sm:w-48 rounded-md border bg-background text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="pl-8 pr-7 h-8 w-32 sm:w-48 rounded-md border bg-background text-sm outline-none focus:ring-2 focus:ring-ring"
                   placeholder="搜索文件..."
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
@@ -618,7 +618,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
               </Button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {/* 新建文件夹 */}
               {canWrite && (
                 <>
@@ -734,8 +734,8 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
             </div>
           ) : viewMode === 'list' ? (
             <div className="rounded-lg border overflow-hidden">
-              <div className="grid grid-cols-12 gap-2 px-4 py-2 bg-muted/50 text-xs font-medium text-muted-foreground border-b">
-                <div className="col-span-6">
+              <div className="grid grid-cols-12 items-center gap-2 px-4 py-2 bg-muted/50 text-xs font-medium text-muted-foreground border-b">
+                <div className="col-span-8 sm:col-span-5">
                   <input
                     type="checkbox"
                     checked={selectedFileIds.size === files.length && files.length > 0}
@@ -746,12 +746,12 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
                     名称 {sortBy === 'fileName' && (sortOrder === 'asc' ? '↑' : '↓')}
                   </span>
                 </div>
-                <div className="col-span-1.5 cursor-pointer select-none" onClick={() => handleSort('size')}>
+                <div className="hidden sm:block sm:col-span-2 cursor-pointer select-none" onClick={() => handleSort('size')}>
                   大小 {sortBy === 'size' && (sortOrder === 'asc' ? '↑' : '↓')}
                 </div>
-                <div className="col-span-1.5">权限</div>
-                <div className="col-span-2">操作</div>
-                <div className="col-span-1 cursor-pointer select-none" onClick={() => handleSort('mountedAt')}>
+                <div className="hidden sm:block sm:col-span-1">权限</div>
+                <div className="col-span-4 sm:col-span-3">操作</div>
+                <div className="hidden sm:block sm:col-span-1 cursor-pointer select-none" onClick={() => handleSort('mountedAt')}>
                   日期 {sortBy === 'mountedAt' && (sortOrder === 'asc' ? '↑' : '↓')}
                 </div>
               </div>
@@ -786,7 +786,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
                     selectedFileIds.has(file.fileId) && 'bg-primary/5'
                   )}
                 >
-                  <div className="col-span-6 flex items-center gap-2 min-w-0">
+                  <div className="col-span-8 sm:col-span-5 flex items-center gap-2 min-w-0">
                     <input
                       type="checkbox"
                       checked={selectedFileIds.has(file.fileId)}
@@ -831,13 +831,13 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
                       </>
                     )}
                   </div>
-                  <div className="col-span-1.5 text-sm text-muted-foreground">
+                  <div className="hidden sm:block sm:col-span-2 text-sm text-muted-foreground">
                     {file.isFolder ? '-' : formatBytes(file.size)}
                   </div>
-                  <div className="col-span-1.5">
+                  <div className="hidden sm:block sm:col-span-1">
                     <PermissionBadge permission={file.permission} />
                   </div>
-                  <div className="col-span-2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity touch-visible">
+                  <div className="col-span-4 sm:col-span-3 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity touch-visible">
                     {!file.isFolder && (
                       <>
                         <Button
@@ -908,7 +908,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
                         </Button>
                       ))}
                   </div>
-                  <div className="col-span-1 text-xs text-muted-foreground">{getFileDate(file)}</div>
+                  <div className="hidden sm:block sm:col-span-1 text-xs text-muted-foreground">{getFileDate(file)}</div>
                 </div>
               ))}
             </div>

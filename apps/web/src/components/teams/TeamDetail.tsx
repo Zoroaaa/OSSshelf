@@ -13,22 +13,9 @@ import { confirmAction } from '@/components/ui/useConfirm';
 import { teamsApi, type TeamMember, type TeamResource } from '@/services/collab';
 import TeamActivityFeed from './TeamActivityFeed';
 import TeamInviteRecords from './TeamInviteRecords';
-import {
-  Users,
-  FolderOpen,
-  Loader2,
-  X,
-  Shield,
-  Settings,
-  Trash2,
-  Pencil,
-  Crown,
-  User,
-  EyeOff,
-  Clock,
-  Mail,
-} from 'lucide-react';
+import { Users, FolderOpen, Loader2, X, Settings, Trash2, Pencil, Crown, User, Clock, Mail } from 'lucide-react';
 import { cn, formatBytes } from '@/utils';
+import { TeamRoleBadge } from './TeamRoleBadge';
 
 interface TeamDetailProps {
   teamId: string;
@@ -36,33 +23,6 @@ interface TeamDetailProps {
 }
 
 type TabType = 'members' | 'invites' | 'resources' | 'activity' | 'settings';
-
-const roleColorMap: Record<string, { bg: string; text: string; label: string; icon: React.ReactNode }> = {
-  owner: {
-    bg: 'bg-purple-500/10',
-    text: 'text-purple-500',
-    label: '所有者',
-    icon: <Crown className="h-3 w-3" />,
-  },
-  admin: {
-    bg: 'bg-amber-500/10',
-    text: 'text-amber-500',
-    label: '管理员',
-    icon: <Shield className="h-3 w-3" />,
-  },
-  member: {
-    bg: 'bg-gray-500/10',
-    text: 'text-gray-500',
-    label: '成员',
-    icon: <User className="h-3 w-3" />,
-  },
-  guest: {
-    bg: 'bg-muted',
-    text: 'text-muted-foreground',
-    label: '访客',
-    icon: <EyeOff className="h-3 w-3" />,
-  },
-};
 
 const TeamDetail: React.FC<TeamDetailProps> = ({ teamId, onClose }) => {
   const { toast } = useToast();
@@ -210,14 +170,14 @@ const TeamDetail: React.FC<TeamDetailProps> = ({ teamId, onClose }) => {
         </div>
       </div>
 
-      {/* Tab 切换 */}
-      <div className="flex gap-1 border-b">
+      {/* Tab 切换（移动端可横向滚动，避免 5 个页签被压缩） */}
+      <div className="flex gap-1 border-b overflow-x-auto no-scrollbar">
         {tabs.map((tab) => (
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key)}
             className={cn(
-              'flex items-center gap-1.5 px-4 py-2 text-sm font-medium border-b-2 transition-colors',
+              'flex shrink-0 items-center gap-1.5 px-4 py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
               activeTab === tab.key
                 ? 'border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -327,30 +287,18 @@ const MembersSection: React.FC<MembersSectionProps> = ({ members, isLoading, tea
 
   return (
     <div className="space-y-2">
-      {members.map((member) => {
-        const roleStyle = roleColorMap[member.role as keyof typeof roleColorMap] ?? roleColorMap.member!;
-        return (
-          <div key={member.id} className="flex items-center gap-3 p-3 rounded-lg border bg-muted/30">
-            <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-              <User className="h-4 w-4 text-primary" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium truncate">{member.name || member.email}</p>
-              <p className="text-xs text-muted-foreground truncate">{member.email}</p>
-            </div>
-            <span
-              className={cn(
-                'flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium',
-                roleStyle.bg,
-                roleStyle.text
-              )}
-            >
-              {roleStyle.icon}
-              {roleStyle.label}
-            </span>
+      {members.map((member) => (
+        <div key={member.id} className="flex items-center gap-3 p-3 rounded-lg border bg-muted/30">
+          <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+            <User className="h-4 w-4 text-primary" />
           </div>
-        );
-      })}
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium truncate">{member.name || member.email}</p>
+            <p className="text-xs text-muted-foreground truncate">{member.email}</p>
+          </div>
+          <TeamRoleBadge role={member.role} />
+        </div>
+      ))}
     </div>
   );
 };

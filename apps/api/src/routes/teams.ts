@@ -10,7 +10,7 @@
 
 import { Hono } from 'hono';
 import { eq, and, isNull } from 'drizzle-orm';
-import { getDb, teamMembers, teamResources, files, users } from '../db';
+import { getDb, teamResources, files } from '../db';
 import { authMiddleware, denyApiKeyAuth } from '../middleware/auth';
 import { throwAppError } from '../middleware/error';
 import type { Env, Variables } from '../types/env';
@@ -125,27 +125,14 @@ app.get('/:id', async (c) => {
   const teamId = c.req.param('id');
   const db = getDb(c.env.DB);
 
+  // getTeam 同时完成成员校验并返回 userRole/isOwner，无需在路由重复查成员表
   const team = await getTeam(db, teamId, userId);
 
   if (!team) {
     throwAppError('TEAM_NOT_FOUND', '团队不存在');
   }
 
-  // 获取当前用户角色
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
-
-  return c.json({
-    success: true,
-    data: {
-      ...team,
-      userRole: membership?.role ?? null,
-      isOwner: team.ownerId === userId,
-    },
-  });
+  return c.json({ success: true, data: team });
 });
 
 /** 更新团队信息 */
@@ -248,40 +235,28 @@ app.get('/:id/members', async (c) => {
   const db = getDb(c.env.DB);
 
   // 验证当前用户是否是团队成员
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
 
   if (!membership) {
     throwAppError('TEAM_ACCESS_DENIED', '您不是该团队的成员');
   }
 
+  // listTeamMembers 已 join users，name/email 随查询返回，无需逐成员补查
   const members = await listTeamMembers(db, teamId);
 
-  // 补充 name 和 email
-  const membersWithInfo = await Promise.all(
-    members.map(async (m) => {
-      const user = await db
-        .select({ name: users.name, email: users.email })
-        .from(users)
-        .where(eq(users.id, m.userId))
-        .get();
-      return {
-        id: m.id,
-        teamId,
-        userId: m.userId,
-        role: m.role,
-        addedBy: null,
-        createdAt: m.createdAt,
-        name: user?.name ?? m.userName ?? null,
-        email: user?.email ?? null,
-      };
-    })
-  );
-
-  return c.json({ success: true, data: membersWithInfo });
+  return c.json({
+    success: true,
+    data: members.map((m) => ({
+      id: m.id,
+      teamId,
+      userId: m.userId,
+      role: m.role,
+      addedBy: null,
+      createdAt: m.createdAt,
+      name: m.userName,
+      email: m.email,
+    })),
+  });
 });
 
 /** 添加成员 */
@@ -460,40 +435,16 @@ app.get('/:id/resources/list', async (c) => {
   const db = getDb(c.env.DB);
 
   // 验证访问权限
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
 
   if (!membership) {
     throwAppError('TEAM_ACCESS_DENIED', '您不是该团队的成员');
   }
 
+  // 文件详情已随挂载记录 join 返回，无需逐资源补查
   const resources = await listTeamResources(db, teamId);
 
-  // 补充文件详细信息
-  const resourcesWithFileInfo = await Promise.all(
-    resources.map(async (r) => {
-      const file = await db
-        .select({
-          fileName: files.name,
-          filePath: files.path,
-          isFolder: files.isFolder,
-          mimeType: files.mimeType,
-          size: files.size,
-        })
-        .from(files)
-        .where(eq(files.id, r.fileId))
-        .get();
-      return {
-        ...r,
-        file: file ?? null,
-      };
-    })
-  );
-
-  return c.json({ success: true, data: resourcesWithFileInfo });
+  return c.json({ success: true, data: resources });
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -576,11 +527,7 @@ app.get('/:id/invites', async (c) => {
   const teamId = c.req.param('id');
   const db = getDb(c.env.DB);
 
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
   if (!membership || !teamRoleAllows(membership.role, 'admin')) {
     throwAppError('FORBIDDEN', '只有管理员可查看邀请列表');
   }
@@ -597,11 +544,7 @@ app.get('/:id/invites/all', async (c) => {
   const db = getDb(c.env.DB);
 
   // 权限验证：只有团队成员可以查看邀请记录
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
   if (!membership) {
     throwAppError('TEAM_ACCESS_DENIED', '您不是该团队的成员');
   }
@@ -655,11 +598,7 @@ app.get('/:id/activities', async (c) => {
   const limit = parseInt(c.req.query('limit') || '30', 10);
   const offset = parseInt(c.req.query('offset') || '0', 10);
 
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
   if (!membership) {
     throwAppError('TEAM_ACCESS_DENIED', '您不是该团队成员');
   }
@@ -678,11 +617,7 @@ app.get('/:id/storage', async (c) => {
   const teamId = c.req.param('id');
   const db = getDb(c.env.DB);
 
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
   if (!membership) {
     throwAppError('TEAM_ACCESS_DENIED', '您不是该团队成员');
   }
@@ -780,11 +715,7 @@ app.get('/:id/workspace/all-files', async (c) => {
   const folderId = c.req.query('folderId') || undefined;
   const db = getDb(c.env.DB);
 
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
   if (!membership) throwAppError('TEAM_ACCESS_DENIED', '您不是该团队成员');
 
   // 该端点供工作区前端做本地搜索/排序，返回完整列表

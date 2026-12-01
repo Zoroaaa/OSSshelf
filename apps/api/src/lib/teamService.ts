@@ -111,25 +111,27 @@ export async function getTeam(
   description: string | null;
   ownerId: string;
   createdAt: string;
-  memberCount?: number;
+  memberCount: number;
+  /** 仅在传入 userId 且确实为成员时返回 */
+  userRole?: string;
+  isOwner?: boolean;
 } | null> {
   const team = await db.select().from(teams).where(eq(teams.id, teamId)).get();
   if (!team) return null;
 
+  // 传入 userId 时同时完成“成员校验 + 角色返回”，避免路由再查一次成员表
+  let userRole: string | undefined;
   if (userId) {
-    const member = await db
-      .select()
-      .from(teamMembers)
-      .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-      .get();
-    if (!member) return null;
+    const membership = await getTeamMembership(db, teamId, userId);
+    if (!membership) return null;
+    userRole = membership.role;
   }
 
-  const memberCount = await db
-    .select({ count: teamMembers.id })
+  const countRow = await db
+    .select({ count: sql<number>`count(*)` })
     .from(teamMembers)
     .where(eq(teamMembers.teamId, teamId))
-    .all();
+    .get();
 
   return {
     id: team.id,
@@ -137,7 +139,8 @@ export async function getTeam(
     description: team.description,
     ownerId: team.ownerId,
     createdAt: team.createdAt,
-    memberCount: memberCount.length,
+    memberCount: Number(countRow?.count ?? 0),
+    ...(userId ? { userRole, isOwner: team.ownerId === userId } : {}),
   };
 }
 
@@ -165,14 +168,17 @@ export async function updateTeam(
   }
 
   // 只有 owner 或 admin 可以更新团队信息
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
 
   if (!membership || !teamRoleAllows(membership.role, 'admin')) {
     return { success: false, error: '只有团队管理员可以修改团队信息' };
+  }
+
+  // 配额与默认角色属于团队治理参数：管理员可改名称/描述，但只有 owner 能改这两项，
+  // 否则管理员可借“默认角色”把新成员直接提成 admin，形成权限自升。
+  const isOwner = team.ownerId === userId;
+  if (!isOwner && (input.storageQuota !== undefined || input.defaultMemberRole !== undefined)) {
+    return { success: false, error: '只有团队所有者可以修改存储配额和默认成员角色' };
   }
 
   const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
@@ -338,22 +344,6 @@ export async function listTeams(
     .where(eq(teams.ownerId, userId))
     .all();
 
-  const ownedWithCounts = await Promise.all(
-    ownedTeams.map(async (team) => {
-      const countResult = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(teamMembers)
-        .where(eq(teamMembers.teamId, team.id))
-        .get();
-      return {
-        ...team,
-        memberCount: Number(countResult?.count ?? 0),
-        userRole: 'owner' as const,
-        isOwner: true,
-      };
-    })
-  );
-
   // 用户加入的团队（非 owner）
   const joinedTeams = await db
     .select({
@@ -369,27 +359,37 @@ export async function listTeams(
     .where(and(eq(teamMembers.userId, userId), sql`${teamMembers.role} != 'owner'`))
     .all();
 
-  const joinedWithCounts = await Promise.all(
-    joinedTeams.map(async (team) => {
-      const countResult = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(teamMembers)
-        .where(eq(teamMembers.teamId, team.id))
-        .get();
-      return {
-        id: team.id,
-        name: team.name,
-        description: team.description,
-        memberCount: Number(countResult?.count ?? 0),
-        userRole: team.role,
-        isOwner: false,
-        createdAt: team.createdAt,
-        updatedAt: team.updatedAt,
-      };
-    })
-  );
+  // 成员数一次分组查询取回，避免原先每个团队一次 count 的 N+1
+  const teamIds = [...new Set([...ownedTeams.map((t) => t.id), ...joinedTeams.map((t) => t.id)])];
+  const countRows =
+    teamIds.length > 0
+      ? await db
+          .select({ teamId: teamMembers.teamId, count: sql<number>`count(*)` })
+          .from(teamMembers)
+          .where(inArray(teamMembers.teamId, teamIds))
+          .groupBy(teamMembers.teamId)
+          .all()
+      : [];
+  const countMap = new Map(countRows.map((row) => [row.teamId, Number(row.count)]));
 
-  return { owned: ownedWithCounts, joined: joinedWithCounts };
+  return {
+    owned: ownedTeams.map((team) => ({
+      ...team,
+      memberCount: countMap.get(team.id) ?? 0,
+      userRole: 'owner',
+      isOwner: true,
+    })),
+    joined: joinedTeams.map((team) => ({
+      id: team.id,
+      name: team.name,
+      description: team.description,
+      memberCount: countMap.get(team.id) ?? 0,
+      userRole: team.role,
+      isOwner: false,
+      createdAt: team.createdAt,
+      updatedAt: team.updatedAt,
+    })),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -410,11 +410,7 @@ export async function manageTeamMembers(
     return { success: false, error: '团队不存在' };
   }
 
-  const operatorMembership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const operatorMembership = await getTeamMembership(db, teamId, userId);
 
   if (!operatorMembership) {
     return { success: false, error: '您不是该团队的成员' };
@@ -427,6 +423,11 @@ export async function manageTeamMembers(
       // admin 或 owner 可添加成员
       if (!teamRoleAllows(operatorMembership.role, 'admin')) {
         return { success: false, error: '只有管理员或所有者可以添加成员' };
+      }
+
+      // 管理员只能添加 member/guest；admin 的授予收敛到 owner，避免管理员互相提权
+      if ((role || 'member') === 'admin' && operatorMembership.role !== 'owner') {
+        return { success: false, error: '只有团队所有者可以添加管理员' };
       }
 
       const targetUser = await db.select().from(users).where(eq(users.id, targetUserId)).get();
@@ -592,12 +593,16 @@ export async function manageTeamMembers(
 export async function listTeamMembers(
   db: DrizzleDb,
   teamId: string
-): Promise<Array<{ id: string; userId: string; userName: string | null; role: string; createdAt: string }>> {
+): Promise<
+  Array<{ id: string; userId: string; userName: string | null; email: string | null; role: string; createdAt: string }>
+> {
+  // 一次 join 取回用户名与邮箱，路由不再逐个成员补查 users（原 N+1）
   const members = await db
     .select({
       id: teamMembers.id,
       userId: teamMembers.userId,
       userName: users.name,
+      email: users.email,
       role: teamMembers.role,
       createdAt: teamMembers.createdAt,
     })
@@ -610,6 +615,7 @@ export async function listTeamMembers(
     id: m.id,
     userId: m.userId,
     userName: m.userName,
+    email: m.email ?? null,
     role: m.role,
     createdAt: m.createdAt,
   }));
@@ -634,11 +640,7 @@ export async function mountResourceToTeam(
   }
 
   // 检查操作者是否是团队成员且有权限
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
 
   if (!membership) {
     return { success: false, error: '您不是该团队成员' };
@@ -809,11 +811,7 @@ export async function unmountResourceFromTeam(
   }
 
   // 检查操作者权限
-  const membership = await db
-    .select()
-    .from(teamMembers)
-    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
-    .get();
+  const membership = await getTeamMembership(db, teamId, userId);
 
   if (!membership) {
     return { success: false, error: '您不是该团队成员' };
@@ -874,12 +872,31 @@ export async function unmountResourceFromTeam(
 export async function listTeamResources(
   db: DrizzleDb,
   teamId: string
-): Promise<Array<{ id: string; fileId: string; fileName: string | null; mountedBy: string; mountedAt: string }>> {
+): Promise<
+  Array<{
+    id: string;
+    teamId: string;
+    fileId: string;
+    fileName: string | null;
+    filePath: string | null;
+    isFolder: boolean;
+    mimeType: string | null;
+    size: number;
+    mountedBy: string;
+    mountedAt: string;
+  }>
+> {
+  // 文件详情随挂载记录一次 join 返回，路由不再逐个资源补查 files（原 N+1）
   const resources = await db
     .select({
       id: teamResources.id,
+      teamId: teamResources.teamId,
       fileId: teamResources.fileId,
       fileName: files.name,
+      filePath: files.path,
+      isFolder: files.isFolder,
+      mimeType: files.mimeType,
+      size: files.size,
       mountedBy: teamResources.mountedBy,
       mountedAt: teamResources.mountedAt,
     })
@@ -890,8 +907,13 @@ export async function listTeamResources(
 
   return resources.map((r) => ({
     id: r.id,
+    teamId: r.teamId,
     fileId: r.fileId,
     fileName: r.fileName,
+    filePath: r.filePath,
+    isFolder: Boolean(r.isFolder),
+    mimeType: r.mimeType,
+    size: Number(r.size ?? 0),
     mountedBy: r.mountedBy,
     mountedAt: r.mountedAt,
   }));

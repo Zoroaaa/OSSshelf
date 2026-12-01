@@ -5,6 +5,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { teamsApi } from '@/services/collab';
 import TeamWorkspace from '@/components/teams/TeamWorkspace';
@@ -18,6 +19,9 @@ import { cn } from '@/utils';
 
 const Teams: React.FC = () => {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  // 路由参数是当前团队的唯一来源：/teams/:teamId 可直接分享/刷新后保持选中
+  const { teamId: routeTeamId } = useParams<{ teamId?: string }>();
   // 所有团队列表（用于切换器）
   const { data: teamsData, isLoading } = useQuery({
     queryKey: ['user-teams'],
@@ -26,8 +30,8 @@ const Teams: React.FC = () => {
 
   const allTeams = teamsData ? [...(teamsData.owned || []), ...(teamsData.joined || [])] : [];
 
-  // 当前选中的团队 ID（默认第一个）
-  const [activeTeamId, setActiveTeamId] = useState<string | null>(null);
+  // 当前选中的团队 ID（默认第一个，路由带 :teamId 时以其为准）
+  const [activeTeamId, setActiveTeamId] = useState<string | null>(routeTeamId ?? null);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isMemberOpen, setIsMemberOpen] = useState(false);
@@ -53,14 +57,22 @@ const Teams: React.FC = () => {
     };
   }, [isSwitcherOpen]);
 
-  // 当团队列表加载完成后，自动选中第一个
+  // 当团队列表加载完成后，优先选中 URL 指定团队，否则回落到第一个
   const currentTeam = activeTeamId ? allTeams.find((t) => t.id === activeTeamId) : (allTeams[0] ?? null);
 
-  React.useEffect(() => {
-    if (!activeTeamId && allTeams.length > 0) {
-      setActiveTeamId(allTeams[0]!.id);
-    }
-  }, [allTeams, activeTeamId]);
+  useEffect(() => {
+    const fallback = allTeams[0];
+    if (!fallback) return;
+    if (activeTeamId && allTeams.some((t) => t.id === activeTeamId)) return;
+    const fromRoute = routeTeamId && allTeams.some((t) => t.id === routeTeamId) ? routeTeamId : null;
+    setActiveTeamId(fromRoute ?? fallback.id);
+  }, [allTeams, activeTeamId, routeTeamId]);
+
+  const selectTeam = (id: string) => {
+    setActiveTeamId(id);
+    setIsSwitcherOpen(false);
+    if (routeTeamId !== id) navigate(`/teams/${id}`, { replace: true });
+  };
 
   if (isLoading) {
     return (
@@ -85,9 +97,9 @@ const Teams: React.FC = () => {
 
   return (
     <div className="space-y-0">
-      {/* ── 工作区顶栏：团队切换 + 操作 ── */}
-      <div className="flex items-center justify-between pb-4 border-b">
-        <div className="flex items-center gap-3">
+      {/* ── 工作区顶栏：团队切换 + 操作（移动端分行，避免按钮挤压团队名）── */}
+      <div className="flex flex-col gap-3 pb-4 border-b sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
           {/* 团队切换器 */}
           {allTeams.length > 1 ? (
             <div className="relative" ref={switcherRef}>
@@ -101,7 +113,7 @@ const Teams: React.FC = () => {
                   'flex items-center gap-2 px-3 py-2 rounded-lg border hover:border-primary/50 transition-colors bg-card touch-target-sm'
                 )}
               >
-                <span className="font-semibold">{currentTeam?.name}</span>
+                <span className="font-semibold max-w-[180px] truncate">{currentTeam?.name}</span>
                 {currentTeam?.isOwner && (
                   <span className="px-1.5 py-0.5 text-[10px] bg-primary/10 text-primary rounded">所有者</span>
                 )}
@@ -121,10 +133,7 @@ const Teams: React.FC = () => {
                       type="button"
                       role="option"
                       aria-selected={team.id === currentTeam?.id}
-                      onClick={() => {
-                        setActiveTeamId(team.id);
-                        setIsSwitcherOpen(false);
-                      }}
+                      onClick={() => selectTeam(team.id)}
                       className={cn(
                         'w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-muted transition-colors touch-target-sm',
                         team.id === currentTeam?.id && 'bg-primary/5 text-primary font-medium'
@@ -142,8 +151,8 @@ const Teams: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold">{currentTeam?.name}</h1>
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="text-xl font-bold truncate">{currentTeam?.name}</h1>
               {currentTeam?.isOwner && (
                 <span className="px-2 py-0.5 text-xs bg-primary/10 text-primary rounded">所有者</span>
               )}
@@ -154,7 +163,7 @@ const Teams: React.FC = () => {
         </div>
 
         {/* 操作按钮组 */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {(currentTeam?.userRole === 'admin' || currentTeam?.userRole === 'owner' || currentTeam?.isOwner) && (
             <>
               <Button variant="outline" size="sm" onClick={() => setIsInviteOpen(true)}>

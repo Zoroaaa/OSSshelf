@@ -1,6 +1,9 @@
 /**
  * TeamList.tsx
  * 团队列表主组件
+ *
+ * 卡片布局约定：移动端标题与操作分行（flex-col），避免操作区挤压标题导致中文逐字竖排；
+ * 标题单行截断，元信息与操作按钮均可换行，触控目标不小于 36px。
  */
 
 import React, { useState } from 'react';
@@ -18,6 +21,7 @@ import TeamCreateDialog from './TeamCreateDialog';
 import TeamMemberDialog from './TeamMemberDialog';
 import TeamResourceMountDialog from './TeamResourceMountDialog';
 import TeamDetail from './TeamDetail';
+import { TeamRoleBadge } from './TeamRoleBadge';
 
 interface TeamListProps {
   className?: string;
@@ -92,24 +96,22 @@ const TeamList: React.FC<TeamListProps> = ({ className, mode = 'default' }) => {
 
   return (
     <div className={cn('space-y-4', className)}>
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <h2 className="text-xl font-semibold">{mode === 'management' ? '团队管理' : '我的团队'}</h2>
           <p className="text-sm text-muted-foreground mt-1">
             {mode === 'management' ? '管理所有团队的协作资源与成员' : '创建或加入团队以协作管理资源'}
           </p>
         </div>
-        {mode === 'management' ? (
-          <Button variant="outline" size="sm" onClick={() => setIsCreateOpen(true)}>
-            <Plus className="h-4 w-4 mr-1" />
-            创建团队
-          </Button>
-        ) : (
-          <Button onClick={() => setIsCreateOpen(true)}>
-            <Plus className="h-4 w-4 mr-1" />
-            创建团队
-          </Button>
-        )}
+        <Button
+          variant={mode === 'management' ? 'outline' : 'default'}
+          size="sm"
+          className="self-start sm:self-auto shrink-0"
+          onClick={() => setIsCreateOpen(true)}
+        >
+          <Plus className="h-4 w-4 mr-1" />
+          创建团队
+        </Button>
       </div>
 
       {!allTeams || allTeams.length === 0 ? (
@@ -220,25 +222,27 @@ const TeamCard: React.FC<TeamCardProps> = ({
 
   return (
     <div
-      className={cn('bg-card rounded-lg border p-4 hover:border-primary/50 transition-colors', isManagement && 'p-3')}
+      className={cn(
+        'bg-card rounded-lg border p-4 hover:border-primary/50 transition-colors',
+        isManagement && 'p-3'
+      )}
     >
-      <div className="flex items-start justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        {/* 标题与元信息：min-w-0 + truncate 防止窄屏被操作区挤压成逐字换行 */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className={cn('font-medium', isManagement && 'text-sm')}>{team.name}</h3>
-            {team.isOwner ? (
-              <span className="px-2 py-0.5 text-xs bg-primary/10 text-primary rounded">所有者</span>
-            ) : (
-              isManagement && <span className="px-2 py-0.5 text-xs bg-muted text-muted-foreground rounded">成员</span>
-            )}
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className={cn('font-medium truncate', isManagement && 'text-sm')} title={team.name}>
+              {team.name}
+            </h3>
+            <TeamRoleBadge role={team.isOwner ? 'owner' : team.userRole} />
           </div>
           {!isManagement && team.description && (
-            <p className="text-sm text-muted-foreground mt-1">{team.description}</p>
+            <p className="text-sm text-muted-foreground mt-1 line-clamp-2 break-words">{team.description}</p>
           )}
           <div
             className={cn(
-              'flex items-center gap-4 mt-2 text-xs text-muted-foreground flex-wrap',
-              isManagement && 'gap-3'
+              'flex items-center gap-3 mt-1.5 text-xs text-muted-foreground flex-wrap',
+              isManagement && 'gap-2'
             )}
           >
             <span className="flex items-center gap-1">
@@ -248,7 +252,7 @@ const TeamCard: React.FC<TeamCardProps> = ({
             {isManagement ? (
               <span className="flex items-center gap-1">
                 <Settings className="h-3 w-3" />
-                {team.userRole || '成员'}
+                {team.isOwner ? '所有者' : team.userRole || '成员'}
               </span>
             ) : (
               <span className="flex items-center gap-1">
@@ -258,29 +262,31 @@ const TeamCard: React.FC<TeamCardProps> = ({
             )}
           </div>
         </div>
-        <div className={cn('flex items-center gap-2 shrink-0', isManagement && 'gap-1')}>
+
+        {/* 操作区：移动端独占一行并可换行，桌面端靠右 */}
+        <div className="flex shrink-0 flex-wrap items-center gap-1 sm:justify-end">
           {isManagement ? (
             <>
-              <Button variant="ghost" size="sm" onClick={() => onNavigateWorkspace(team.id)} title="进入工作区">
+              <Button variant="ghost" size="sm" className="h-9" onClick={() => onNavigateWorkspace(team.id)}>
                 <FolderOpen className="h-4 w-4 mr-1" />
                 工作区
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => onManageMembers(team.id)} title="管理团队">
+              <Button variant="ghost" size="sm" className="h-9" onClick={() => onManageMembers(team.id)}>
                 <Settings className="h-4 w-4 mr-1" />
                 管理
               </Button>
             </>
           ) : (
             <>
-              <Button variant="ghost" size="sm" onClick={() => onManageMembers(team.id)} title="管理成员">
+              <Button variant="ghost" size="sm" className="h-9" onClick={() => onManageMembers(team.id)}>
                 <UserPlus className="h-4 w-4 mr-1" />
                 成员
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => onNavigateWorkspace(team.id)} title="工作区">
+              <Button variant="ghost" size="sm" className="h-9" onClick={() => onNavigateWorkspace(team.id)}>
                 <FolderOpen className="h-4 w-4 mr-1" />
                 工作区
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => onManageResources(team.id)} title="管理资源">
+              <Button variant="ghost" size="sm" className="h-9" onClick={() => onManageResources(team.id)}>
                 <FolderOpen className="h-4 w-4 mr-1" />
                 资源
               </Button>
@@ -291,6 +297,7 @@ const TeamCard: React.FC<TeamCardProps> = ({
                     size="icon"
                     className="h-9 w-9"
                     title="设置"
+                    aria-label="团队设置"
                     onClick={() => onNavigateSettings?.(team.id)}
                   >
                     <Settings className="h-4 w-4" />
@@ -302,6 +309,7 @@ const TeamCard: React.FC<TeamCardProps> = ({
                     onClick={() => onDelete(team.id, team.name)}
                     disabled={isDeleting}
                     title="删除团队"
+                    aria-label="删除团队"
                   >
                     {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                   </Button>
