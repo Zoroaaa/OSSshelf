@@ -47,6 +47,7 @@ import aiChatRoutes from './routes/aiChatRoutes';
 import aiUsageRoutes from './routes/aiUsageRoutes';
 import analyticsRoutes from './routes/analytics';
 import notificationsRoutes from './routes/notifications';
+import commentsRoutes from './routes/comments';
 import { createDocsRoutes } from './routes/docs';
 import { errorHandler, installErrorHandler, onAppError } from './middleware/error';
 import { runAllCleanupTasks } from './lib/cleanup';
@@ -170,6 +171,7 @@ const subApps = [
   aiChatRoutes,
   analyticsRoutes,
   notificationsRoutes,
+  commentsRoutes,
   cronRoutes,
   webdavRoutes,
 ];
@@ -218,6 +220,7 @@ app.route('/api/ai-config', aiConfigRoutes);
 app.route('/api/ai-chat', aiChatRoutes);
 app.route('/api/analytics', analyticsRoutes);
 app.route('/api/notifications', notificationsRoutes);
+app.route('/api/comments', commentsRoutes);
 // 文档路由：必须在所有业务路由之后注册，以便从 app.routes 提取完整路由列表
 const docsRoutes = installErrorHandler(createDocsRoutes(app));
 app.route('/api', docsRoutes);

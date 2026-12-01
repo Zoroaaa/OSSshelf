@@ -45,6 +45,8 @@ export type NotificationType =
   | 'registration_closed'
   | 'invite_registration_opened'
   | 'invite_registration_closed'
+  | 'trash_expiring'
+  | 'storage_quota_warning'
   | 'system';
 
 interface CreateNotificationParams {

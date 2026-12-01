@@ -14,9 +14,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { bucketsApi, PROVIDER_META, type StorageBucket, type BucketFormData } from '@/services/api';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
 import { useToast } from '@/components/ui/useToast';
 import { formatBytes } from '@/utils';
+import { getErrorMessage } from '@/utils';
 import { cn } from '@/utils';
 import {
   Plus,
@@ -24,7 +26,6 @@ import {
   Star,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
   Eye,
   EyeOff,
   ChevronDown,
@@ -649,6 +650,25 @@ export default function Buckets() {
       toast({ title: '操作失败', description: e.response?.data?.error?.message, variant: 'destructive' }),
   });
 
+  const healthCheckMutation = useMutation({
+    mutationFn: () => bucketsApi.healthCheck(),
+    onSuccess: (res) => {
+      const result = res.data.data;
+      if (!result) return;
+      const next: Record<string, { connected: boolean; message: string }> = {};
+      for (const item of result.items) {
+        next[item.id] = { connected: item.healthy, message: `${item.message}（${item.latencyMs}ms）` };
+      }
+      setTestResults((prev) => ({ ...prev, ...next }));
+      toast({
+        title: result.checked === 0 ? '没有启用的存储桶' : `巡检完成：${result.healthy}/${result.checked} 正常`,
+        variant: result.checked > 0 && result.healthy < result.checked ? 'destructive' : 'default',
+      });
+    },
+    onError: (error: unknown) =>
+      toast({ title: '巡检失败', description: getErrorMessage(error), variant: 'destructive' }),
+  });
+
   const handleTest = async (id: string) => {
     setTestingId(id);
     try {
@@ -677,6 +697,14 @@ export default function Buckets() {
       </div>
 
       <div className="flex items-center gap-2 flex-wrap justify-end">
+        <Button
+          variant="outline"
+          onClick={() => healthCheckMutation.mutate()}
+          disabled={healthCheckMutation.isPending || buckets.length === 0}
+        >
+          <Wifi className="h-4 w-4 mr-1.5" />
+          {healthCheckMutation.isPending ? '巡检中…' : '巡检全部'}
+        </Button>
         <Button
           onClick={() => {
             setShowForm(true);
@@ -769,37 +797,34 @@ export default function Buckets() {
 
       {/* Delete confirm */}
       {deleteConfirmId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <Card className="w-full max-w-md shadow-xl">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
-                  <AlertTriangle className="h-4 w-4 text-red-500" />
-                </div>
-                <CardTitle className="text-base text-red-500">确认删除存储桶</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                删除存储桶配置后，该存储桶中的文件记录仍会保留，但将无法通过此系统访问或操作这些文件。
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="destructive"
-                  className="flex-1"
-                  onClick={() => deleteMutation.mutate(deleteConfirmId!)}
-                  disabled={deleteMutation.isPending}
-                >
-                  {deleteMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                  确认删除
-                </Button>
-                <Button variant="outline" onClick={() => setDeleteConfirmId(null)}>
-                  取消
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+        <AppDialog
+          open
+          onClose={() => setDeleteConfirmId(null)}
+          title="确认删除存储桶"
+          widthClass="max-w-md"
+          dismissible={false}
+          footer={
+            <>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  if (deleteConfirmId) deleteMutation.mutate(deleteConfirmId);
+                }}
+                disabled={deleteMutation.isPending}
+              >
+                {deleteMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                确认删除
+              </Button>
+              <Button variant="outline" onClick={() => setDeleteConfirmId(null)}>
+                取消
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-muted-foreground">
+            删除存储桶配置后，该存储桶中的文件记录仍会保留，但将无法通过此系统访问或操作这些文件。
+          </p>
+        </AppDialog>
       )}
 
       {/* Migrate bucket dialog */}

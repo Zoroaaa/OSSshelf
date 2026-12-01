@@ -1,7 +1,7 @@
 # OSSshelf 架构文档
 
 **版本**: v3.2.0
-**更新日期**: 2026-11-04
+**更新日期**: 2026-12-01
 
 ---
 
@@ -618,6 +618,40 @@ CREATE TABLE file_tags (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ```
+
+#### 安全与协作（v3.2 增量）
+
+```sql
+-- 两步验证：密钥在 users，恢复码单表（只存 sha256）
+ALTER TABLE users ADD COLUMN totp_secret TEXT;
+ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+-- N-5：OCR / 转写文本参与 buildFileTextForVector
+ALTER TABLE files ADD COLUMN ocr_text TEXT;
+ALTER TABLE files ADD COLUMN transcript_text TEXT;
+
+CREATE TABLE totp_recovery_codes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- 文件评论/批注：只支持一层回复；resolved_at 非空表示已解决
+CREATE TABLE file_comments (
+    id TEXT PRIMARY KEY,
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    parent_id TEXT REFERENCES file_comments(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    anchor TEXT,
+    resolved_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+```
+
+> 表结构以 `apps/api/migrations/*.sql` 为唯一事实源；本节只记录 v3.2 新增的关系。
 
 #### 分享相关
 

@@ -174,6 +174,21 @@ export const bucketsApi = {
   toggle: (id: string) => api.post<ApiResponse<{ isActive: boolean }>>(`/api/buckets/${id}/toggle`),
   test: (id: string) =>
     api.post<ApiResponse<{ connected: boolean; message: string; statusCode: number }>>(`/api/buckets/${id}/test`),
+  healthCheck: () =>
+    api.post<
+      ApiResponse<{
+        checked: number;
+        healthy: number;
+        items: Array<{
+          id: string;
+          name: string;
+          provider: string;
+          healthy: boolean;
+          message: string;
+          latencyMs: number;
+        }>;
+      }>
+    >('/api/buckets/health-check'),
   delete: (id: string) => api.delete<ApiResponse<{ message: string }>>(`/api/buckets/${id}`),
 };
 

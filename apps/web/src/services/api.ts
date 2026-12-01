@@ -30,9 +30,11 @@ export {
   fileContentApi,
   versionsApi,
   notesApi,
+  commentsApi,
 } from './core';
 
 export type {
+  FileComment,
   EmailPreferences,
   BucketStats,
   DashboardStats,

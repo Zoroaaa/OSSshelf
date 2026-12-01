@@ -72,38 +72,47 @@ const REG_CONFIG_KEY = 'admin:registration_config';
 
 app.get('/users', async (c) => {
   const db = getDb(c.env.DB);
-  const allUsers = await db.select().from(users).all();
 
-  const enriched = await Promise.all(
-    allUsers.map(async (u) => {
-      const userFiles = await db
-        .select({ size: files.size, isFolder: files.isFolder })
-        .from(files)
-        .where(and(eq(files.userId, u.id), isNull(files.deletedAt)))
-        .all();
-      const actualStorageUsed = userFiles.filter((f) => !f.isFolder).reduce((sum, f) => sum + f.size, 0);
-      const fileCount = userFiles.filter((f) => !f.isFolder).length;
+  // 原实现按用户逐个查 files / storageBuckets（N+1）：1000 用户时单请求 2000+ 次 D1 查询。
+  // 改为两条聚合查询后内存拼接，查询次数与用户规模无关。
+  const [allUsers, fileStats, bucketStats] = await Promise.all([
+    db.select().from(users).all(),
+    db
+      .select({
+        userId: files.userId,
+        storageUsed: sql<number>`COALESCE(SUM(CASE WHEN ${files.isFolder} = 0 THEN ${files.size} ELSE 0 END), 0)`,
+        fileCount: sql<number>`COALESCE(SUM(CASE WHEN ${files.isFolder} = 0 THEN 1 ELSE 0 END), 0)`,
+      })
+      .from(files)
+      .where(isNull(files.deletedAt))
+      .groupBy(files.userId)
+      .all(),
+    db
+      .select({ userId: storageBuckets.userId, bucketCount: sql<number>`COUNT(*)` })
+      .from(storageBuckets)
+      .where(eq(storageBuckets.isActive, true))
+      .groupBy(storageBuckets.userId)
+      .all(),
+  ]);
 
-      const buckets = await db
-        .select()
-        .from(storageBuckets)
-        .where(and(eq(storageBuckets.userId, u.id), eq(storageBuckets.isActive, true)))
-        .all();
+  const fileStatsMap = new Map(fileStats.map((s) => [s.userId, s]));
+  const bucketStatsMap = new Map(bucketStats.map((s) => [s.userId, s.bucketCount]));
 
-      return {
-        id: u.id,
-        email: u.email,
-        name: u.name,
-        role: u.role,
-        storageQuota: u.storageQuota,
-        storageUsed: actualStorageUsed,
-        fileCount,
-        bucketCount: buckets.length,
-        createdAt: u.createdAt,
-        updatedAt: u.updatedAt,
-      };
-    })
-  );
+  const enriched = allUsers.map((u) => {
+    const stats = fileStatsMap.get(u.id);
+    return {
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      role: u.role,
+      storageQuota: u.storageQuota,
+      storageUsed: stats?.storageUsed ?? 0,
+      fileCount: stats?.fileCount ?? 0,
+      bucketCount: bucketStatsMap.get(u.id) ?? 0,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+    };
+  });
 
   return c.json({ success: true, data: enriched });
 });

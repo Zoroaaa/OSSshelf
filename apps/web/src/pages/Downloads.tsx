@@ -3,11 +3,12 @@
  * 支持：单条URL创建、批量URL导入、目标文件夹选择、存储桶选择
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { downloadsApi, bucketsApi } from '@/services/api';
 import type { DownloadTask } from '@osshelf/shared';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
@@ -150,36 +151,16 @@ function ConfirmClearDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [onCancel]);
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="presentation"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
-    >
-      <div
-        className="w-full max-w-sm rounded-xl border bg-card shadow-2xl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="clear-downloads-title"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="border-b px-5 py-4">
-          <h2 id="clear-downloads-title" className="text-base font-semibold">
-            {title}
-          </h2>
-          <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-        </div>
-        <div className="flex justify-end gap-2 px-4 py-3">
+    <AppDialog
+      open
+      onClose={onCancel}
+      stackId="downloads-clear-confirm"
+      title={title}
+      description={description}
+      widthClass="max-w-sm"
+      footer={
+        <>
           <Button variant="outline" size="sm" onClick={onCancel}>
             取消
           </Button>
@@ -187,9 +168,11 @@ function ConfirmClearDialog({
             {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
             确认清空
           </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <></>
+    </AppDialog>
   );
 }
 

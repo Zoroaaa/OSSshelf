@@ -13,6 +13,7 @@ import { FileIcon } from '@/components/files/FileIcon';
 import { UploadLinkDialog } from '@/components/files/dialogs';
 import { FolderPickerDialog } from '@/components/files/dialogs';
 import { useToast } from '@/components/ui/useToast';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/AsyncState';
 import { confirmAction } from '@/components/ui/useConfirm';
 import {
   Link2,
@@ -45,7 +46,7 @@ export default function Shares() {
     navigate(`/shares/${newTab}`, { replace: true });
   };
 
-  const { data: shares = [], isLoading } = useQuery({
+  const { data: shares = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['shares'],
     queryFn: () => shareApi.list().then((res) => res.data.data ?? []),
   });
@@ -165,6 +166,8 @@ export default function Shares() {
         <ShareList
           shares={downloadShares}
           isLoading={isLoading}
+          error={isError ? error : undefined}
+          onRetry={() => void refetch()}
           emptyText="暂无下载分享"
           emptyHint="在文件管理页面右键文件即可创建"
           getStatus={getStatus}
@@ -203,6 +206,8 @@ export default function Shares() {
           <ShareList
             shares={uploadShares}
             isLoading={isLoading}
+            error={isError ? error : undefined}
+            onRetry={() => void refetch()}
             emptyText="暂无上传链接"
             emptyHint="创建上传链接后，任何人无需登录即可上传文件到指定文件夹"
             getStatus={getStatus}
@@ -267,6 +272,8 @@ export default function Shares() {
 interface ShareListProps {
   shares: any[];
   isLoading: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   emptyText: string;
   emptyHint: string;
   getStatus: (s: any) => 'active' | 'expired' | 'exhausted';
@@ -280,6 +287,8 @@ interface ShareListProps {
 function ShareList({
   shares,
   isLoading,
+  error,
+  onRetry,
   emptyText,
   emptyHint,
   getStatus,
@@ -292,20 +301,14 @@ function ShareList({
   const activeShares = shares.filter((s) => getStatus(s) === 'active');
   const inactiveShares = shares.filter((s) => getStatus(s) !== 'active');
 
-  if (isLoading) return <div className="text-center py-16 text-muted-foreground">加载中...</div>;
+  if (isLoading) return <LoadingState label="正在加载分享..." />;
+
+  if (error) {
+    return <ErrorState title="分享列表加载失败" message={getErrorMessage(error)} onRetry={onRetry} />;
+  }
 
   if (shares.length === 0) {
-    return (
-      <div className="text-center py-16 text-muted-foreground space-y-3">
-        {isUploadTab ? (
-          <Upload className="h-14 w-14 mx-auto opacity-20" />
-        ) : (
-          <Link2 className="h-14 w-14 mx-auto opacity-20" />
-        )}
-        <p className="font-medium">{emptyText}</p>
-        <p className="text-sm">{emptyHint}</p>
-      </div>
-    );
+    return <EmptyState title={emptyText} description={emptyHint} />;
   }
 
   return (

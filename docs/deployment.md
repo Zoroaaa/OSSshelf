@@ -1354,6 +1354,8 @@ curl -X PROPFIND https://your-api.workers.dev/dav/ \
   -H "Depth: 0"
 ```
 
+**LOCK 语义说明**：当前 LOCK/UNLOCK 为无状态实现——每次返回新的 `urn:uuid` token，但不持久化、不校验 token。目的是兼容 Windows 资源管理器 / WinSCP 在写操作前的 LOCK 握手，避免 405 卡死；它**不提供多客户端互斥**。多端同时编辑同一文件时以后写入者为准，冲突由客户端自行处理。若将来需要真正的独占锁，需新增 `dav_locks` 表并校验 If 头中的 token（属于行为变更，需单独迁移与回归）。
+
 #### 6. 定时任务不执行
 
 **排查步骤**:

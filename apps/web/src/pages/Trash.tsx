@@ -16,8 +16,9 @@ import { Button } from '@/components/ui/Button';
 import { FileIcon } from '@/components/files/FileIcon';
 import { MobileDialog, MobileDialogFooter, MobileDialogAction } from '@/components/ui/MobileDialog';
 import { useToast } from '@/components/ui/useToast';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/AsyncState';
 import { formatBytes, formatDate, decodeFileName, getErrorMessage } from '@/utils';
-import { Trash2, RotateCcw, AlertTriangle, PackageOpen } from 'lucide-react';
+import { Trash2, RotateCcw, AlertTriangle } from 'lucide-react';
 import type { FileItem } from '@osshelf/shared';
 
 const TRASH_PAGE_SIZE = 50;
@@ -27,7 +28,10 @@ export default function Trash() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
 
-  const { data: trashData, isLoading } = useQuery<{ items: FileItem[]; total: number }>({
+  const { data: trashData, isLoading, isError, error, refetch } = useQuery<{
+    items: FileItem[];
+    total: number;
+  }>({
     queryKey: ['trash', page],
     queryFn: async () => {
       const res = await filesApi.listTrash({ page, limit: TRASH_PAGE_SIZE });
@@ -40,10 +44,11 @@ export default function Trash() {
 
   // 删空当前页后自动回退到上一页，避免停留在空白页
   useEffect(() => {
-    if (!isLoading && page > 1 && items.length === 0) {
+    // 只在请求成功且确实为空时回退，避免加载失败被误判成“删空”
+    if (!isLoading && !isError && page > 1 && items.length === 0) {
       setPage((p) => Math.max(1, p - 1));
     }
-  }, [isLoading, page, items.length]);
+  }, [isLoading, isError, page, items.length]);
 
   // 确认对话框状态
   const [confirmState, setConfirmState] = useState<{
@@ -126,13 +131,11 @@ export default function Trash() {
 
       {/* List */}
       {isLoading ? (
-        <div className="text-center py-16 text-muted-foreground">加载中...</div>
+        <LoadingState label="正在加载回收站..." />
+      ) : isError ? (
+        <ErrorState title="回收站加载失败" message={getErrorMessage(error)} onRetry={() => void refetch()} />
       ) : items.length === 0 && page === 1 ? (
-        <div className="text-center py-16 text-muted-foreground space-y-3">
-          <PackageOpen className="h-14 w-14 mx-auto opacity-20" />
-          <p className="font-medium">回收站是空的</p>
-          <p className="text-sm">删除的文件会出现在这里</p>
-        </div>
+        <EmptyState title="回收站是空的" description="删除的文件会出现在这里" />
       ) : (
         <div className="bg-card border rounded-xl overflow-hidden divide-y">
           {items.map((file: FileItem) => (
@@ -191,8 +194,13 @@ export default function Trash() {
   );
 }
 
+interface TrashFileItem extends FileItem {
+  /** 服务端根据保留期计算的清理时间；仅回收站列表返回 */
+  purgeAt?: string | null;
+}
+
 interface TrashItemProps {
-  file: FileItem;
+  file: TrashFileItem;
   onRestore: () => void;
   onDelete: () => void;
   restorePending?: boolean;
@@ -207,7 +215,17 @@ function TrashItem({ file, onRestore, onDelete, restorePending, deletePending }:
         <p className="text-sm font-medium truncate text-muted-foreground">{decodeFileName(file.name)}</p>
         <p className="text-xs text-muted-foreground">
           {file.isFolder ? '文件夹' : formatBytes(file.size)}
-          {(file as any).deletedAt && <span className="ml-2">· 删除于 {formatDate((file as any).deletedAt)}</span>}
+          {file.deletedAt && <span className="ml-2">· 删除于 {formatDate(file.deletedAt)}</span>}
+          {file.purgeAt && (
+            <span className="ml-2 text-amber-600">
+              ·{' '}
+              {Math.max(
+                0,
+                Math.ceil((new Date(file.purgeAt).getTime() - Date.now()) / 86_400_000)
+              )}{' '}
+              天后清理
+            </span>
+          )}
         </p>
       </div>
       <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0 touch-visible">

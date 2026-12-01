@@ -38,7 +38,7 @@ GET /api/health
 
 | 分组          | 路由前缀                                                     | 说明                                    |
 | ------------- | ------------------------------------------------------------ | --------------------------------------- |
-| Auth          | `/api/auth`                                                  | 用户认证 — 注册、登录、JWT 管理         |
+| Auth          | `/api/auth`                                                  | 用户认证 — 注册、登录、JWT、TOTP 两步验证 |
 | Files         | `/api/files`                                                 | 文件管理 — CRUD、上传下载、预览、回收站 |
 | Buckets       | `/api/buckets`                                               | 存储桶管理 — R2/S3/OSS/COS 等多厂商后端 |
 | Share         | `/api/share`                                                 | 分享管理 — 下载分享、上传链接           |
@@ -54,12 +54,14 @@ GET /api/health
 | Downloads     | `/api/downloads`                                             | 离线下载任务                            |
 | Preview       | `/api/preview`                                               | 多格式在线预览                          |
 | Versions      | `/api/versions`                                              | 文件版本控制                            |
-| Notes         | `/api/notes`                                                 | 文件笔记与评论                          |
+| Notes         | `/api/notes`                                                 | 文件笔记                                |
+| Comments      | `/api/comments`                                              | 文件评论/批注、回复与解决状态（v3.2）   |
+| Tags          | `/api/permissions/tags*`                                     | 标签库、文件标签、批量操作与统计        |
 | ApiKeys       | `/api/keys`                                                  | API Key 管理                            |
 | Analytics     | `/api/analytics`                                             | 存储分析统计                            |
 | Notifications | `/api/notifications`                                         | 通知系统                                |
 | Admin         | `/api/admin`                                                 | 管理员接口                              |
-| AI            | `/api/ai`, `/api/ai-config`, `/api/ai-chat`, `/api/ai/usage` | AI 功能                                 |
+| AI            | `/api/ai`, `/api/ai-config`, `/api/ai-chat`, `/api/ai/usage` | AI 功能（含 OCR、失败任务重试）         |
 | Telegram      | `/api/telegram`                                              | Telegram Bot 集成                       |
 | Migrate       | `/api/migrate`                                               | 跨存储桶数据迁移                        |
 | Cron          | `/cron`                                                      | 定时清理任务                            |

@@ -19,7 +19,7 @@ import {
   pathPrefixCondition,
 } from '../lib/pathUtils';
 import { isFileNameConflictError } from '../lib/dbErrors';
-import { eq, and, isNull, isNotNull, like, or, inArray, sql, count, gt, ne } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, like, or, inArray, sql, count, gt, ne, exists } from 'drizzle-orm';
 import {
   getDb,
   files,
@@ -58,8 +58,10 @@ import {
 } from '@osshelf/shared';
 import type { ErrorCode } from '@osshelf/shared';
 import type { Env, Variables } from '../types/env';
+import { getTrashRetentionDays } from '../types/env';
 import { z } from 'zod';
 import { sendNotification } from '../lib/notificationUtils';
+import { checkStorageQuotaWarning } from '../lib/quotaNotifier';
 import { s3Put, s3Get, decryptSecret } from '../lib/s3client';
 import { deleteObjectSafely } from '../lib/storageGC';
 import { resolveBucketConfig, checkBucketQuota } from '../lib/bucketResolver';
@@ -598,6 +600,8 @@ app.post('/upload', async (c) => {
   // 存储统计由 080/114 迁移中的 files 触发器统一维护（单一来源），
   // 这里不再手动 updateUserStorage / updateBucketStats，避免双重记账。
 
+  c.executionCtx.waitUntil(checkStorageQuotaWarning(c.env, userId));
+
   sendNotification(c, {
     userId,
     type: 'file_uploaded',
@@ -703,44 +707,38 @@ app.get('/', async (c) => {
     }
   };
 
-  // 收藏文件筛选
+  // 用户所属分组：授权过滤与列表回填共用，避免重复查询
+  let groupIds: string[] = [];
+
+  // 收藏筛选改为相关子查询：收藏数量增长时不会把全部 ID 塞进 SQL 绑定参数
   if (starred) {
-    const starredFileIds = await db
-      .select({ fileId: userStars.fileId })
-      .from(userStars)
-      .where(eq(userStars.userId, userId))
-      .all();
-    if (starredFileIds.length === 0) {
-      return c.json({
-        success: true,
-        data: [],
-        pagination: { page, limit, total: 0, totalPages: 0 },
-      });
-    }
     conditions.push(
-      inArray(
-        files.id,
-        starredFileIds.map((s) => s.fileId)
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(userStars)
+          .where(and(eq(userStars.userId, userId), eq(userStars.fileId, files.id)))
       )
     );
   }
 
   // 标签筛选（file_id 为 NULL 的是标签定义行，不指向任何文件，必须排除）
   if (tagNames.length > 0) {
-    const taggedFileIds = await db
-      .select({ fileId: fileTags.fileId })
-      .from(fileTags)
-      .where(and(eq(fileTags.userId, userId), inArray(fileTags.name, tagNames), isNotNull(fileTags.fileId)))
-      .all();
-    const taggedIds = taggedFileIds.map((t) => t.fileId).filter((id): id is string => id !== null);
-    if (taggedIds.length === 0) {
-      return c.json({
-        success: true,
-        data: [],
-        pagination: { page, limit, total: 0, totalPages: 0 },
-      });
-    }
-    conditions.push(inArray(files.id, taggedIds));
+    conditions.push(
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(fileTags)
+          .where(
+            and(
+              eq(fileTags.userId, userId),
+              inArray(fileTags.name, tagNames),
+              isNotNull(fileTags.fileId),
+              eq(fileTags.fileId, files.id)
+            )
+          )
+      )
+    );
   }
 
   if (parentId) {
@@ -761,53 +759,47 @@ app.get('/', async (c) => {
       .from(groupMembers)
       .where(eq(groupMembers.userId, userId))
       .all();
-    const groupIds = userGroups.map((g) => g.groupId);
+    groupIds = userGroups.map((g) => g.groupId);
 
-    // 查询用户直接获得授权的文件ID（排除自己的文件，避免重复）
-    const userPermittedFiles = await db
-      .select({ fileId: filePermissions.fileId, permission: filePermissions.permission, fileUserId: files.userId })
-      .from(filePermissions)
-      .innerJoin(files, eq(filePermissions.fileId, files.id))
-      .where(
-        and(
-          eq(filePermissions.userId, userId),
-          eq(filePermissions.subjectType, 'user'),
-          sql`${files.userId} != ${userId}`
-        )
-      )
-      .all();
-    for (const p of userPermittedFiles) rememberPermission(p.fileId, p.permission);
-
-    // 查询用户组获得授权的文件ID（排除自己的文件，避免重复）
-    let groupPermittedFiles: { fileId: string; permission: string | null }[] = [];
-    if (groupIds.length > 0) {
-      groupPermittedFiles = await db
-        .select({ fileId: filePermissions.fileId, permission: filePermissions.permission })
+    // 直接授权与组授权都用 EXISTS 判定，不再先取全量授权文件 ID。
+    // 授权数量增长时，SQL 绑定参数数量保持常量。
+    const directPermission = exists(
+      db
+        .select({ one: sql`1` })
         .from(filePermissions)
-        .innerJoin(files, eq(filePermissions.fileId, files.id))
         .where(
           and(
-            inArray(filePermissions.groupId, groupIds),
-            eq(filePermissions.subjectType, 'group'),
+            eq(filePermissions.fileId, files.id),
+            eq(filePermissions.userId, userId),
+            eq(filePermissions.subjectType, 'user'),
             sql`${files.userId} != ${userId}`
           )
         )
-        .all();
-      for (const p of groupPermittedFiles) rememberPermission(p.fileId, p.permission);
-    }
-
-    const permittedIds = new Set([
-      ...userPermittedFiles.map((p) => p.fileId),
-      ...groupPermittedFiles.map((p) => p.fileId),
-    ]);
+    );
+    const groupPermission =
+      groupIds.length > 0
+        ? exists(
+            db
+              .select({ one: sql`1` })
+              .from(filePermissions)
+              .where(
+                and(
+                  eq(filePermissions.fileId, files.id),
+                  eq(filePermissions.subjectType, 'group'),
+                  inArray(filePermissions.groupId, groupIds),
+                  sql`${files.userId} != ${userId}`
+                )
+              )
+          )
+        : sql`0=1`;
 
     // 根目录查询条件（或全局搜索模式）：
     // - 默认：用户自己的根目录文件 (userId = current AND parentId IS NULL)
-    // - 或被授权访问的文件 (id IN permittedIds)
+    // - 或被直接/通过用户组授权访问的文件
     // - scope=all 时：用户自己的全部文件 + 被授权访问的文件
     const ownershipCondition = or(
       and(eq(files.userId, userId), scope === 'all' ? sql`1=1` : isNull(files.parentId)),
-      permittedIds.size > 0 ? inArray(files.id, Array.from(permittedIds)) : sql`0=1`
+      or(directPermission, groupPermission)
     );
     if (ownershipCondition) conditions.push(ownershipCondition);
   } else {
@@ -882,6 +874,28 @@ app.get('/', async (c) => {
       .where(inArray(users.id, ownerIds))
       .all();
     for (const u of ownerRows) ownerMap[u.id] = u;
+  }
+
+  // 授权信息只按当前页中“非本人文件”回填，数量受分页上限约束；
+  // 过滤阶段已改用 EXISTS，不再需要预取全量授权记录。
+  const delegatedIds = items.filter((f) => f.userId !== userId).map((f) => f.id);
+  if (delegatedIds.length > 0) {
+    const delegatedPerms = await db
+      .select({ fileId: filePermissions.fileId, permission: filePermissions.permission })
+      .from(filePermissions)
+      .where(
+        and(
+          inArray(filePermissions.fileId, delegatedIds),
+          or(
+            and(eq(filePermissions.subjectType, 'user'), eq(filePermissions.userId, userId)),
+            groupIds.length > 0
+              ? and(eq(filePermissions.subjectType, 'group'), inArray(filePermissions.groupId, groupIds))
+              : sql`0=1`
+          )
+        )
+      )
+      .all();
+    for (const p of delegatedPerms) rememberPermission(p.fileId, p.permission);
   }
 
   // 权限信息
@@ -996,7 +1010,16 @@ app.get('/trash', async (c) => {
     .offset(offset)
     .all();
 
-  return c.json({ success: true, data: items, total, page, limit });
+  // 返回清理到期时间，前端据此显示“剩余 N 天”，避免用户误以为回收站永久保留
+  const retentionDays = getTrashRetentionDays(c.env);
+  const data = items.map((item) => ({
+    ...item,
+    purgeAt: item.deletedAt
+      ? new Date(new Date(item.deletedAt).getTime() + retentionDays * 86_400_000).toISOString()
+      : null,
+  }));
+
+  return c.json({ success: true, data, total, page, limit });
 });
 
 // ── Trash: restore ─────────────────────────────────────────────────────────

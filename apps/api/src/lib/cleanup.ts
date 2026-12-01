@@ -10,7 +10,7 @@
  * - cron 执行结果 Telegram 告警
  */
 
-import { eq, and, or, isNull, isNotNull, lt, inArray } from 'drizzle-orm';
+import { eq, and, or, isNull, isNotNull, lt, gt, inArray, count } from 'drizzle-orm';
 import {
   getDb,
   files,
@@ -35,6 +35,7 @@ import { releaseFileRef } from './dedup';
 import { getEncryptionKey } from './crypto';
 import { pathPrefixCondition } from './pathUtils';
 import { processDeletionQueue, deleteObjectSafely } from './storageGC';
+import { createNotification } from './notificationUtils';
 import { runAiOrphanCleanup, type AiOrphanCleanupResult } from './ai/orphanCleanup';
 import {
   runStorageReconciliation,
@@ -269,6 +270,45 @@ export async function runTrashCleanup(
   const retentionDate = new Date();
   retentionDate.setDate(retentionDate.getDate() - getTrashRetentionDays(env));
   const threshold = retentionDate.toISOString();
+
+  // 到期前 3 天提醒；每人每天最多一条，避免每日 cron 连续多天重复轰炸
+  const notifyThreshold = new Date();
+  notifyThreshold.setDate(notifyThreshold.getDate() - Math.max(0, getTrashRetentionDays(env) - 3));
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+
+  const expiringByUser = await db
+    .select({ userId: files.userId, total: count() })
+    .from(files)
+    .where(
+      and(
+        isNotNull(files.deletedAt),
+        lt(files.deletedAt, notifyThreshold.toISOString()),
+        gt(files.deletedAt, threshold)
+      )
+    )
+    .groupBy(files.userId)
+    .all();
+
+  if (expiringByUser.length > 0) {
+    const notified = await db
+      .select({ userId: notifications.userId })
+      .from(notifications)
+      .where(and(eq(notifications.type, 'trash_expiring'), gt(notifications.createdAt, dayStart.toISOString())))
+      .all();
+    const notifiedUsers = new Set(notified.map((n) => n.userId));
+
+    for (const row of expiringByUser) {
+      if (notifiedUsers.has(row.userId)) continue;
+      await createNotification(env, {
+        userId: row.userId,
+        type: 'trash_expiring',
+        title: '回收站文件即将清理',
+        body: `${row.total} 个文件将在 3 天内被永久删除，如需保留请及时恢复。`,
+        data: { count: row.total, retentionDays: getTrashRetentionDays(env) },
+      });
+    }
+  }
 
   // 分批处理参数（防止单次 cron 超时）
   const BATCH_SIZE = 100;

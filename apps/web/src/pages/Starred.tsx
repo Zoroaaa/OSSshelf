@@ -9,16 +9,17 @@ import { filesApi } from '@/services/api';
 import { FileIcon } from '@/components/files/FileIcon';
 import { StarButton } from '@/components/files/StarButton';
 import { useToast } from '@/components/ui/useToast';
-import { formatBytes, formatDate } from '@/utils';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/AsyncState';
+import { formatBytes, formatDate, getErrorMessage } from '@/utils';
 import type { FileItem } from '@osshelf/shared';
-import { Star, Loader2, FolderOpen } from 'lucide-react';
+import { Star, FolderOpen } from 'lucide-react';
 
 export default function Starred() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const { data: files = [], isLoading } = useQuery<FileItem[]>({
+  const { data: files = [], isLoading, isError, error, refetch } = useQuery<FileItem[]>({
     queryKey: ['files', 'starred'],
     queryFn: () => filesApi.list({ starred: 'true' }).then((r) => r.data.data ?? []),
     staleTime: 30000,
@@ -47,20 +48,18 @@ export default function Starred() {
           <Star className="h-5 w-5 lg:h-6 lg:w-6 text-yellow-500 fill-yellow-500" />
           收藏
         </h1>
-        <p className="text-muted-foreground text-sm mt-0.5">{isLoading ? '加载中…' : `${files.length} 个收藏文件`}</p>
+        <p className="text-muted-foreground text-sm mt-0.5">
+          {isLoading ? '加载中…' : isError ? '加载失败' : `${files.length} 个收藏文件`}
+        </p>
       </div>
 
       {/* Content */}
       {isLoading ? (
-        <div className="flex items-center justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
+        <LoadingState label="正在加载收藏..." />
+      ) : isError ? (
+        <ErrorState title="收藏列表加载失败" message={getErrorMessage(error)} onRetry={() => void refetch()} />
       ) : files.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-3">
-          <Star className="h-10 w-10 lg:h-12 lg:w-12 opacity-20" />
-          <p className="text-sm font-medium">暂无收藏文件</p>
-          <p className="text-xs">在文件列表中点击 ☆ 即可收藏</p>
-        </div>
+        <EmptyState title="暂无收藏文件" description="在文件列表中点击 ☆ 即可收藏" />
       ) : (
         <div className="grid gap-2">
           {files.map((file) => (

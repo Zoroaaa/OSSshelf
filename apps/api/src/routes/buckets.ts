@@ -472,6 +472,81 @@ app.post('/:id/test', async (c) => {
   }
 });
 
+// ── POST /api/buckets/health-check — 巡检当前用户所有启用的桶 ─────────────
+// 并发限制 3，逐个返回延迟与错误；不写库，避免把瞬时网络抖动持久化成状态。
+app.post('/health-check', async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const db = getDb(c.env.DB);
+  const encKey = getEncryptionKey(c.env);
+
+  const buckets = await db
+    .select()
+    .from(storageBuckets)
+    .where(and(eq(storageBuckets.userId, userId), eq(storageBuckets.isActive, true)))
+    .all();
+
+  const checkOne = async (bucket: (typeof buckets)[number]) => {
+    const started = Date.now();
+    try {
+      if (bucket.provider === 'telegram') {
+        const { tgTestConnection } = await import('../lib/telegramClient');
+        const { decryptSecret } = await import('../lib/s3client');
+        const botToken = await decryptSecret(bucket.accessKeyId, encKey);
+        const result = await tgTestConnection({
+          botToken,
+          chatId: bucket.bucketName,
+          apiBase: bucket.endpoint || undefined,
+        });
+        return {
+          id: bucket.id,
+          name: bucket.name,
+          provider: bucket.provider,
+          healthy: result.connected,
+          message: result.message,
+          latencyMs: Date.now() - started,
+        };
+      }
+
+      const cfg = await makeBucketConfigAsync(bucket, encKey, db);
+      const result = await testS3Connection(cfg);
+      return {
+        id: bucket.id,
+        name: bucket.name,
+        provider: bucket.provider,
+        healthy: result.connected,
+        message: result.message,
+        latencyMs: Date.now() - started,
+      };
+    } catch (error) {
+      return {
+        id: bucket.id,
+        name: bucket.name,
+        provider: bucket.provider,
+        healthy: false,
+        message: error instanceof Error ? error.message : String(error),
+        latencyMs: Date.now() - started,
+      };
+    }
+  };
+
+  const items: Awaited<ReturnType<typeof checkOne>>[] = [];
+  const CONCURRENCY = 3;
+  for (let i = 0; i < buckets.length; i += CONCURRENCY) {
+    const chunk = buckets.slice(i, i + CONCURRENCY);
+    items.push(...(await Promise.all(chunk.map(checkOne))));
+  }
+
+  return c.json({
+    success: true,
+    data: {
+      checked: items.length,
+      healthy: items.filter((item) => item.healthy).length,
+      items,
+    },
+  });
+});
+
 // ── DELETE /api/buckets/:id — delete bucket config ────────────────────────
 app.delete('/:id', async (c) => {
   const userId = c.get('userId')!;

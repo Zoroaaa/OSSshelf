@@ -103,7 +103,6 @@ const routeMetadata: Record<string, RouteMeta> = {
   // ── Permissions ─────────────────────────────────────
   'get  /permissions/all': { summary: '获取所有权限列表', tags: ['Permissions'] },
   'get  /permissions/users/search': { summary: '搜索用户', tags: ['Permissions'] },
-  'get  /permissions/tags/user': { summary: '获取用户标签', tags: ['Permissions'] },
   'post /permissions/grant': { summary: '授予权限', tags: ['Permissions'] },
   'post /permissions/revoke': { summary: '撤销权限', tags: ['Permissions'] },
   'get  /permissions/file/:fileId': { summary: '获取文件权限', tags: ['Permissions'] },
@@ -186,6 +185,30 @@ const routeMetadata: Record<string, RouteMeta> = {
   'get  /notifications': { summary: '获取通知列表', tags: ['Notifications'] },
   'put  /notifications/read-all': { summary: '全部标记已读', tags: ['Notifications'] },
 
+  // ── Comments ────────────────────────────────────────
+  'get  /comments': { summary: '获取文件评论列表', tags: ['Comments'] },
+  'post /comments': { summary: '发表评论/回复（仅一层回复）', tags: ['Comments'] },
+  'patch /comments/:commentId/resolve': { summary: '标记评论已解决/取消', tags: ['Comments'] },
+  'delete /comments/:commentId': { summary: '删除评论（作者或文件所有者）', tags: ['Comments'] },
+
+  // ── Auth 2FA ────────────────────────────────────────
+  'get  /auth/2fa/status': { summary: '查询两步验证状态', tags: ['Auth'] },
+  'post /auth/2fa/setup': { summary: '生成 TOTP 密钥', tags: ['Auth'] },
+  'post /auth/2fa/enable': { summary: '校验并启用两步验证（返回恢复码）', tags: ['Auth'] },
+  'post /auth/2fa/disable': { summary: '关闭两步验证（需密码）', tags: ['Auth'] },
+  'post /auth/2fa/verify': { summary: '登录二次校验（TOTP 或恢复码）', tags: ['Auth'], auth: false },
+
+  // ── Tags ────────────────────────────────────────────
+  'get  /permissions/tags/user': { summary: '获取用户标签库', tags: ['Tags'] },
+  'get  /permissions/tags/stats': { summary: '标签使用统计', tags: ['Tags'] },
+  'post /permissions/tags/create': { summary: '创建标签定义', tags: ['Tags'] },
+  'post /permissions/tags/add': { summary: '给文件打标签', tags: ['Tags'] },
+  'post /permissions/tags/remove': { summary: '移除文件标签', tags: ['Tags'] },
+  'post /permissions/tags/batch': { summary: '批量打/取消标签', tags: ['Tags'] },
+  'get  /permissions/tags/file/:fileId': { summary: '获取文件标签', tags: ['Tags'] },
+  'put  /permissions/tags/rename': { summary: '重命名标签', tags: ['Tags'] },
+  'delete /permissions/tags/:tagName': { summary: '删除标签', tags: ['Tags'] },
+
   // ── Admin ───────────────────────────────────────────
   'get  /admin/users': { summary: '获取用户列表（需 admin 角色）', tags: ['Admin'] },
   'patch /admin/users/:userId': { summary: '更新用户（需 admin 角色）', tags: ['Admin'] },
@@ -252,6 +275,8 @@ const tagDefinitions = [
   { name: 'ApiKeys', description: 'API Keys — 程序化访问密钥管理与细粒度权限控制' },
   { name: 'Analytics', description: '存储分析 — 存储分布、活跃度热力图、大文件排行、类型分布' },
   { name: 'Notifications', description: '通知系统 — 实时通知推送与消息中心' },
+  { name: 'Comments', description: '文件评论 — 评论/回复、解决状态' },
+  { name: 'Tags', description: '标签 — 标签库、文件标签、批量操作与统计' },
   { name: 'Admin', description: '管理员接口 — 用户管理、系统配置、审计日志、邮件服务、邀请码' },
   { name: 'AI', description: 'AI 功能 — 文件摘要、智能标签、语义搜索、Agent 对话引擎' },
   { name: 'Telegram', description: 'Telegram 集成 — Bot 连接测试与存储' },
