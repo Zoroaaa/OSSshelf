@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 > **版本号说明**：早期版本号跨度较大，已于 2026-11-04 统一重整为连续版本：v1.x 基础文件管理、v2.x 账号安全与 AI 能力、v3.x 团队协作与 Agent 运行时。历史 tag 与 Release 已同步重编，旧版本号不再使用。
 
-## [Unreleased] - 2026-12-01
+## [3.3.0] - 2026-12-01
 
 ### Added
 
