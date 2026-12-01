@@ -101,12 +101,16 @@ export function AppDialog({
                 )}
               </div>
               {showClose && (
-                <Dialog.Close
+                // 显式调用 onClose：Dialog.Close 会走 onOpenChange，被 dismissible={false} 拦截，
+                // 导致「只禁止遮罩/Esc 关闭」的弹窗右上角 X 失效（如版本历史、文件编辑器）。
+                <button
+                  type="button"
+                  onClick={onClose}
                   className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground touch-target-sm flex items-center justify-center"
                   aria-label="关闭对话框"
                 >
                   <X className="h-4 w-4" />
-                </Dialog.Close>
+                </button>
               )}
             </div>
           )}
