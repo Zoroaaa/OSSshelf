@@ -303,15 +303,6 @@ export function ShareFilePreview({
               fileName={file.name}
               zoomLevel={zoomLevel}
               onLoadError={() => setLoadError(true)}
-              showAIInfo={false}
-              onToggleAIInfo={() => {}}
-              aiSummary={null}
-              aiSummaryAt={null}
-              aiTags={[]}
-              onGenerateSummary={() => {}}
-              onGenerateTags={() => {}}
-              isGeneratingSummary={false}
-              isGeneratingTags={false}
             />
           ) : isVideo ? (
             <VideoPreview resolvedUrl={previewUrl} onLoadError={() => setLoadError(true)} />
@@ -320,28 +311,9 @@ export function ShareFilePreview({
           ) : isPdf ? (
             <PdfPreview resolvedUrl={previewUrl} zoomLevel={zoomLevel} onLoadError={() => setLoadError(true)} />
           ) : isMarkdown ? (
-            <MarkdownPreview
-              textContent={textContent}
-              zoomLevel={zoomLevel}
-              showAIInfo={false}
-              onToggleAIInfo={() => {}}
-              aiSummary={null}
-              aiSummaryAt={null}
-              onGenerateSummary={() => {}}
-              isGeneratingSummary={false}
-            />
+            <MarkdownPreview textContent={textContent} zoomLevel={zoomLevel} />
           ) : isCode ? (
-            <CodePreview
-              textContent={textContent}
-              zoomLevel={zoomLevel}
-              detectedLanguage={detectedLanguage}
-              showAIInfo={false}
-              onToggleAIInfo={() => {}}
-              aiSummary={null}
-              aiSummaryAt={null}
-              onGenerateSummary={() => {}}
-              isGeneratingSummary={false}
-            />
+            <CodePreview textContent={textContent} zoomLevel={zoomLevel} detectedLanguage={detectedLanguage} />
           ) : isText ? (
             <div className="relative w-full h-full">
               <div

@@ -115,6 +115,8 @@ app.post('/:fileId', async (c) => {
   if (!result.success) {
     if (result.error === '无权访问此文件') throwAppError('FILE_ACCESS_DENIED', result.error);
     if (result.error === '文件不存在') throwAppError('FILE_NOT_FOUND');
+    if (result.error === '只有文件所有者可以创建笔记') throwAppError('NOTE_CREATE_DENIED', result.error);
+    if (result.error === '回复的笔记不存在') throwAppError('NOTE_NOT_FOUND', result.error);
     throwAppError('INVALID_REQUEST', result.error);
   }
 

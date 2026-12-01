@@ -4,34 +4,15 @@
  */
 
 import { useMemo } from 'react';
-import { Sparkles } from 'lucide-react';
-import { cn } from '@/utils';
-import { AISummaryCard } from '@/components/ai';
 import { highlightCode } from './highlightCode';
 
 interface CodePreviewProps {
   textContent: string | null;
   zoomLevel: number;
   detectedLanguage: string;
-  showAIInfo: boolean;
-  onToggleAIInfo: () => void;
-  aiSummary: string | null;
-  aiSummaryAt: string | null;
-  onGenerateSummary: () => void;
-  isGeneratingSummary: boolean;
 }
 
-export function CodePreview({
-  textContent,
-  zoomLevel,
-  detectedLanguage,
-  showAIInfo,
-  onToggleAIInfo,
-  aiSummary,
-  aiSummaryAt,
-  onGenerateSummary,
-  isGeneratingSummary,
-}: CodePreviewProps) {
+export function CodePreview({ textContent, zoomLevel, detectedLanguage }: CodePreviewProps) {
   const highlightedCode = useMemo(() => {
     if (!textContent) return null;
     return highlightCode(textContent, detectedLanguage);
@@ -53,24 +34,6 @@ export function CodePreview({
           </div>
         )}
       </div>
-      <button
-        className="absolute bottom-4 right-4 p-2 rounded-full bg-background/80 backdrop-blur border shadow-sm hover:bg-background transition-colors"
-        onClick={onToggleAIInfo}
-        title={showAIInfo ? '隐藏 AI 信息' : '显示 AI 信息'}
-      >
-        <Sparkles className={cn('h-4 w-4', showAIInfo ? 'text-primary' : 'text-muted-foreground')} />
-      </button>
-      {showAIInfo && (
-        <div className="absolute bottom-4 right-16 w-80">
-          <AISummaryCard
-            summary={aiSummary}
-            summaryAt={aiSummaryAt}
-            onGenerate={onGenerateSummary}
-            isGenerating={isGeneratingSummary}
-            showGenerateButton
-          />
-        </div>
-      )}
     </div>
   );
 }

@@ -10,21 +10,12 @@ import { ErrorState } from '@/components/ui/AsyncState';
 import rehypeHighlight from 'rehype-highlight';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { Sparkles } from 'lucide-react';
-import { cn } from '@/utils';
-import { AISummaryCard } from '@/components/ai';
 
 import 'katex/dist/katex.min.css';
 
 interface MarkdownPreviewProps {
   textContent: string | null;
   zoomLevel: number;
-  showAIInfo: boolean;
-  onToggleAIInfo: () => void;
-  aiSummary: string | null;
-  aiSummaryAt: string | null;
-  onGenerateSummary: () => void;
-  isGeneratingSummary: boolean;
   /** 可选：内容加载失败时的外部重试入口 */
   onRetry?: () => void;
 }
@@ -32,17 +23,7 @@ interface MarkdownPreviewProps {
 // E-08：textContent 长时间为空即视为加载失败，避免永久停留在「加载中...」
 const LOAD_TIMEOUT_MS = 15000;
 
-export function MarkdownPreview({
-  textContent,
-  zoomLevel,
-  showAIInfo,
-  onToggleAIInfo,
-  aiSummary,
-  aiSummaryAt,
-  onGenerateSummary,
-  isGeneratingSummary,
-  onRetry,
-}: MarkdownPreviewProps) {
+export function MarkdownPreview({ textContent, zoomLevel, onRetry }: MarkdownPreviewProps) {
   const [timedOut, setTimedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -115,24 +96,6 @@ export function MarkdownPreview({
           </div>
         )}
       </div>
-      <button
-        className="absolute bottom-4 right-4 p-2 rounded-full bg-background/80 backdrop-blur border shadow-sm hover:bg-background transition-colors"
-        onClick={onToggleAIInfo}
-        title={showAIInfo ? '隐藏 AI 信息' : '显示 AI 信息'}
-      >
-        <Sparkles className={cn('h-4 w-4', showAIInfo ? 'text-primary' : 'text-muted-foreground')} />
-      </button>
-      {showAIInfo && (
-        <div className="absolute bottom-4 right-16 w-80">
-          <AISummaryCard
-            summary={aiSummary}
-            summaryAt={aiSummaryAt}
-            onGenerate={onGenerateSummary}
-            isGenerating={isGeneratingSummary}
-            showGenerateButton
-          />
-        </div>
-      )}
     </div>
   );
 }

@@ -104,6 +104,19 @@ export async function createNote(
   const file = await db.select().from(files).where(eq(files.id, fileId)).get();
   if (!file) return { success: false, error: '文件不存在' };
 
+  // 顶层笔记仅文件所有者可创建，其他有读权限的用户只能回复
+  if (!parentId && file.userId !== userId) {
+    return { success: false, error: '只有文件所有者可以创建笔记' };
+  }
+  if (parentId) {
+    const parentNote = await db
+      .select({ id: fileNotes.id })
+      .from(fileNotes)
+      .where(and(eq(fileNotes.id, parentId), eq(fileNotes.fileId, fileId), isNull(fileNotes.deletedAt)))
+      .get();
+    if (!parentNote) return { success: false, error: '回复的笔记不存在' };
+  }
+
   const noteId = crypto.randomUUID();
   const now = new Date().toISOString();
   const contentHtml = renderMarkdown(content);

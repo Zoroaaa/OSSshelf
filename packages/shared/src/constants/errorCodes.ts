@@ -352,6 +352,7 @@ export const ERROR_CODES = {
   NOTE_EDIT_DENIED: { code: 'N200', httpStatus: 403, message: '无权编辑此笔记' },
   NOTE_DELETE_DENIED: { code: 'N201', httpStatus: 403, message: '无权删除此笔记' },
   NOTE_PIN_DENIED: { code: 'N202', httpStatus: 403, message: '无权置顶此笔记' },
+  NOTE_CREATE_DENIED: { code: 'N203', httpStatus: 403, message: '只有文件所有者可以创建笔记' },
 
   // ═══════════════════════════════════════════════════════════════
   // API Key / Webhook / 迁移 模块

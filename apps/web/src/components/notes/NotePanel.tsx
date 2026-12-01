@@ -1,11 +1,10 @@
 /**
  * NotePanel.tsx
- * 文件笔记面板组件
+ * 文件笔记面板（嵌入预览侧边栏）
  *
- * 功能:
- * - 显示文件相关笔记列表
- * - 支持新建/编辑/删除笔记
- * - 支持置顶和回复
+ * 约束:
+ * - 仅文件所有者可创建顶层笔记，其他用户只能回复（后端 noteService 同步校验）
+ * - 编辑/删除/置顶仍只允许笔记作者本人操作
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -20,11 +19,11 @@ import { useAuthStore } from '@/stores/auth';
 
 interface NotePanelProps {
   fileId: string;
-  isOpen: boolean;
-  onClose: () => void;
+  /** 是否为文件所有者：决定能否创建顶层笔记 */
+  canCreate: boolean;
 }
 
-const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
+const NotePanel: React.FC<NotePanelProps> = ({ fileId, canCreate }) => {
   const [notes, setNotes] = useState<FileNote[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   // E-08：单独记录加载失败，避免把失败伪装成「暂无笔记」
@@ -56,10 +55,8 @@ const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
   }, [fileId, toast]);
 
   useEffect(() => {
-    if (isOpen) {
-      fetchNotes();
-    }
-  }, [isOpen, fetchNotes]);
+    fetchNotes();
+  }, [fetchNotes]);
 
   const handleCreateNote = () => {
     setEditingNote(null);
@@ -153,8 +150,6 @@ const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
     }
   };
 
-  if (!isOpen) return null;
-
   const pinnedNotes = notes.filter((n) => n.isPinned && !n.parentId);
   const regularNotes = notes.filter((n) => !n.isPinned && !n.parentId);
   const replyMap = new Map<string, FileNote[]>();
@@ -167,45 +162,34 @@ const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
   });
 
   return (
-    // E-30：窄屏占满视口宽度，≥sm 恢复固定侧栏宽度
-    <div className="fixed inset-y-0 right-0 w-full max-w-full bg-white dark:bg-gray-900 shadow-xl z-overlay flex flex-col border-l border-gray-200 dark:border-gray-700 sm:w-96">
-      <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
-        <h2 className="text-lg font-semibold">笔记</h2>
-        <div className="flex items-center gap-2">
+    <div className="flex flex-col h-full min-h-0">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
+        <h2 className="text-sm font-semibold">笔记</h2>
+        {canCreate && (
           <Button size="sm" onClick={handleCreateNote}>
             新建笔记
           </Button>
-          <button onClick={onClose} className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {isLoading ? (
           <div className="flex items-center justify-center py-8">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
           </div>
         ) : error ? (
           // E-08：失败态独立呈现并提供重试，与「暂无笔记」空态明确区分
           <ErrorState title="加载笔记失败" message={error} onRetry={fetchNotes} />
         ) : notes.length === 0 ? (
-          <div className="text-center py-8 text-gray-500">
+          <div className="text-center py-8 text-muted-foreground">
             <p>暂无笔记</p>
-            <p className="text-sm mt-1">点击"新建笔记"添加第一条笔记</p>
+            <p className="text-sm mt-1">{canCreate ? '点击「新建笔记」添加第一条笔记' : '文件所有者创建笔记后，你可以在这里回复'}</p>
           </div>
         ) : (
           <>
             {pinnedNotes.length > 0 && (
               <div className="space-y-3">
-                <h3 className="text-sm font-medium text-gray-500 flex items-center gap-1">
-                  <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                    <path d="M10 2a1 1 0 011 1v1.323l3.954 1.582 1.599-.8a1 1 0 01.894 1.79l-1.233.616 1.738 5.42a1 1 0 01-.285 1.05A3.989 3.989 0 0115 15a3.989 3.989 0 01-2.667-1.019 1 1 0 01-.285-1.05l1.715-5.349L10 6.477V16h2a1 1 0 110 2H8a1 1 0 110-2h2V6.477L6.237 7.582l1.715 5.349a1 1 0 01-.285 1.05A3.989 3.989 0 015 15a3.989 3.989 0 01-2.667-1.019 1 1 0 01-.285-1.05l1.738-5.42-1.233-.617a1 1 0 01.894-1.788l1.599.799L9 4.323V3a1 1 0 011-1z" />
-                  </svg>
-                  置顶
-                </h3>
+                <h3 className="text-sm font-medium text-muted-foreground flex items-center gap-1">置顶</h3>
                 {pinnedNotes.map((note) => (
                   <NoteCard
                     key={note.id}
@@ -217,6 +201,7 @@ const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
                     onTogglePin={() => handleTogglePin(note.id)}
                     onDeleteReply={handleDeleteReply}
                     currentUserId={currentUserId}
+                    canManage={note.userId === currentUserId}
                   />
                 ))}
               </div>
@@ -224,7 +209,7 @@ const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
 
             {regularNotes.length > 0 && (
               <div className="space-y-3">
-                {pinnedNotes.length > 0 && <h3 className="text-sm font-medium text-gray-500">其他笔记</h3>}
+                {pinnedNotes.length > 0 && <h3 className="text-sm font-medium text-muted-foreground">其他笔记</h3>}
                 {regularNotes.map((note) => (
                   <NoteCard
                     key={note.id}
@@ -236,6 +221,7 @@ const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
                     onTogglePin={() => handleTogglePin(note.id)}
                     onDeleteReply={handleDeleteReply}
                     currentUserId={currentUserId}
+                    canManage={note.userId === currentUserId}
                   />
                 ))}
               </div>

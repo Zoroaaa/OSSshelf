@@ -39,8 +39,6 @@ const TEXT_EXTENSIONS = new Set([
   'markdown',
 ]);
 
-const noop = () => {};
-
 function getExtension(name: string): string {
   const dot = name.lastIndexOf('.');
   return dot === -1 ? '' : name.slice(dot + 1).toLowerCase();
@@ -181,32 +179,13 @@ export function LocalFilePreviewDialog({ files, index, onIndexChange, onClose }:
 
         {previewType === 'markdown' && (
           <div className="h-full overflow-hidden rounded-lg bg-background">
-            <MarkdownPreview
-              textContent={textContent}
-              zoomLevel={100}
-              showAIInfo={false}
-              onToggleAIInfo={noop}
-              aiSummary={null}
-              aiSummaryAt={null}
-              onGenerateSummary={noop}
-              isGeneratingSummary={false}
-            />
+            <MarkdownPreview textContent={textContent} zoomLevel={100} />
           </div>
         )}
 
         {previewType === 'text' && (
           <div className="h-full overflow-hidden rounded-lg bg-background">
-            <CodePreview
-              textContent={textContent}
-              zoomLevel={100}
-              detectedLanguage={language}
-              showAIInfo={false}
-              onToggleAIInfo={noop}
-              aiSummary={null}
-              aiSummaryAt={null}
-              onGenerateSummary={noop}
-              isGeneratingSummary={false}
-            />
+            <CodePreview textContent={textContent} zoomLevel={100} detectedLanguage={language} />
           </div>
         )}
 

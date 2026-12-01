@@ -15,9 +15,11 @@ import { CheckCircle2, CornerDownRight, MessageSquare, Trash2 } from 'lucide-rea
 interface FileCommentsProps {
   fileId: string;
   showModeration?: boolean;
+  /** 嵌入侧边栏 tab 时隐藏自带标题，避免与 tab 文案重复 */
+  hideHeader?: boolean;
 }
 
-export function FileComments({ fileId, showModeration = true }: FileCommentsProps) {
+export function FileComments({ fileId, showModeration = true, hideHeader = false }: FileCommentsProps) {
   const { toast } = useToast();
   const [body, setBody] = useState('');
   const [replyTo, setReplyTo] = useState<FileComment | null>(null);
@@ -60,10 +62,12 @@ export function FileComments({ fileId, showModeration = true }: FileCommentsProp
 
   return (
     <section>
-      <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
-        <MessageSquare className="h-4 w-4" />
-        评论
-      </h3>
+      {!hideHeader && (
+        <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+          <MessageSquare className="h-4 w-4" />
+          评论
+        </h3>
+      )}
       <div className="space-y-3 text-sm bg-muted/30 rounded-lg p-3">
         {replyTo && (
           <div className="flex items-center justify-between text-xs text-muted-foreground">

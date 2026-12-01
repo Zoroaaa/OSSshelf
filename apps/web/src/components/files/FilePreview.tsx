@@ -23,7 +23,7 @@
  */
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { useIsMobile } from '@/hooks/useResponsive';
+import { useIsMobile, useMediaQuery } from '@/hooks/useResponsive';
 import {
   X,
   Download,
@@ -34,7 +34,7 @@ import {
   Maximize2,
   Minimize2,
   RotateCcw,
-  MessageSquare,
+  PanelRight,
   Edit3,
   History,
   Sparkles,
@@ -49,9 +49,9 @@ import { isPreviewable } from '@/utils/fileTypes';
 import type { FileItem } from '@osshelf/shared';
 import { isEditableFile } from '@osshelf/shared';
 import { cn } from '@/utils';
-import { NotePanel } from '@/components/notes';
 import { FileEditor } from '@/components/editor';
-import { AISummaryCard, ImageTagsDisplay, SmartRenameDialog } from '@/components/ai';
+import { SmartRenameDialog } from '@/components/ai';
+import { PreviewSidebar } from './PreviewSidebar';
 
 import { ImagePreview } from './filepreview/ImagePreview';
 import { VideoPreview } from './filepreview/VideoPreview';
@@ -93,14 +93,17 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
   const [windowSize, setWindowSize] = useState<WindowSize>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'fullscreen' : 'medium'
   );
-  const [showNotes, setShowNotes] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [showSmartRename, setShowSmartRename] = useState(false);
-  const [showAIInfo, setShowAIInfo] = useState(true);
+  // 侧边栏：桌面端默认展开，small 窗口与移动端默认收起
+  const [sidebarOpen, setSidebarOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024);
+  const [isOwner, setIsOwner] = useState(file.isOwner === true);
   // 移动端全屏时底部操作栏显示状态（Phase 3）
   const [showMobileBar, setShowMobileBar] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
+  // 侧边栏在 <lg 时以覆盖层呈现，避免 aside 与覆盖层同时挂载导致重复请求
+  const isBelowLg = useMediaQuery('(max-width: 1023px)');
 
   // 移动端全屏判断（Phase 3）
   const isMobileFullscreen = windowSize === 'fullscreen' && typeof window !== 'undefined' && window.innerWidth < 768;
@@ -210,6 +213,7 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
     const mobile = typeof window !== 'undefined' && window.innerWidth < 768;
     setZoomLevel(mobile ? 75 : 100);
     setWindowSize(mobile ? 'fullscreen' : 'medium');
+    setSidebarOpen(!mobile && typeof window !== 'undefined' && window.innerWidth >= 1024);
 
     previewApi
       .getInfo(file.id)
@@ -236,6 +240,7 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
       .then((res) => {
         if (!cancelled && res.data.data) {
           const fileData = res.data.data;
+          if (typeof fileData.isOwner === 'boolean') setIsOwner(fileData.isOwner);
           if (fileData.aiSummary) {
             setAiSummary(fileData.aiSummary);
             setAiSummaryAt(fileData.aiSummaryAt ?? null);
@@ -340,6 +345,22 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
   const sizeConfig = WINDOW_SIZE_CONFIG[windowSize];
   const showZoomControls = isText || isMarkdown || isExcel || isWord || isCsv || isFont || isEpub || isPpt;
 
+  const sidebarContent = (
+    <PreviewSidebar
+      file={file}
+      isOwner={isOwner}
+      aiSummary={aiSummary}
+      aiSummaryAt={aiSummaryAt}
+      aiTags={aiTags}
+      canGenerateSummary={canGenerateSummary}
+      onGenerateSummary={handleGenerateSummary}
+      onGenerateTags={handleGenerateTags}
+      isGeneratingSummary={isGeneratingSummary}
+      isGeneratingTags={isGeneratingTags}
+      onClose={() => setSidebarOpen(false)}
+    />
+  );
+
   return (
     <div
       ref={overlayRef}
@@ -434,8 +455,15 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
                 <History className="h-4 w-4" />
               </Button>
             )}
-            <Button variant="ghost" size="icon" className="h-8 w-8" title="笔记" onClick={() => setShowNotes(true)}>
-              <MessageSquare className="h-4 w-4" />
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn('h-8 w-8', sidebarOpen && 'text-primary')}
+              title={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+              aria-pressed={sidebarOpen}
+              onClick={() => setSidebarOpen((prev) => !prev)}
+            >
+              <PanelRight className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -451,6 +479,16 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
             </Button>
           </div>
           <div className="flex lg:hidden items-center gap-1 flex-shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn('h-8 w-8', sidebarOpen && 'text-primary')}
+              title={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+              aria-pressed={sidebarOpen}
+              onClick={() => setSidebarOpen((prev) => !prev)}
+            >
+              <PanelRight className="h-4 w-4" />
+            </Button>
             <Button variant="ghost" size="icon" className="h-8 w-8" title="关闭" onClick={onClose}>
               <X className="h-4 w-4" />
             </Button>
@@ -458,13 +496,14 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
         </div>
 
         {/* 预览内容区域 - 点击可切换底部栏显示（Phase 3） */}
-        <div
-          className={cn(
-            'flex-1 overflow-auto min-h-0',
-            isMobileFullscreen && !showMobileBar ? 'pb-0' : 'pb-[calc(3.5rem+var(--safe-area-inset-bottom,0px))]'
-          )}
-          onClick={() => isMobileFullscreen && toggleMobileBar()}
-        >
+        <div className="flex-1 flex min-h-0">
+          <div
+            className={cn(
+              'flex-1 min-w-0 overflow-auto',
+              isMobileFullscreen && !showMobileBar ? 'pb-0' : 'pb-[calc(3.5rem+var(--safe-area-inset-bottom,0px))]'
+            )}
+            onClick={() => isMobileFullscreen && toggleMobileBar()}
+          >
           {loadError ? (
             <div className="flex items-center justify-center h-full">
               <div className="text-center py-12 text-muted-foreground px-6">
@@ -480,23 +519,6 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
                   <p className="font-medium">{decodeFileName(file.name)}</p>
                   <p className="text-sm text-muted-foreground mt-1">{formatBytes(file.size)}</p>
                   <p className="text-sm text-muted-foreground">{file.mimeType || '未知类型'}</p>
-                </div>
-                <div className="space-y-3 max-w-sm mx-auto">
-                  <AISummaryCard
-                    summary={aiSummary}
-                    summaryAt={aiSummaryAt}
-                    onGenerate={handleGenerateSummary}
-                    isGenerating={isGeneratingSummary}
-                    showGenerateButton={canGenerateSummary}
-                  />
-                  {file.mimeType?.startsWith('image/') && (
-                    <ImageTagsDisplay
-                      tags={aiTags}
-                      onGenerate={handleGenerateTags}
-                      isGenerating={isGeneratingTags}
-                      showGenerateButton
-                    />
-                  )}
                 </div>
                 <Button onClick={() => onDownload(file)}>
                   <Download className="h-4 w-4 mr-2" />
@@ -514,15 +536,6 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
               fileName={file.name}
               zoomLevel={zoomLevel}
               onLoadError={() => setLoadError(true)}
-              showAIInfo={showAIInfo}
-              onToggleAIInfo={() => setShowAIInfo(!showAIInfo)}
-              aiSummary={aiSummary}
-              aiSummaryAt={aiSummaryAt}
-              aiTags={aiTags}
-              onGenerateSummary={handleGenerateSummary}
-              onGenerateTags={handleGenerateTags}
-              isGeneratingSummary={isGeneratingSummary}
-              isGeneratingTags={isGeneratingTags}
               onTap={isMobileFullscreen ? toggleMobileBar : undefined}
             />
           ) : isVideo ? (
@@ -532,60 +545,18 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
           ) : isPdf ? (
             <PdfPreview resolvedUrl={resolvedUrl} zoomLevel={zoomLevel} onLoadError={() => setLoadError(true)} />
           ) : isMarkdown ? (
-            <MarkdownPreview
-              textContent={textContent}
-              zoomLevel={zoomLevel}
-              showAIInfo={showAIInfo}
-              onToggleAIInfo={() => setShowAIInfo(!showAIInfo)}
-              aiSummary={aiSummary}
-              aiSummaryAt={aiSummaryAt}
-              onGenerateSummary={handleGenerateSummary}
-              isGeneratingSummary={isGeneratingSummary}
-            />
+            <MarkdownPreview textContent={textContent} zoomLevel={zoomLevel} />
           ) : isCode ? (
-            <CodePreview
-              textContent={textContent}
-              zoomLevel={zoomLevel}
-              detectedLanguage={detectedLanguage}
-              showAIInfo={showAIInfo}
-              onToggleAIInfo={() => setShowAIInfo(!showAIInfo)}
-              aiSummary={aiSummary}
-              aiSummaryAt={aiSummaryAt}
-              onGenerateSummary={handleGenerateSummary}
-              isGeneratingSummary={isGeneratingSummary}
-            />
+            <CodePreview textContent={textContent} zoomLevel={zoomLevel} detectedLanguage={detectedLanguage} />
           ) : isText ? (
-            <div className="relative w-full h-full">
-              <div
-                className="w-full h-full overflow-auto bg-white dark:bg-gray-900 p-4"
-                style={{ fontSize: `${zoomLevel}%` }}
-              >
-                {textContent !== null ? (
-                  <pre className="font-mono whitespace-pre-wrap leading-relaxed text-gray-800 dark:text-gray-200">
-                    {textContent}
-                  </pre>
-                ) : (
-                  <div className="flex items-center justify-center h-full">
-                    <p className="text-center text-muted-foreground text-sm py-8">加载中...</p>
-                  </div>
-                )}
-              </div>
-              <button
-                className="absolute bottom-4 right-4 p-2 rounded-full bg-background/80 backdrop-blur border shadow-sm hover:bg-background transition-colors"
-                onClick={() => setShowAIInfo(!showAIInfo)}
-                title={showAIInfo ? '隐藏 AI 信息' : '显示 AI 信息'}
-              >
-                <Sparkles className={cn('h-4 w-4', showAIInfo ? 'text-primary' : 'text-muted-foreground')} />
-              </button>
-              {showAIInfo && (
-                <div className="absolute bottom-4 right-16 w-80">
-                  <AISummaryCard
-                    summary={aiSummary}
-                    summaryAt={aiSummaryAt}
-                    onGenerate={handleGenerateSummary}
-                    isGenerating={isGeneratingSummary}
-                    showGenerateButton={canGenerateSummary}
-                  />
+            <div className="w-full h-full overflow-auto bg-white dark:bg-gray-900 p-4" style={{ fontSize: `${zoomLevel}%` }}>
+              {textContent !== null ? (
+                <pre className="font-mono whitespace-pre-wrap leading-relaxed text-gray-800 dark:text-gray-200">
+                  {textContent}
+                </pre>
+              ) : (
+                <div className="flex items-center justify-center h-full">
+                  <p className="text-center text-muted-foreground text-sm py-8">加载中...</p>
                 </div>
               )}
             </div>
@@ -612,10 +583,16 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
           ) : isEpub ? (
             <EpubPreview resolvedUrl={resolvedUrl} onLoadError={() => setLoadError(true)} />
           ) : null}
+          </div>
+
+          {sidebarOpen && !isBelowLg && (
+            <aside className="flex w-80 flex-shrink-0 border-l min-h-0">{sidebarContent}</aside>
+          )}
         </div>
       </div>
 
-      {showNotes && <NotePanel fileId={file.id} isOpen={showNotes} onClose={() => setShowNotes(false)} />}
+      {/* 移动端/窄屏侧边栏：覆盖整个预览区 */}
+      {sidebarOpen && isBelowLg && <div className="fixed inset-0 z-popover bg-card">{sidebarContent}</div>}
 
       {showSmartRename && (
         <SmartRenameDialog
@@ -698,8 +675,15 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
               <History className="h-5 w-5" />
             </Button>
           )}
-          <Button variant="ghost" size="icon" className="h-10 w-10" title="笔记" onClick={() => setShowNotes(true)}>
-            <MessageSquare className="h-5 w-5" />
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn('h-10 w-10', sidebarOpen && 'text-primary')}
+            title={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+            aria-pressed={sidebarOpen}
+            onClick={() => setSidebarOpen((prev) => !prev)}
+          >
+            <PanelRight className="h-5 w-5" />
           </Button>
           <Button
             variant="ghost"

@@ -23,6 +23,8 @@ interface NoteCardProps {
   onTogglePin: () => void;
   onDeleteReply?: (replyId: string) => void;
   currentUserId?: string;
+  /** 是否可编辑/置顶/删除该笔记（仅笔记作者本人，后端同规则） */
+  canManage?: boolean;
 }
 
 const NoteCard: React.FC<NoteCardProps> = ({
@@ -34,6 +36,7 @@ const NoteCard: React.FC<NoteCardProps> = ({
   onTogglePin,
   onDeleteReply,
   currentUserId,
+  canManage = true,
 }) => {
   const formatDate = (value: string) => {
     const date = new Date(value);
@@ -111,46 +114,50 @@ const NoteCard: React.FC<NoteCardProps> = ({
               />
             </svg>
           </button>
-          <button
-            onClick={onTogglePin}
-            className={`p-2 rounded hover:bg-accent touch-target-sm flex items-center justify-center ${note.isPinned ? 'text-yellow-500' : 'text-muted-foreground'}`}
-            title={note.isPinned ? '取消置顶' : '置顶'}
-            aria-label={note.isPinned ? '取消置顶' : '置顶'}
-          >
-            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-              <path d="M10 2a1 1 0 011 1v1.323l3.954 1.582 1.599-.8a1 1 0 01.894 1.79l-1.233.616 1.738 5.42a1 1 0 01-.285 1.05A3.989 3.989 0 0115 15a3.989 3.989 0 01-2.667-1.019 1 1 0 01-.285-1.05l1.715-5.349L10 6.477V16h2a1 1 0 110 2H8a1 1 0 110-2h2V6.477L6.237 7.582l1.715 5.349a1 1 0 01-.285 1.05A3.989 3.989 0 015 15a3.989 3.989 0 01-2.667-1.019 1 1 0 01-.285-1.05l1.738-5.42-1.233-.617a1 1 0 01.894-1.788l1.599.799L9 4.323V3a1 1 0 011-1z" />
-            </svg>
-          </button>
-          <button
-            onClick={onEdit}
-            className="p-2 rounded hover:bg-accent text-muted-foreground touch-target-sm flex items-center justify-center"
-            title="编辑"
-            aria-label="编辑"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-              />
-            </svg>
-          </button>
-          <button
-            onClick={handleDelete}
-            className="p-2 rounded hover:bg-destructive/10 text-destructive touch-target-sm flex items-center justify-center"
-            title="删除"
-            aria-label="删除"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-              />
-            </svg>
-          </button>
+          {canManage && (
+            <>
+              <button
+                onClick={onTogglePin}
+                className={`p-2 rounded hover:bg-accent touch-target-sm flex items-center justify-center ${note.isPinned ? 'text-yellow-500' : 'text-muted-foreground'}`}
+                title={note.isPinned ? '取消置顶' : '置顶'}
+                aria-label={note.isPinned ? '取消置顶' : '置顶'}
+              >
+                <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                  <path d="M10 2a1 1 0 011 1v1.323l3.954 1.582 1.599-.8a1 1 0 01.894 1.79l-1.233.616 1.738 5.42a1 1 0 01-.285 1.05A3.989 3.989 0 0115 15a3.989 3.989 0 01-2.667-1.019 1 1 0 01-.285-1.05l1.715-5.349L10 6.477V16h2a1 1 0 110 2H8a1 1 0 110-2h2V6.477L6.237 7.582l1.715 5.349a1 1 0 01-.285 1.05A3.989 3.989 0 015 15a3.989 3.989 0 01-2.667-1.019 1 1 0 01-.285-1.05l1.738-5.42-1.233-.617a1 1 0 01.894-1.788l1.599.799L9 4.323V3a1 1 0 011-1z" />
+                </svg>
+              </button>
+              <button
+                onClick={onEdit}
+                className="p-2 rounded hover:bg-accent text-muted-foreground touch-target-sm flex items-center justify-center"
+                title="编辑"
+                aria-label="编辑"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                  />
+                </svg>
+              </button>
+              <button
+                onClick={handleDelete}
+                className="p-2 rounded hover:bg-destructive/10 text-destructive touch-target-sm flex items-center justify-center"
+                title="删除"
+                aria-label="删除"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                  />
+                </svg>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
