@@ -7,7 +7,7 @@
 文件管理 · AI 智能助手 · 多存储支持 · 在线预览 · 文件分享 · WebDAV · 权限管理
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D20.0.0-green.svg)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%3E%3D22.0.0-green.svg)](https://nodejs.org)
 [![Cloudflare](https://img.shields.io/badge/Cloudflare-Workers-orange.svg)](https://workers.cloudflare.com)
 [![Version](https://img.shields.io/badge/version-3.2.0-blue.svg)](CHANGELOG.md)
 [![zread](https://img.shields.io/badge/Ask_Zread-_.svg?style=flat&color=00b0aa&labelColor=000000&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTQuOTYxNTYgMS42MDAxSDIuMjQxNTZDMS44ODgxIDEuNjAwMSAxLjYwMTU2IDEuODg2NjQgMS42MDE1NiAyLjI0MDFWNC45NjAxQzEuNjAxNTYgNS4zMTM1NiAxLjg4ODEgNS42MDAxIDIuMjQxNTYgNS42MDAxSDQuOTYxNTZDNS4zMTUwMiA1LjYwMDEgNS42MDE1NiA1LjMxMzU2IDUuNjAxNTYgNC45NjAxVjIuMjQwMUM1LjYwMTU2IDEuODg2NjQgNS4zMTUwMiAxLjYwMDEgNC45NjE1NiAxLjYwMDFaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00Ljk2MTU2IDEwLjM5OTlIMi4yNDE1NkMxLjg4ODEgMTAuMzk5OSAxLjYwMTU2IDEwLjY4NjQgMS42MDE1NiAxMS4wMzk5VjEzLjc1OTlDMS42MDE1NiAxNC4xMTM0IDEuODg4MSAxNC4zOTk5IDIuMjQxNTYgMTQuMzk5OUg0Ljk2MTU2QzUuMzE1MDIgMTQuMzk5OSA1LjYwMTU2IDE0LjExMzQgNS42MDE1NiAxMy43NTk5VjExLjAzOTlDNS42MDE1NiAxMC42ODY0IDUuMzE1MDIgMTAuMzk5OSA0Ljk2MTU2IDEwLjM5OTlaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik0xMy43NTg0IDEuNjAwMUgxMS4wMzg0QzEwLjY4NSAxLjYwMDEgMTAuMzk4NCAxLjg4NjY0IDEwLjM5ODQgMi4yNDAxVjQuOTYwMUMxMC4zOTg0IDUuMzEzNTYgMTAuNjg1IDUuNjAwMSAxMS4wMzg0IDUuNjAwMUgxMy43NTg0QzE0LjExMTkgNS42MDAxIDE0LjM5ODQgNS4zMTM1NiAxNC4zOTg0IDQuOTYwMVYyLjI0MDFDMTQuMzk4NCAxLjg4NjY0IDE0LjExMTkgMS42MDAxIDEzLjc1ODQgMS42MDAxWiIgZmlsbD0iI2ZmZiIvPgo8cGF0aCBkPSJNNCAxMkwxMiA0TDQgMTJaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00IDEyTDEyIDQiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K&logoColor=ffffff)](https://zread.ai/Zoroaaa/OSSshelf)
@@ -50,6 +50,16 @@
 详细的版本更新日志请参阅 [CHANGELOG.md](CHANGELOG.md)。
 
 > 早期版本号跨度较大，已于 2026-11-04 统一重整为连续版本：v1.x 基础文件管理、v2.x 账号安全与 AI 能力、v3.x 团队协作与 Agent 运行时。
+
+### 未发布（main）
+
+- **TOTP 双因素认证**：登录二次校验、恢复码、设置页自助开启/关闭（管理员强制开启未实现）
+- **文件评论**：文件详情与单文件分享页支持评论/回复/解决，匿名访客不可评论
+- **OCR 与音视频转写**：图片文字提取、音视频转写写入检索文本，文件详情手动触发
+- **离线上传队列**：断网自动入队，文件页可查看、单条/全部重试与删除
+- **存储桶批量巡检**：存储桶页一键巡检并记录健康状态
+- **配额预警**：达到 80% / 95% 时发送通知；回收站显示到期时间
+- **工程**：Playwright E2E、三包覆盖率配置、路由集成测试、lint 门禁改为只拦 error 与新文件问题
 
 ### 最新版本 v3.2.0 - Cloudflare Agents SDK 运行时升级 🧠
 
@@ -253,6 +263,8 @@
   - **ZIP**: 压缩包内容列表、文件树展示
   - **CSV**: 表格视图、搜索、排序、分页
 - 📜 **版本控制**: 可编辑文本文件的版本历史管理、版本回滚（仅支持代码、配置、Markdown 等文本文件）
+- 🔐 **账号安全**: JWT 登录、邮箱验证、登录锁定、TOTP 两步验证（含恢复码）
+- 💬 **文件评论**: 文件详情与分享页评论/批注，支持一层回复与解决状态
 - 🔐 **权限管理 v2**: 用户组管理、权限继承、时效性权限、RBAC 权限模型
 - 🏢 **团队协作 v3.0.0**:
   - 团队空间：创建团队作为协作组织单元
@@ -300,31 +312,14 @@
 
 </details>
 
-- 🤖 **AI 功能 v2.6.0 全面升级**:
-  - **用户体验优化**：5项非AI功能改进（详情面板、换桶操作、移动端全屏预览等）v2.6.0 新增
-  - **对话式权限管理**：自然语言授权、过期时间管理、已过期权限查询 v2.6.0 新增
-  - **对话式文件创建**：草稿预览、多轮起草流程、DraftPreview组件 v2.6.0 新增
-  - **智能整理建议**：四维度分析（命名/标签/归类/结构）、可执行建议 v2.6.0 新增
-  - **文件集合分析**：多场景分析（对比/总结/时间脉络）、aiSummary代理 v2.6.0 新增
-  - **懒加载优化**：路由级代码分割、虚拟滚动、图片懒加载，首屏加载减少40%+ v2.6.0 新增
-  - **模型库大幅扩展**：16 个厂商 **80+ 个模型**，覆盖 2025 年最新推理/视觉/长上下文模型
-  - Agent 引擎：ReAct 架构，多轮推理，链式调用，Token 预算管理（v2.5.0 增强）
-  - 95+ 个智能工具：覆盖文件操作、权限管理、分享链接等 13+ 个模块（v2.6.0 扩展）
-  - 智能意图识别：自动识别搜索、视觉、内容理解等意图
-  - 视觉分析增强：图片搜索结果自动触发视觉分析链路
-  - 写操作确认：敏感操作需用户确认后执行
-  - 提供商管理：16 个系统内置提供商 + 用户自定义（v2.4.0）
-  - Thinking Config：各提供商独立推理模式配置（v2.4.0）
-  - 模型分组展示：按提供商分组，支持排序（v2.4.0）
-  - 对话记录增强：支持工具调用和推理内容存储（v2.4.0）
-  - 多模型支持：Workers AI（9个模型）+ OpenAI 兼容 API + 80+ 预设模型
-  - AI 对话系统：SSE 流式响应、会话管理、RAG 文件问答
-  - 文件摘要生成（可配置专用模型）
-  - 图片智能描述 + 标签生成（需 vision 能力模型）
-  - 语义搜索（Vectorize 向量索引）
-  - 智能重命名建议
-  - 批量操作优化（取消+超时+错误限制）
-  - 详细说明: [docs/AI_FEATURES.md](docs/AI_FEATURES.md)
+- 🤖 **AI 功能**:
+  - Agent 运行时基于 Cloudflare Agents SDK（`AIChatAgent` + Durable Object），WebSocket 流式对话、断线续传、多端同步
+  - 多模型支持：Workers AI + OpenAI 兼容 API + Anthropic，供应商与模型可在设置页管理
+  - 文件摘要、图片描述、标签生成、语义搜索、智能重命名
+  - OCR 文字提取与音视频转写（文件详情手动触发，结果参与检索）
+  - 工具集覆盖文件、权限、分享、索引等模块，写操作需确认
+  - 日配额、分钟限流与真实用量统计（`ai_usage_events`）
+  - 详细说明: [docs/AI_FEATURES.md](docs/AI_FEATURES.md)，接口参考: [docs/API_AI.md](docs/API_AI.md)
 - 📥 **离线下载**: 支持 URL 离线下载到云存储
 - 📡 **WebDAV**: 完整的 WebDAV 协议支持（优化 Windows 资源管理器兼容性）
 - 🔄 **存储桶迁移**: 支持在不同存储桶之间迁移文件（跨 provider）
@@ -352,12 +347,12 @@
 
 | 组件   | 技术                                                  |
 | ------ | ----------------------------------------------------- |
-| 前端   | React 18 + Vite 5 + Tailwind CSS 3                    |
-| 后端   | Hono 4 + Cloudflare Workers                           |
-| 数据库 | Cloudflare D1 (SQLite) + Drizzle ORM                  |
-| 存储   | S3 兼容协议 + Telegram Bot API                        |
-| AI     | Cloudflare Workers AI + Vectorize + OpenAI Compatible |
-| 认证   | JWT + bcrypt                                          |
+| 前端   | React 19 + Vite 6 + Tailwind CSS 3 + TanStack Query 5 |
+| 后端   | Hono 4 + Cloudflare Workers                          |
+| 数据库 | Cloudflare D1 (SQLite) + Drizzle ORM                |
+| 存储   | S3 兼容协议 + Telegram Bot API                       |
+| AI     | Cloudflare Agents SDK + Workers AI + Vectorize + OpenAI 兼容 |
+| 认证   | JWT + bcrypt + TOTP                                  |
 | 邮件   | Resend API (v2.0.0+)                                  |
 
 ---
@@ -401,7 +396,7 @@
 
 ### 环境要求
 
-- **Node.js** >= 20.0.0
+- **Node.js** >= 22.0.0
 - **pnpm** >= 8.0.0
 - **Cloudflare 账户**（免费账户即可）
 
@@ -415,28 +410,21 @@ cd ossshelf
 # 2. 安装依赖
 pnpm install
 
-# 3. 创建 Cloudflare 资源（本地开发）
-wrangler login
-wrangler d1 create ossshelf-db
-wrangler kv:namespace create KV
+# 3. 一次性初始化：检查 Node、生成 .dev.vars、构建 shared、应用本地 D1 迁移
+pnpm dev:setup
 
-# 4. 准备本地配置
-# apps/api/wrangler.toml 已入库，本地直接复用；如需连本地库可加 --local
-# 仅当你的账号资源与仓库内 id 不同（例如 fork）时才改 database_id / id
-
-# 5. 运行数据库迁移
-pnpm db:migrate
-
-# 6. 启动开发服务器
+# 4. 启动开发服务器（两个终端）
 pnpm dev:api  # API 服务 (http://localhost:8787)
-pnpm dev:web  # 前端服务 (http://localhost:5173)
+pnpm dev:web  # 前端服务 (http://localhost:3000，代理 /api /dav /agents)
 ```
+
+本地数据库迁移可重复执行：`pnpm db:migrate:local`。生产迁移由 CI 在部署前执行。
 
 ### 访问地址
 
 | 服务   | 地址                      |
 | ------ | ------------------------- |
-| 前端   | http://localhost:5173     |
+| 前端   | http://localhost:3000     |
 | API    | http://localhost:8787     |
 | WebDAV | http://localhost:8787/dav |
 
@@ -672,13 +660,13 @@ ossshelf/
 
 ## 📚 API 文档
 
-详细的 API 文档请参阅 [docs/api.md](docs/api.md)。
+文档地图见 [docs/README.md](docs/README.md)，API 分组请参阅 [docs/api.md](docs/api.md)，AI 接口见 [docs/API_AI.md](docs/API_AI.md)。
 
 ### API 路由概览
 
 | 路由前缀               | 说明                                                 |
 | ---------------------- | ---------------------------------------------------- |
-| `/api/auth`            | 用户认证、邮箱验证、密码重置                         |
+| `/api/auth`            | 用户认证、邮箱验证、密码重置、TOTP 两步验证         |
 | `/api/files`           | 文件管理                                             |
 | `/api/buckets`         | 存储桶管理                                           |
 | `/api/share`           | 文件分享                                             |
@@ -692,14 +680,15 @@ ossshelf/
 | `/api/preview`         | 文件预览                                             |
 | `/api/versions`        | 版本控制                                             |
 | `/api/notes`           | 文件笔记                                             |
+| `/api/comments`        | 文件评论/批注、回复与解决状态                        |
 | `/api/keys`            | API Keys 管理                                        |
 | `/api/groups`          | 用户组管理                                           |
 | `/api/teams`           | 团队空间管理（v3.0.0 新增）                          |
 | `/api/permissions/roles/templates` | 角色模板查询（v3.0.0 新增）               |
 | `/api/webhooks`        | Webhook 管理                                         |
-| `/api/ai`              | AI 文件处理功能 (v2.3.0 增强)                        |
-| `/api/ai-config`       | AI 配置管理、系统配置 (v2.3.0 增强)                  |
-| `/api/ai-chat`         | AI 对话系统、Agent 引擎 (v2.3.0 增强)                |
+| `/api/ai`              | AI 文件处理（摘要/标签/OCR/转写/批量重试失败任务）   |
+| `/api/ai-config`       | AI 配置管理、系统配置                                |
+| `/api/ai-chat`         | AI 对话与 Agent WebSocket                            |
 | `/api/analytics`       | 存储分析                                             |
 | `/api/notifications`   | 通知系统                                             |
 | `/api/v1`              | RESTful v1 API                                       |
@@ -716,11 +705,12 @@ ossshelf/
 
 ```bash
 # 开发
-pnpm dev:web      # 启动前端开发服务器
-pnpm dev:api      # 启动 API 开发服务器
+pnpm dev:setup    # 首次/换机初始化（.dev.vars、shared 构建、本地迁移）
+pnpm dev:web      # 启动前端开发服务器（127.0.0.1:3000）
+pnpm dev:api      # 启动 API 开发服务器（127.0.0.1:8787）
 
 # 构建
-pnpm build:web    # 构建前端
+pnpm build:web    # shared build + tsc + vite build
 pnpm build:api    # 构建 API
 
 # 部署（正常流程：push 到 main，由 Actions 迁移 + Deploy Hook 触发 Workers Builds）
@@ -728,15 +718,18 @@ pnpm build:api    # 构建 API
 pnpm deploy:api
 
 # 数据库
-pnpm db:generate  # 生成数据库迁移
-pnpm db:migrate   # 运行数据库迁移（生产）
-pnpm db:studio    # 打开 Drizzle Studio
+pnpm db:migrate:local  # 应用本地 D1 迁移（可重复执行）
+pnpm db:generate       # 生成 Drizzle 迁移草稿（不要覆盖 migrations）
+pnpm db:studio         # 打开 Drizzle Studio
 
-# 代码质量
-pnpm lint         # 运行 ESLint
-pnpm lint:fix     # 自动修复 ESLint 问题
-pnpm format       # 格式化代码
-pnpm typecheck    # 类型检查
+# 质量门禁
+pnpm typecheck          # 三包 tsc --noEmit
+pnpm test               # 全仓 vitest
+pnpm test:e2e           # Playwright E2E
+pnpm lint               # error + 新文件零问题门禁
+pnpm lint:fix           # 自动修复 ESLint 问题
+pnpm format             # Prettier 格式化
+pnpm audit:gate         # 生产依赖 high/critical 审计门禁
 ```
 
 ---

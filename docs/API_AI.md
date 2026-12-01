@@ -1,5 +1,6 @@
 # OSSshelf AI API 文档（v3.2，Cloudflare Agents SDK）
 
+> 更新日期：2026-12-01。能力说明见 [AI_FEATURES.md](AI_FEATURES.md)。
 > 运行时：`OSSShelfAgent`（Durable Object）+ AI SDK `streamText`。
 > HTTP 接口只负责会话/记忆管理、模型配置、索引任务与用量查询；对话本体走 `/agents/*` WebSocket。
 
@@ -65,7 +66,7 @@
 - 文件必须属于当前用户且未删除；文件夹返回 `AI_NOT_SUPPORTED_FOR_FILE`，超上限返回 `AI_FILE_TOO_LARGE`。
 - 队列未配置时返回 `AI_SERVICE_UNAVAILABLE`；重试次数达到 `ai.ingest.max_attempts` 后同样拒绝。
 - `status` 是派生值：`ai_tasks` 全部 completed → `ready`；部分完成 → `partial`；全部失败 → `failed`；仍有 running/pending → `processing`。
-- `ocr` 目前只记录意图，响应固定 `ocrSupported: false`（OCR 与页码锚点未实现）。
+- `ocr` 目前只记录意图，上传解析不会自动触发 OCR（响应 `ocrSupported: false`）；需要 OCR 时由用户在文件详情手动触发 `POST /api/ai/ocr/:fileId`。页码/行号锚点仍未实现。
 - 该接口不参与对话计费（`aiRateLimit({ estimatedTokens: 0 })`），实际消耗发生在任务队列执行时。
 
 ## 环境依赖
@@ -77,7 +78,7 @@
 | `AI_TASKS_QUEUE`                                                                        | 是（批量任务） | 一键索引/摘要/标签的队列                             |
 | `OSSShelfAgent`                                                                         | 是             | 对话 Durable Object                                  |
 | `CF_ACCOUNT_ID` / `CF_API_TOKEN`                                                        | 可选           | 实时拉取 Workers AI 模型目录（权限 Workers AI Read） |
-| `ai_usage_events` / `file_chunks` / `ai_task_items` / `ai_feature_config` / `files_fts` | 是             | 由 `110_ai_agents.sql` 创建，需手动执行迁移          |
+| `ai_usage_events` / `file_chunks` / `ai_task_items` / `ai_feature_config` / `files_fts` | 是             | 由 `110_ai_agents.sql` 创建基础表；`files.ocr_text` / `files.transcript_text` 见 128，FTS v2 与任务表见 122/123/124          |
 
 ---
 
@@ -359,6 +360,22 @@ Workers AI 模型目录。
   "items": [{ "fileId": "…", "fileName": "…", "error": "失败原因", "attempts": 2, "updatedAt": "…" }]
 }
 ```
+
+## POST /tasks/retry-failed
+
+```json
+{ "taskId": "…", "fileIds": ["…"] }
+```
+
+把指定任务中失败的文件项重新入队；`fileIds` 省略时重试该任务全部失败项。返回重新入队的数量。
+
+## POST /ocr/:fileId
+
+对图片执行文字提取，结果写入 `files.ocr_text` 并重建检索文本；重复调用直接返回缓存，重新提取会触发 `invalidateAsset(reason='ocr')`。
+
+## POST /transcribe/:fileId
+
+对音频/视频执行 Whisper 转写，结果写入 `files.transcript_text`；仅支持 `audio/*`、`video/*`，体积上限由 `ai.transcription.max_file_size_bytes` 控制（默认 25MB）。
 
 ## GET /index/stats
 

@@ -30,7 +30,7 @@
 ## 部署架构概览
 
 前后端合并为**单个 Cloudflare Worker**（`ossshelf`）承载：前端静态资源通过 Workers
-静态资源绑定（`[assets]`）发布，API、WebDAV、SSE、Agent Durable Object 走同一 Worker。
+静态资源绑定（`[assets]`）发布，API、WebDAV、Agent WebSocket（Durable Object）走同一 Worker。
 前端与 API 同源，前端默认用相对路径请求 `/api`，不再需要 `VITE_API_URL`。
 
 | 组件          | 部署平台                     | 触发方式                                            |
@@ -472,7 +472,7 @@ git push origin main
 
 | 软件    | 版本要求  | 说明              |
 | ------- | --------- | ----------------- |
-| Node.js | >= 20.0.0 | 推荐使用 LTS 版本 |
+| Node.js | >= 22.0.0 | 与根 `package.json` 的 engines 一致 |
 | pnpm    | >= 8.0.0  | 包管理器          |
 
 ### Cloudflare 资源
@@ -588,27 +588,9 @@ node scripts/preflight-migrations.mjs --plan     # 只静态检查迁移文件�
 预检会输出具体的迁移文件、对象与修复提示：发现“对象已存在但迁移未记录”或“已记录但对象缺失”时直接失败，
 避免部署进行到一半才报 SQLite 错误；IF NOT EXISTS 重复建对象等可容忍差异只输出警告。
 
-迁移文件位于 `apps/api/migrations/`：
+迁移文件位于 `apps/api/migrations/`，**该目录是表结构的唯一事实源**。当前最大编号 **128**（`128_file_ocr_text.sql`），下一个 **129**；新增或调整前先 `ls apps/api/migrations` 确认，不要维护手写清单。
 
-- `0001_init.sql` - 初始化表结构
-- `0002_optimization.sql` - 性能优化索引
-- `0003_folder_upload_types.sql` - 文件夹上传类型限制
-- `0004_telegram_storage.sql` - Telegram 存储支持
-- `0005_dedup_and_upload_links.sql` - 文件去重和上传链接
-- `0006_upload_progress.sql` - 上传进度追踪
-- `0007_phase7.sql` - 第七阶段功能
-- `0008_direct_link.sql` - 文件直链功能
-- `0009_file_versions.sql` - 文件版本控制 (v1.4.0)
-- `0010_notes.sql` - 文件笔记 (v1.6.0)
-- `0011_api_keys.sql` - API Keys (v1.6.0)
-- `0012_permission_v2.sql` - 权限系统 v2 (v1.7.0)
-- `0014_ai_features.sql` - AI 功能 (v1.8.0)
-- `0015_notifications.sql` - 通知系统 (v1.9.0)
-- `0016_fts5.sql` - FTS5 全文搜索 (v1.9.0)
-- `0018_email.sql` - 邮件通知系统 (v2.0.0)
-- `0020_ai_models_config.sql` - AI 模型配置 (v2.1.0)
-- `0021_ai_system_config.sql` - AI 系统配置 (v2.2.0)
-- `100_team_collaboration.sql` - 团队协作功能 (v3.0.0)
+近期迁移：126 TOTP 双因素、127 文件评论、128 OCR/转写文本字段。历史编号与用途以文件头注释为准。
 
 #### 新增迁移的自检清单
 
@@ -1198,7 +1180,7 @@ CORS_ORIGINS = "https://ossshelf.your-subdomain.workers.dev,https://your-custom-
 
 **多个域名**：用逗号分隔，如 `https://a.com,https://b.com`
 
-**本地开发**：默认已允许 `localhost:3000`、`localhost:5173` 等本地开发地址，无需额外配置。
+**本地开发**：默认已允许 `localhost:3000`、`127.0.0.1:3000`（Vite）等本地地址，无需额外配置；旧端口 5173 仍兼容。
 
 ---
 

@@ -8,7 +8,9 @@
 | -------------------------------- | ---------------- | --------------------------------------------------------------- |
 | **统一 API 文档（Scalar）**      | `/api/docs`      | 所有 API 的交互式文档入口，推荐使用                             |
 | **v1 RESTful API（Swagger UI）** | `/api/v1/docs`   | OpenAPI 3.1.0 规范自动生成，覆盖 files/folders/shares/search/me |
-| **AI API 文档**                  | `docs/API_AI.md` | AI 功能独立文档                                                 |
+| **AI API 文档**                  | [API_AI.md](API_AI.md) | AI 接口明细（对话、配置、索引、OCR/转写、任务重试）      |
+| **AI 能力说明**                  | [AI_FEATURES.md](AI_FEATURES.md) | AI 功能、模型与配额、已知边界                    |
+| **API Key 指南**                 | [api-key-guide.md](api-key-guide.md) | 创建、权限范围与调用示例                      |
 
 ## 快速开始
 
@@ -55,7 +57,7 @@ GET /api/health
 | Preview       | `/api/preview`                                               | 多格式在线预览                          |
 | Versions      | `/api/versions`                                              | 文件版本控制                            |
 | Notes         | `/api/notes`                                                 | 文件笔记                                |
-| Comments      | `/api/comments`                                              | 文件评论/批注、回复与解决状态（v3.2）   |
+| Comments      | `/api/comments`                                              | 文件评论/批注、回复与解决状态（未发布）   |
 | Tags          | `/api/permissions/tags*`                                     | 标签库、文件标签、批量操作与统计        |
 | ApiKeys       | `/api/keys`                                                  | API Key 管理                            |
 | Analytics     | `/api/analytics`                                             | 存储分析统计                            |
@@ -73,8 +75,8 @@ GET /api/health
 // 成功
 { "success": true, "data": { ... } }
 
-// 错误
-{ "success": false, "error": { "code": "ERROR_CODE", "message": "..." } }
+// 错误（统一由 middleware/error.ts 产出）
+{ "success": false, "error": { "code": "F404", "name": "FILE_NOT_FOUND", "message": "…", "requestId": "…", "timestamp": "…" } }
 ```
 
 ---

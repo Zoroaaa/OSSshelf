@@ -1,6 +1,6 @@
 # OSSshelf 架构文档
 
-**版本**: v3.2.0
+**版本**: v3.2.0（含 main 未发布改动）
 **更新日期**: 2026-12-01
 
 ---
@@ -26,7 +26,7 @@ OSSshelf 是一个基于 Cloudflare 技术栈构建的现代化对象存储管�
 ### 核心特性
 
 - **文件管理**：上传、下载、预览、版本控制
-- **AI 增强**：智能摘要、图片识别、语义搜索、Agent 引擎
+- **AI 增强**：智能摘要、图片识别、OCR/转写、语义搜索、Agent 对话（Cloudflare Agents SDK）
 - **多用户**：用户认证、权限管理、团队协作
 - **分享系统**：公开分享、直链、上传链接
 - **存储管理**：多存储桶支持、存储配额
@@ -388,7 +388,7 @@ v3.0 AI 模块基于 Cloudflare Agents SDK：对话由 `OSSShelfAgent`（Durable
 │           ▼                                                                  │
 │  ┌─────────────────┐     ┌─────────────────┐                               │
 │  │  模型调用       │────→│  工具选择       │                               │
-│  │  (Native/Prompt)│     │  (100+ 个工具) │                               │
+│  │  (Native/Prompt)│     │  (80+ 个工具)  │                               │
 │  └────────┬────────┘     └────────┬────────┘                               │
 │           │                       │                                          │
 │           │                       ▼                                          │
@@ -916,7 +916,7 @@ DELETE /api/resource/:id      # 删除
 
 | 模块     | 路径前缀                                                     | 说明                               |
 | -------- | ------------------------------------------------------------ | ---------------------------------- |
-| 认证     | `/api/auth`                                                  | 注册、登录、JWT、设备、邮箱验证    |
+| 认证     | `/api/auth`                                                  | 注册、登录、JWT、设备、邮箱验证、TOTP 两步验证 |
 | 文件     | `/api/files`                                                 | 文件与文件夹 CRUD、上传、回收站    |
 | 分享     | `/api/share`                                                 | 分享链接、提取码、过期时间         |
 | 直链     | `/api/direct`                                                | 公开直链                           |
@@ -933,9 +933,10 @@ DELETE /api/resource/:id      # 删除
 | 预览     | `/api/preview`                                               | 多格式在线预览                     |
 | 版本     | `/api/versions`                                              | 历史版本与回滚                     |
 | 笔记     | `/api/notes`                                                 | 文件笔记与 @提及                   |
+| 评论     | `/api/comments`                                              | 文件评论/批注、回复、解决状态       |
 | API Key  | `/api/keys`                                                  | 程序化访问密钥                     |
 | Webhook  | `/api/webhooks`                                              | 事件订阅                           |
-| AI       | `/api/ai`、`/api/ai-chat`、`/api/ai-config`、`/api/ai/usage` | 能力、对话、配置、用量             |
+| AI       | `/api/ai`、`/api/ai-chat`、`/api/ai-config`、`/api/ai/usage` | 能力（含 OCR/转写/批量重试）、对话、配置、用量 |
 | 分析     | `/api/analytics`                                             | 存储分析与活跃度                   |
 | 通知     | `/api/notifications`                                         | 通知中心                           |
 | 管理     | `/api/admin`                                                 | 用户、系统配置、审计、邮件、邀请码 |
@@ -1012,7 +1013,7 @@ DELETE /api/resource/:id      # 删除
 ```
 
 > `code` 取自 `@osshelf/shared` 的 `ERROR_CODES`（如 `F404`），`name` 是对应的错误码键名（如 `FILE_NOT_FOUND`）。
-> 存量路由中仍有直接 `return c.json({ success: false, error: { code, message } })` 的精简写法（缺 `name` / `requestId` / `timestamp`），新接口统一用 `throwAppError` 走全局错误处理。
+> 2026-11-22 起失败响应统一由 `middleware/error.ts` 产出，路由内不再手写 `c.json({ success: false })`。
 
 ---
 

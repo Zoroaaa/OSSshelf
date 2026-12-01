@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 > **版本号说明**：早期版本号跨度较大，已于 2026-11-04 统一重整为连续版本：v1.x 基础文件管理、v2.x 账号安全与 AI 能力、v3.x 团队协作与 Agent 运行时。历史 tag 与 Release 已同步重编，旧版本号不再使用。
 
+## [Unreleased] - 2026-12-01
+
+### Added
+
+- **TOTP 双因素认证**：`users` 增加 `totp_secret/totp_enabled/recovery_codes`（迁移 126）；登录返回二次校验挑战，新增 `/api/auth/2fa/{setup,enable,disable,verify,status}`；设置页可自助开启/关闭并生成恢复码。管理员强制开启未实现
+- **文件评论**：新增 `file_comments`（迁移 127）与 `/api/comments`，支持一层回复、解决状态、@ 提及通知；文件详情与单文件分享页（仅登录用户）可评论
+- **OCR 与音视频转写**：`files` 增加 `ocr_text/transcript_text`（迁移 128）；新增 `/api/ai/ocr/:fileId`、`/api/ai/transcribe/:fileId`，结果参与 FTS/向量检索；上传解析的 `policy.ocr` 仍不自动触发
+- **AI 任务失败重试**：任务/工具失败按策略回到 pending，超限记死信；新增 `POST /api/ai/tasks/retry-failed` 与索引进度面板批量重试入口
+- **离线上传队列**：断网时上传自动入 IndexedDB，恢复在线自动重放；文件页新增队列入口，可查看、单条/全部重试与删除
+- **存储桶批量巡检**：存储桶页支持一键巡检并记录状态
+- **配额预警**：达到 80% / 95% 时发送通知；回收站显示到期时间
+
+### Changed
+
+- **文件页**：拆分为工具栏、批量操作条与上传进度组件；列表超过 60 条启用窗口虚拟滚动
+- **弹窗规范**：手写 `fixed inset-0` 弹窗统一迁移到 `AppDialog/MobileDialog`
+- **lint 门禁**：只硬拦 error 级问题与基线未登记的新文件问题，存量 warning 不再因正常改动阻断
+- **依赖安全**：`cross-spawn` 覆盖到 `^7.1.0`，修复 Windows 批处理命令注入告警（CVE）
+
+### Tests
+
+- 新增 8 个 API 路由集成测试、Playwright 冒烟与离线重放 E2E、三包覆盖率配置；`test:e2e` 脚本
+
 ## [v3.2.0] - 2026-11-04
 
 ### Added - Cloudflare Agents SDK 运行时 🧠
