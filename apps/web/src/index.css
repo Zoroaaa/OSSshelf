@@ -168,13 +168,13 @@
 
 @layer components {
   .mobile-nav {
-    /* 底部导航降到 sticky(40)：业务弹窗统一 z-50，
-       避免同为 z-50 时后渲染的底栏盖住弹窗底部按钮（旧弹窗未走 Portal）。 */
+    /* 底部导航降到 sticky(40)：业务弹窗统一 z-overlay，
+       避免同为 z-overlay 时后渲染的底栏盖住弹窗底部按钮（旧弹窗未走 Portal）。 */
     @apply fixed bottom-0 left-0 right-0 z-sticky bg-card border-t safe-bottom;
   }
 
   .mobile-header {
-    @apply fixed top-0 left-0 right-0 z-50 bg-card border-b safe-top;
+    @apply fixed top-0 left-0 right-0 z-overlay bg-card border-b safe-top;
   }
 
   /* 内容区垂直 padding：叠加安全区，替换硬编码 pt-16/pb-20 */
@@ -230,14 +230,14 @@
   }
 
   .mobile-sheet {
-    @apply fixed bottom-0 left-0 right-0 z-50 bg-card border-t rounded-t-2xl;
+    @apply fixed bottom-0 left-0 right-0 z-overlay bg-card border-t rounded-t-2xl;
     max-height: 85vh;
     overflow-y: auto;
     padding-bottom: var(--safe-area-inset-bottom);
   }
 
   .mobile-dialog {
-    @apply fixed inset-0 z-50 bg-background;
+    @apply fixed inset-0 z-overlay bg-background;
   }
 
   .mobile-action-bar {
@@ -256,7 +256,7 @@
   }
 
   .mobile-drawer {
-    @apply fixed top-0 right-0 bottom-0 z-50 w-72 bg-card shadow-2xl transform transition-transform duration-300;
+    @apply fixed top-0 right-0 bottom-0 z-overlay w-72 bg-card shadow-2xl transform transition-transform duration-300;
   }
 
   .mobile-drawer-overlay {

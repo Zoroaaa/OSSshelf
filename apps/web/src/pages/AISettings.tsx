@@ -21,7 +21,6 @@ import {
   RefreshCw,
   CheckCircle,
   MessageSquare,
-  AlertTriangle,
   Zap,
   Database,
   Layers,
@@ -34,6 +33,7 @@ import {
   BarChart3,
   Trash2,
 } from 'lucide-react';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/useToast';
 import { confirmAction } from '@/components/ui/useConfirm';
@@ -1348,29 +1348,14 @@ export function AISettings() {
       )}
 
       {showConfirmDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-black/50" onClick={() => setShowConfirmDialog(false)} />
-          <div className="relative bg-background border rounded-lg shadow-lg w-full max-w-lg mx-4 p-4 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2 text-amber-600">
-              <AlertTriangle className="h-5 w-5" />
-              <h4 className="font-semibold text-base sm:text-lg">确认生成全量索引</h4>
-            </div>
-
-            <div className="space-y-3 text-sm">
-              <p>此操作将为所有未建立索引的文件生成向量索引，用于语义搜索功能。</p>
-              <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg p-4 space-y-2">
-                <p className="font-medium text-amber-800 dark:text-amber-200">⚠️ 重要提示：</p>
-                <ul className="text-amber-700 dark:text-amber-300 space-y-1 list-disc list-inside">
-                  <li>此操作将处理您的所有文件数据</li>
-                  <li>任务将在后台异步执行，可能需要较长时间</li>
-                  <li>大量文件可能消耗 AI API 配额</li>
-                  <li>索引期间可随时查看进度</li>
-                </ul>
-              </div>
-              <p className="text-muted-foreground">确认后，系统将在后台自动处理所有文件。</p>
-            </div>
-
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2">
+        <AppDialog
+          open
+          onClose={() => setShowConfirmDialog(false)}
+          stackId="ai-settings-full-index-confirm"
+          title="确认生成全量索引"
+          widthClass="max-w-lg"
+          footer={
+            <>
               <Button variant="outline" onClick={() => setShowConfirmDialog(false)} className="w-full sm:w-auto">
                 取消
               </Button>
@@ -1378,9 +1363,23 @@ export function AISettings() {
                 {isStarting && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
                 确认开始
               </Button>
+            </>
+          }
+        >
+          <div className="space-y-3 text-sm">
+            <p>此操作将为所有未建立索引的文件生成向量索引，用于语义搜索功能。</p>
+            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg p-4 space-y-2">
+              <p className="font-medium text-amber-800 dark:text-amber-200">⚠️ 重要提示：</p>
+              <ul className="text-amber-700 dark:text-amber-300 space-y-1 list-disc list-inside">
+                <li>此操作将处理您的所有文件数据</li>
+                <li>任务将在后台异步执行，可能需要较长时间</li>
+                <li>大量文件可能消耗 AI API 配额</li>
+                <li>索引期间可随时查看进度</li>
+              </ul>
             </div>
+            <p className="text-muted-foreground">确认后，系统将在后台自动处理所有文件。</p>
           </div>
-        </div>
+        </AppDialog>
       )}
 
       {providerModal && (
@@ -1394,30 +1393,14 @@ export function AISettings() {
 
       {/* 向量索引详情弹窗 */}
       {showDetailModal && sampleData && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setShowDetailModal(false)}
+        <AppDialog
+          open
+          onClose={() => setShowDetailModal(false)}
+          title="向量索引详情"
+          description="查看文件的向量化详细信息"
+          widthClass="max-w-2xl"
         >
-          <div
-            className="bg-background rounded-lg shadow-xl max-w-2xl w-full max-h-[85vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold flex items-center gap-2">
-                  <Database className="h-5 w-5" />
-                  向量索引详情
-                </h2>
-                <button
-                  onClick={() => setShowDetailModal(false)}
-                  className="rounded-sm opacity-70 hover:opacity-100 transition-opacity"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <p className="text-sm text-muted-foreground mb-6">查看文件的向量化详细信息</p>
-
-              <div className="space-y-4">
+          <div className="space-y-4">
                 {/* 文件基本信息卡片 */}
                 <Card>
                   <CardHeader className="pb-3">
@@ -1561,9 +1544,7 @@ export function AISettings() {
                   </Card>
                 )}
               </div>
-            </div>
-          </div>
-        </div>
+        </AppDialog>
       )}
     </div>
   );

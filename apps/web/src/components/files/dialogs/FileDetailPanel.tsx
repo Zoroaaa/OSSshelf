@@ -27,10 +27,19 @@ import {
   History,
   ChevronDown,
   ChevronUp,
+  MessageSquare,
 } from 'lucide-react';
-import { formatBytes, formatDate, decodeFileName } from '@/utils';
-import { filesApi, bucketsApi, type FolderSizeStats, type FileAccessLogResponse } from '@/services/api';
-import { useQuery } from '@tanstack/react-query';
+import { formatBytes, formatDate, decodeFileName, getErrorMessage } from '@/utils';
+import {
+  filesApi,
+  bucketsApi,
+  aiApi,
+  type FolderSizeStats,
+  type FileAccessLogResponse,
+} from '@/services/api';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useToast } from '@/components/ui/useToast';
+import { FileComments } from '@/components/files/FileComments';
 
 interface FileDetailPanelProps {
   file: FileItem;
@@ -443,6 +452,14 @@ export function FileDetailPanel({ file, onClose }: FileDetailPanelProps) {
             </div>
           </section>
 
+          {/* 图片 OCR */}
+          <FileOcr file={file} />
+          {/* 音视频转写 */}
+          <FileTranscript file={file} />
+
+          {/* 评论/批注 */}
+          <FileComments fileId={file.id} />
+
           {/* 访问日志（可折叠） */}
           <section>
             <button
@@ -471,7 +488,7 @@ export function FileDetailPanel({ file, onClose }: FileDetailPanelProps) {
                       <div className="flex flex-wrap gap-1.5 pb-2 border-b mb-2">
                         {accessLogs.stats.map((s) => (
                           <span key={s.action} className="px-2 py-0.5 rounded-full bg-primary/10 text-xs">
-                            {s.action}: <span className="font-medium">{s.count}</span>
+                            {activityLabel(s.action)}: <span className="font-medium">{s.count}</span>
                           </span>
                         ))}
                       </div>
@@ -493,11 +510,14 @@ export function FileDetailPanel({ file, onClose }: FileDetailPanelProps) {
                             </span>
                             <div className="flex-1 min-w-0">
                               <p className="truncate">{log.user?.name || log.userId || '系统'}</p>
-                              <p className="text-muted-foreground truncate">{log.ipAddress || ''}</p>
+                              <p className="text-muted-foreground truncate">
+                                {log.ipAddress || ''}
+                                {log.errorMessage ? ` · ${log.errorMessage}` : ''}
+                              </p>
                             </div>
                             <div className="text-right flex-shrink-0">
                               <p className="text-muted-foreground">{formatDate(log.createdAt)}</p>
-                              <p className="text-muted-foreground">{log.action}</p>
+                              <p className="text-muted-foreground">{activityLabel(log.action)}</p>
                             </div>
                           </div>
                         ))}
@@ -547,6 +567,96 @@ export function FileDetailPanel({ file, onClose }: FileDetailPanelProps) {
       )}
     </MobileDialog>
   );
+}
+
+/** 图片文字提取（OCR）：结果写入检索文本，可重复查看 */
+function FileOcr({ file }: { file: FileItem }) {
+  const { toast } = useToast();
+  const [text, setText] = useState('');
+  const mutation = useMutation({
+    mutationFn: () => aiApi.ocr(file.id),
+    onSuccess: (res) => setText(res.data.data?.text ?? ''),
+    onError: (error) =>
+      toast({ title: 'OCR 失败', description: getErrorMessage(error), variant: 'destructive' }),
+  });
+
+  if (!file.mimeType?.startsWith('image/')) return null;
+
+  return (
+    <section>
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="text-sm font-semibold flex items-center gap-2">
+          <MessageSquare className="h-4 w-4" />
+          图片文字（OCR）
+        </h3>
+        <Button size="sm" variant="outline" onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+          {mutation.isPending ? '提取中…' : text ? '重新提取' : '提取文字'}
+        </Button>
+      </div>
+      {text ? (
+        <pre className="text-xs whitespace-pre-wrap bg-muted/30 rounded-lg p-3 max-h-48 overflow-y-auto">{text}</pre>
+      ) : (
+        <p className="text-xs text-muted-foreground">提取图片中的文字并加入搜索索引。</p>
+      )}
+    </section>
+  );
+}
+
+/** 音视频转写：Whisper 结果写入检索文本 */
+function FileTranscript({ file }: { file: FileItem }) {
+  const { toast } = useToast();
+  const [text, setText] = useState('');
+  const mutation = useMutation({
+    mutationFn: () => aiApi.transcribe(file.id),
+    onSuccess: (res) => setText(res.data.data?.text ?? ''),
+    onError: (error) =>
+      toast({ title: '转写失败', description: getErrorMessage(error), variant: 'destructive' }),
+  });
+
+  const mime = file.mimeType ?? '';
+  if (!mime.startsWith('audio/') && !mime.startsWith('video/')) return null;
+
+  return (
+    <section>
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="text-sm font-semibold flex items-center gap-2">
+          <MessageSquare className="h-4 w-4" />
+          音视频转写
+        </h3>
+        <Button size="sm" variant="outline" onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+          {mutation.isPending ? '转写中…' : text ? '重新转写' : '开始转写'}
+        </Button>
+      </div>
+      {text ? (
+        <pre className="text-xs whitespace-pre-wrap bg-muted/30 rounded-lg p-3 max-h-48 overflow-y-auto">{text}</pre>
+      ) : (
+        <p className="text-xs text-muted-foreground">使用 Whisper 转写音频/视频中的语音，并加入搜索索引。</p>
+      )}
+    </section>
+  );
+}
+
+/** 活动时间线：audit_logs.action → 中文标签（未知动作原样显示） */
+const ACTIVITY_LABELS: Record<string, string> = {
+  'file.upload': '上传',
+  'file.download': '下载',
+  'file.preview': '预览',
+  'file.delete': '删除',
+  'file.restore': '恢复',
+  'file.rename': '重命名',
+  'file.move': '移动',
+  'file.copy': '复制',
+  'file.share': '创建分享',
+  'file.unshare': '取消分享',
+  'file.update': '修改',
+  'folder.create': '新建文件夹',
+  'folder.delete': '删除文件夹',
+  'permission.grant': '授予权限',
+  'permission.revoke': '撤销权限',
+};
+
+function activityLabel(action: string): string {
+  return ACTIVITY_LABELS[action] ?? action;
 }
 
 /** 详情行组件 */

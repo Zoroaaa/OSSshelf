@@ -472,7 +472,7 @@ const TeamWorkspace: React.FC<TeamWorkspaceProps> = ({ teamId, teamName, userRol
     >
       {/* 拖拽上传遮罩 */}
       {isDragActive && (
-        <div className="fixed inset-0 z-50 bg-primary/10 flex items-center justify-center pointer-events-none">
+        <div className="fixed inset-0 z-overlay bg-primary/10 flex items-center justify-center pointer-events-none">
           <div className="bg-card border-2 border-dashed border-primary rounded-xl p-12 text-center shadow-2xl">
             <Upload className="h-14 w-14 mx-auto mb-4 text-primary" />
             <p className="text-lg font-semibold">松开上传</p>

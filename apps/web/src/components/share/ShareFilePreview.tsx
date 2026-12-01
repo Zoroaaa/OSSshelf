@@ -191,7 +191,7 @@ export function ShareFilePreview({
     <div
       ref={overlayRef}
       className={cn(
-        'fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm',
+        'fixed inset-0 z-overlay flex items-center justify-center bg-black/80 backdrop-blur-sm',
         windowSize === 'fullscreen' ? 'p-0' : 'p-4'
       )}
       onClick={(e) => e.target === overlayRef.current && onClose()}

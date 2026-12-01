@@ -7,9 +7,10 @@ import React, { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { webhooksApi, type WebhookEvent } from '@/services/api';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/useToast';
-import { Loader2, X, Check, Copy } from 'lucide-react';
+import { Loader2, Check, Copy } from 'lucide-react';
 import { cn } from '@/utils';
 
 interface WebhookCreateDialogProps {
@@ -100,13 +101,21 @@ const WebhookCreateDialog: React.FC<WebhookCreateDialogProps> = ({ events, onClo
 
   if (createdSecret) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-        <div className="bg-card rounded-lg shadow-lg w-full max-w-md mx-4">
-          <div className="flex items-center justify-between p-4 border-b">
-            <h2 className="text-lg font-semibold">Webhook 已创建</h2>
-          </div>
-
-          <div className="p-4 space-y-4">
+      <AppDialog
+        open
+        onClose={onClose}
+        title="Webhook 已创建"
+        widthClass="max-w-md"
+        showClose={false}
+        dismissible={false}
+        footer={
+          <Button className="w-full" onClick={handleDone}>
+            <Check className="h-4 w-4 mr-1" />
+            我已保存密钥
+          </Button>
+        }
+      >
+        <div className="space-y-4">
             <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg">
               <p className="text-sm font-medium text-amber-500 mb-2">请保存您的密钥</p>
               <p className="text-xs text-muted-foreground">
@@ -128,30 +137,14 @@ const WebhookCreateDialog: React.FC<WebhookCreateDialogProps> = ({ events, onClo
               <p className="font-medium">验证签名示例：</p>
               <code className="block text-muted-foreground">X-Webhook-Signature = HMAC-SHA256(secret, body)</code>
             </div>
-          </div>
-
-          <div className="p-4 border-t">
-            <Button className="w-full" onClick={handleDone}>
-              <Check className="h-4 w-4 mr-1" />
-              我已保存密钥
-            </Button>
-          </div>
         </div>
-      </div>
+      </AppDialog>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-md mx-4">
-        <div className="flex items-center justify-between p-4 border-b">
-          <h2 className="text-lg font-semibold">创建 Webhook</h2>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+    <AppDialog open onClose={onClose} title="创建 Webhook" widthClass="max-w-md">
+      <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <label className="text-sm font-medium">
               回调 URL <span className="text-destructive">*</span>
@@ -212,8 +205,7 @@ const WebhookCreateDialog: React.FC<WebhookCreateDialogProps> = ({ events, onClo
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </AppDialog>
   );
 };
 

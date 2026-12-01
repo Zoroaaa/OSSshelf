@@ -14,6 +14,8 @@ import { FileIcon } from '@/components/files/FileIcon';
 import { formatBytes, formatDate, decodeFileName } from '@/utils';
 import { isPreviewable } from '@/utils/fileTypes';
 import { ShareFilePreview } from '@/components/share/ShareFilePreview';
+import { FileComments } from '@/components/files/FileComments';
+import { useAuthStore } from '@/stores/auth';
 import {
   Download,
   Lock,
@@ -104,6 +106,7 @@ function PasswordPrompt({ isWrong, onSubmit }: { isWrong: boolean; onSubmit: (pw
 // ─────────────────────────────────────────────────────────────────────────────
 function DownloadSharePage({ shareId }: { shareId: string }) {
   const [enteredPw, setEnteredPw] = useState<string | undefined>(undefined);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [previewFile, setPreviewFile] = useState<{
     id: string;
@@ -277,6 +280,17 @@ function DownloadSharePage({ shareId }: { shareId: string }) {
                 <Download className="h-4 w-4 mr-2" /> 下载
               </Button>
             </div>
+
+            {/* 评论只对已登录用户开放：匿名访客没有文件读权限，后端会拒绝 */}
+            {share.file?.id && (
+              <div className="border-t pt-4">
+                {isAuthenticated ? (
+                  <FileComments fileId={share.file.id} showModeration={false} />
+                ) : (
+                  <p className="text-xs text-muted-foreground">登录后可查看和发表评论。</p>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

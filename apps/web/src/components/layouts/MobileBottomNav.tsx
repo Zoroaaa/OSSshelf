@@ -148,7 +148,7 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
       </nav>
 
       {showDrawer && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div className="fixed inset-0 z-overlay lg:hidden">
           <div className="mobile-drawer-overlay animate-fade-in" onClick={() => setShowDrawer(false)} />
           <div className="mobile-drawer animate-slide-in-right flex flex-col">
             <div className="flex items-center justify-between p-4 border-b">

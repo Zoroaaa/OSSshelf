@@ -5,6 +5,7 @@
 
 import React, { useState, useRef } from 'react';
 import { Button } from '../ui/Button';
+import { AppDialog } from '../ui/AppDialog';
 import { useToast } from '../ui/useToast';
 import { confirmAction } from '../ui/useConfirm';
 
@@ -46,13 +47,16 @@ const ApiKeyShowOnceDialog: React.FC<ApiKeyShowOnceDialogProps> = ({ apiKey, onC
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full max-w-lg">
-        <div className="p-4 border-b border-gray-200 dark:border-gray-700">
-          <h3 className="text-lg font-semibold text-green-600">API Key 创建成功</h3>
-        </div>
-
-        <div className="p-4 space-y-4">
+    <AppDialog
+      open
+      onClose={handleClose}
+      title="API Key 创建成功"
+      widthClass="max-w-lg"
+      showClose={false}
+      dismissible={false}
+      footer={<Button onClick={handleClose}>我已保存，关闭</Button>}
+    >
+      <div className="space-y-4">
           <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4">
             <div className="flex items-start gap-3">
               <svg
@@ -108,13 +112,8 @@ const ApiKeyShowOnceDialog: React.FC<ApiKeyShowOnceDialogProps> = ({ apiKey, onC
               </li>
             </ul>
           </div>
-        </div>
-
-        <div className="flex items-center justify-end p-4 border-t border-gray-200 dark:border-gray-700">
-          <Button onClick={handleClose}>我已保存，关闭</Button>
-        </div>
       </div>
-    </div>
+    </AppDialog>
   );
 };
 

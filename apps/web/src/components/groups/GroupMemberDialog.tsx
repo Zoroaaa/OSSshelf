@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/useToast';
 import { confirmAction } from '@/components/ui/useConfirm';
@@ -127,30 +128,26 @@ const GroupMemberDialog: React.FC<GroupMemberDialogProps> = ({ groupId, onClose 
 
   const isOwner = groupData?.isOwner ?? false;
 
-  if (isLoading) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-        <div className="bg-card rounded-lg shadow-lg p-8">
+  return (
+    <AppDialog
+      open
+      onClose={onClose}
+      title={groupData?.name}
+      description="管理组成员"
+      widthClass="max-w-lg"
+      footer={
+        <Button variant="outline" className="w-full" onClick={onClose}>
+          关闭
+        </Button>
+      }
+    >
+      {isLoading ? (
+        <div className="flex items-center justify-center py-8">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-lg mx-4 max-h-[80vh] flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-          <div>
-            <h2 className="text-lg font-semibold">{groupData?.name}</h2>
-            <p className="text-sm text-muted-foreground">管理组成员</p>
-          </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="p-4 border-b flex-shrink-0">
+      ) : (
+        <>
+          <div className="pb-4 border-b">
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm font-medium">成员列表</span>
             {isOwner && (
@@ -248,7 +245,7 @@ const GroupMemberDialog: React.FC<GroupMemberDialogProps> = ({ groupId, onClose 
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="pt-4">
           {!members || members.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground text-sm">暂无成员</div>
           ) : (
@@ -269,13 +266,9 @@ const GroupMemberDialog: React.FC<GroupMemberDialogProps> = ({ groupId, onClose 
           )}
         </div>
 
-        <div className="p-4 border-t flex-shrink-0">
-          <Button variant="outline" className="w-full" onClick={onClose}>
-            关闭
-          </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </AppDialog>
   );
 };
 

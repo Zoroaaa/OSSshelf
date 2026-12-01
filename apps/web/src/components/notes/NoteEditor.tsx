@@ -10,6 +10,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
+import { AppDialog } from '../ui/AppDialog';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
 
 interface NoteEditorProps {
@@ -66,17 +67,22 @@ const NoteEditor: React.FC<NoteEditorProps> = ({ initialContent, title, onSave, 
   ];
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full max-w-2xl max-h-[80vh] flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
-          <h3 className="text-lg font-semibold">{title}</h3>
-          <button onClick={onClose} className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
+    <AppDialog
+      open
+      onClose={onClose}
+      title={title}
+      widthClass="max-w-2xl"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            取消
+          </Button>
+          <Button onClick={handleSave} disabled={!content.trim() || isSaving}>
+            {isSaving ? '保存中...' : '保存'}
+          </Button>
+        </>
+      }
+    >
         <div className="flex items-center gap-1 p-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
           {toolbarButtons.map((btn, i) => (
             <button
@@ -99,9 +105,9 @@ const NoteEditor: React.FC<NoteEditorProps> = ({ initialContent, title, onSave, 
           </button>
         </div>
 
-        <div className="flex-1 overflow-hidden p-4">
+        <div className="pt-3">
           {showPreview ? (
-            <div className="h-full overflow-y-auto">
+            <div className="max-h-[50vh] overflow-y-auto">
               <SafeMarkdown content={content} />
             </div>
           ) : (
@@ -109,22 +115,12 @@ const NoteEditor: React.FC<NoteEditorProps> = ({ initialContent, title, onSave, 
               ref={textareaRef}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              className="w-full h-full min-h-[200px] p-2 border border-gray-200 dark:border-gray-700 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-gray-800"
+              className="w-full min-h-[300px] p-2 border border-gray-200 dark:border-gray-700 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-gray-800"
               placeholder="输入笔记内容...&#10;&#10;支持 Markdown 格式:&#10;**粗体** *斜体* ~~删除线~~ `代码`&#10;@user@example.com 提及用户"
             />
           )}
         </div>
-
-        <div className="flex items-center justify-end gap-2 p-4 border-t border-gray-200 dark:border-gray-700">
-          <Button variant="outline" onClick={onClose}>
-            取消
-          </Button>
-          <Button onClick={handleSave} disabled={!content.trim() || isSaving}>
-            {isSaving ? '保存中...' : '保存'}
-          </Button>
-        </div>
-      </div>
-    </div>
+    </AppDialog>
   );
 };
 

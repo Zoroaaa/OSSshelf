@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { useToast } from '@/components/ui/useToast';
 import { confirmAction } from '@/components/ui/useConfirm';
 import { teamsApi, type Team } from '@/services/collab';
@@ -172,19 +173,23 @@ const TeamList: React.FC<TeamListProps> = ({ className, mode = 'default' }) => {
       )}
 
       {isDetailOpen && selectedTeamId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-card rounded-lg shadow-lg w-full max-w-2xl mx-4 max-h-[85vh] flex flex-col overflow-hidden">
-            <div className="p-5 flex-1 overflow-y-auto">
-              <TeamDetail
-                teamId={selectedTeamId}
-                onClose={() => {
-                  setIsDetailOpen(false);
-                  setSelectedTeamId(null);
-                }}
-              />
-            </div>
-          </div>
-        </div>
+        <AppDialog
+          open
+          onClose={() => {
+            setIsDetailOpen(false);
+            setSelectedTeamId(null);
+          }}
+          widthClass="max-w-2xl"
+          showClose={false}
+        >
+          <TeamDetail
+            teamId={selectedTeamId}
+            onClose={() => {
+              setIsDetailOpen(false);
+              setSelectedTeamId(null);
+            }}
+          />
+        </AppDialog>
       )}
     </div>
   );

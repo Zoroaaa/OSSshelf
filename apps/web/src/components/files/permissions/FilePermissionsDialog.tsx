@@ -12,13 +12,12 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { permissionsApi, groupsApi, teamsApi, type SearchableUser, type UserGroup, type Team } from '@/services/collab';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/useToast';
 import { cn } from '@/utils';
 import {
-  Shield,
-  X,
   Trash2,
   Crown,
   Eye,
@@ -271,28 +270,15 @@ export function FilePermissionsDialog({ fileId, fileName, isFolder, onClose, fil
   const allTeams = [...(teamsData?.owned ?? []), ...(teamsData?.joined ?? [])];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card border rounded-xl w-full max-w-lg shadow-2xl max-h-[80vh] flex flex-col">
-        {/* ── 头部 ── */}
-        <div className="flex items-center justify-between p-4 border-b">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
-              <Shield className="h-4 w-4 text-primary" />
-            </div>
-            <div>
-              <h2 className="font-semibold">
-                {isBatchMode ? `批量权限管理 (${effectiveFileIds.length} 个文件)` : '权限管理'}
-              </h2>
-              {!isBatchMode && <p className="text-xs text-muted-foreground truncate max-w-[280px]">{fileName}</p>}
-            </div>
-          </div>
-          <Button variant="ghost" size="icon" onClick={onClose}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-
-        {/* ── 内容区 ── */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+    <AppDialog
+      open
+      onClose={onClose}
+      title={isBatchMode ? `批量权限管理 (${effectiveFileIds.length} 个文件)` : '权限管理'}
+      description={!isBatchMode ? fileName : undefined}
+      widthClass="max-w-lg"
+      dismissible={false}
+    >
+        <div className="space-y-4">
           {isLoading && !isBatchMode ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -544,7 +530,6 @@ export function FilePermissionsDialog({ fileId, fileName, isFolder, onClose, fil
             </>
           )}
         </div>
-      </div>
-    </div>
+    </AppDialog>
   );
 }

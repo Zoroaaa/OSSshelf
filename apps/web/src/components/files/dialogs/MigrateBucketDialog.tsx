@@ -12,6 +12,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { bucketsApi, migrateApi, filesApi, type StorageBucket, type MigrationStatus } from '@/services/api';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { formatBytes, decodeFileName } from '@/utils';
 import {
@@ -21,7 +22,6 @@ import {
   XCircle,
   AlertCircle,
   ArrowRightLeft,
-  X,
   Folder,
   FileText,
 } from 'lucide-react';
@@ -156,21 +156,45 @@ export function MigrateBucketDialog({ file, defaultSourceId, fileIds: _fileIds, 
   })();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card border rounded-xl p-6 w-full max-w-md shadow-2xl space-y-4">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ArrowRightLeft className="h-4 w-4 text-primary" />
-            <h2 className="text-lg font-semibold">{file ? '换桶' : '存储桶迁移'}</h2>
-          </div>
-          {!isRunning && (
-            <button onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors">
-              <X className="h-4 w-4" />
-            </button>
+    <AppDialog
+      open
+      onClose={onClose}
+      stackId="migrate-bucket-dialog"
+      title={file ? '换桶' : '存储桶迁移'}
+      widthClass="max-w-md"
+      dismissible={!isRunning}
+      footer={
+        <div className="flex w-full flex-wrap justify-end gap-2">
+          {!migrationId && (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                取消
+              </Button>
+              <Button onClick={() => startMutation.mutate()} disabled={!canStart || startMutation.isPending}>
+                {startMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" /> 启动中...
+                  </>
+                ) : (
+                  <>
+                    <ArrowRightLeft className="h-4 w-4 mr-2" /> 开始迁移
+                  </>
+                )}
+              </Button>
+            </>
           )}
-        </div>
 
+          {migrationId && isRunning && (
+            <Button variant="outline" onClick={() => cancelMutation.mutate()} disabled={cancelMutation.isPending}>
+              {cancelMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : '取消迁移'}
+            </Button>
+          )}
+
+          {migrationId && isDone && <Button onClick={onClose}>关闭</Button>}
+        </div>
+      }
+    >
+      <div className="space-y-4">
         {/* 单文件信息卡片 */}
         {file && (
           <div className="bg-muted/30 rounded-lg p-3 space-y-1">
@@ -323,36 +347,7 @@ export function MigrateBucketDialog({ file, defaultSourceId, fileIds: _fileIds, 
           </div>
         )}
 
-        {/* Actions */}
-        <div className="flex justify-end gap-2 pt-1">
-          {!migrationId && (
-            <>
-              <Button variant="outline" onClick={onClose}>
-                取消
-              </Button>
-              <Button onClick={() => startMutation.mutate()} disabled={!canStart || startMutation.isPending}>
-                {startMutation.isPending ? (
-                  <>
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" /> 启动中...
-                  </>
-                ) : (
-                  <>
-                    <ArrowRightLeft className="h-4 w-4 mr-2" /> 开始迁移
-                  </>
-                )}
-              </Button>
-            </>
-          )}
-
-          {migrationId && isRunning && (
-            <Button variant="outline" onClick={() => cancelMutation.mutate()} disabled={cancelMutation.isPending}>
-              {cancelMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : '取消迁移'}
-            </Button>
-          )}
-
-          {migrationId && isDone && <Button onClick={onClose}>关闭</Button>}
-        </div>
       </div>
-    </div>
+    </AppDialog>
   );
 }

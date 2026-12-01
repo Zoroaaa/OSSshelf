@@ -275,7 +275,7 @@ export function MobileSearchPanel({
           )}
 
           {showSuggestions && searchSuggestions.length > 0 && (
-            <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-xl shadow-lg z-50 max-h-48 overflow-auto">
+            <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-xl shadow-lg z-overlay max-h-48 overflow-auto">
               {searchSuggestions.map((suggestion, idx) => (
                 <button
                   key={idx}
@@ -292,7 +292,7 @@ export function MobileSearchPanel({
             !showSuggestions &&
             searchInput.length === 0 &&
             (searchHistoryData?.length ?? 0) > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-xl shadow-lg z-50 max-h-56 overflow-auto">
+              <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-xl shadow-lg z-overlay max-h-56 overflow-auto">
                 <div className="flex items-center justify-between px-4 py-2 border-b">
                   <span className="text-xs text-muted-foreground">搜索历史</span>
                   <button

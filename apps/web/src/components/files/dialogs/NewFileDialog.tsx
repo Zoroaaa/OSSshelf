@@ -11,6 +11,7 @@
  */
 
 import { useState, useMemo, useCallback } from 'react';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { cn } from '@/utils';
@@ -525,16 +526,24 @@ export function NewFileDialog({
   }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card border rounded-xl w-full max-w-3xl max-h-[90vh] shadow-2xl flex flex-col">
-        <div className="px-6 py-4 border-b flex items-center justify-between">
-          <h2 className="text-lg font-semibold">新建文件</h2>
-          <button onClick={onCancel} className="text-muted-foreground hover:text-foreground transition-colors">
-            ✕
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-auto p-6 space-y-4">
+    <AppDialog
+      open
+      onClose={onCancel}
+      title="新建文件"
+      widthClass="max-w-3xl"
+      dismissible={false}
+      footer={
+        <>
+          <Button variant="outline" onClick={onCancel} disabled={loading}>
+            取消
+          </Button>
+          <Button onClick={onConfirm} disabled={loading || !name.trim()}>
+            {loading ? '创建中…' : '创建文件'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
           <div className="flex gap-4">
             <div className="flex-1 space-y-1.5">
               <label className="text-sm font-medium">文件名称</label>
@@ -563,7 +572,7 @@ export function NewFileDialog({
                 </button>
 
                 {showExtensionDropdown && (
-                  <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-lg shadow-xl z-50 max-h-64 overflow-hidden">
+                  <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-lg shadow-xl z-overlay max-h-64 overflow-hidden">
                     <div className="flex border-b">
                       {CATEGORY_ORDER.map((cat) => (
                         <button
@@ -666,16 +675,6 @@ export function NewFileDialog({
             提示: 输入文件名时自动检测扩展名，或直接选择文件类型。填写内容后可使用智能命名获取文件名建议。
           </div>
         </div>
-
-        <div className="flex justify-end gap-2 px-6 py-4 border-t bg-muted/30">
-          <Button variant="outline" onClick={onCancel} disabled={loading}>
-            取消
-          </Button>
-          <Button onClick={onConfirm} disabled={loading || !name.trim()}>
-            {loading ? '创建中…' : '创建文件'}
-          </Button>
-        </div>
-      </div>
-    </div>
+    </AppDialog>
   );
 }

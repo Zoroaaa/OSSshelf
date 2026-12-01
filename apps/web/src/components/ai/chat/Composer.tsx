@@ -361,7 +361,7 @@ export function Composer({
             id="mention-listbox"
             role="listbox"
             aria-label="引用文件候选"
-            className="absolute bottom-full left-4 right-4 z-50 mx-auto mb-1 max-w-3xl overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
+            className="absolute bottom-full left-4 right-4 z-overlay mx-auto mb-1 max-w-3xl overflow-hidden rounded-xl border border-border bg-popover shadow-lg"
           >
             <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
               <AtSign className="h-3 w-3" />

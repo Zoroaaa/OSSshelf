@@ -7,10 +7,11 @@
 import React, { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/useToast';
 import { teamsApi } from '@/services/collab';
-import { Loader2, X, Link, Copy, Check, Mail } from 'lucide-react';
+import { Loader2, Link, Copy, Check, Mail } from 'lucide-react';
 import { cn } from '@/utils';
 
 interface TeamInviteDialogProps {
@@ -60,28 +61,16 @@ const TeamInviteDialog: React.FC<TeamInviteDialogProps> = ({ teamId, teamName, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-md mx-4">
-        {/* 头部 */}
-        <div className="flex items-center justify-between p-4 border-b">
-          <div>
-            <h2 className="text-lg font-semibold">邀请成员</h2>
-            <p className="text-sm text-muted-foreground">{teamName}</p>
-          </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {!inviteUrl ? (
-          /* 表单 */
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              inviteMutation.mutate();
-            }}
-            className="p-4 space-y-4"
-          >
+    <AppDialog open onClose={onClose} title="邀请成员" description={teamName} widthClass="max-w-md">
+      {!inviteUrl ? (
+        /* 表单 */
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            inviteMutation.mutate();
+          }}
+          className="space-y-4"
+        >
             <div className="space-y-1.5">
               <label className="text-sm font-medium flex items-center gap-1.5">
                 <Mail className="h-3.5 w-3.5" /> 邀请邮箱（可选）
@@ -157,7 +146,7 @@ const TeamInviteDialog: React.FC<TeamInviteDialogProps> = ({ teamId, teamName, o
           </form>
         ) : (
           /* 结果：显示邀请链接 */
-          <div className="p-4 space-y-4">
+          <div className="space-y-4">
             <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
               <p className="text-sm font-medium text-green-600">✓ 邀请已生成</p>
               <div className="flex items-center gap-2">
@@ -192,9 +181,8 @@ const TeamInviteDialog: React.FC<TeamInviteDialogProps> = ({ teamId, teamName, o
               </Button>
             </div>
           </div>
-        )}
-      </div>
-    </div>
+      )}
+    </AppDialog>
   );
 };
 

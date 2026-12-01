@@ -6,8 +6,9 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Key, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Key, Loader2, RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { useToast } from '@/components/ui/useToast';
 import { aiApi, type AiDiscoveredModel, type AiProviderConnection, type AiProviderPreset } from '@/services/api';
 
@@ -235,27 +236,43 @@ export function ProviderConnectionModal({ preset, connection, onClose, onSaved }
     setSelected(new Set(ids));
   };
 
+  const title = connection ? `配置 ${connection.name}` : preset ? `连接 ${preset.name}` : '添加自定义供应商';
+  const description = preset?.description || connection?.description || 'OpenAI 兼容或 Anthropic 兼容端点';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/50" onClick={handleClose} />
-      <div className="relative bg-card rounded-xl shadow-xl w-full max-w-3xl max-h-[92vh] overflow-y-auto">
-        <div className="p-4 sm:p-5 border-b sticky top-0 bg-card z-10">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg sm:text-xl font-semibold">
-                {connection ? `配置 ${connection.name}` : preset ? `连接 ${preset.name}` : '添加自定义供应商'}
-              </h2>
-              <p className="text-xs text-muted-foreground mt-1">
-                {preset?.description || connection?.description || 'OpenAI 兼容或 Anthropic 兼容端点'}
-              </p>
-            </div>
-            <Button variant="ghost" size="icon" onClick={handleClose} className="h-8 w-8 flex-shrink-0">
-              <X className="h-5 w-5" />
+    <AppDialog
+      open
+      onClose={handleClose}
+      title={title}
+      description={description}
+      widthClass="max-w-3xl"
+      footer={
+        <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <span className="text-xs text-muted-foreground">
+            已选 {selectedCount} 个模型{workingConnection?.hasApiKey ? ' · Key 已保存' : ''}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={handleSaveOnly}
+              disabled={isSaving || isDiscovering || isTesting}
+              className="flex-1 sm:flex-initial"
+            >
+              仅保存连接
+            </Button>
+            <Button
+              onClick={handleImport}
+              disabled={isSaving || isDiscovering || isTesting}
+              className="flex-1 sm:flex-initial"
+            >
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              保存并导入{selectedCount > 0 ? ` (${selectedCount})` : ''}
             </Button>
           </div>
         </div>
-
-        <div className="p-4 sm:p-5 space-y-5">
+      }
+    >
+      <div className="space-y-5">
           <section className="space-y-3">
             <h3 className="text-sm font-semibold">连接信息</h3>
 
@@ -560,32 +577,7 @@ export function ProviderConnectionModal({ preset, connection, onClose, onSaved }
               </div>
             )}
           </section>
-        </div>
-
-        <div className="p-4 sm:p-5 border-t sticky bottom-0 bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <span className="text-xs text-muted-foreground">
-            已选 {selectedCount} 个模型{workingConnection?.hasApiKey ? ' · Key 已保存' : ''}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              onClick={handleSaveOnly}
-              disabled={isSaving || isDiscovering || isTesting}
-              className="flex-1 sm:flex-initial"
-            >
-              仅保存连接
-            </Button>
-            <Button
-              onClick={handleImport}
-              disabled={isSaving || isDiscovering || isTesting}
-              className="flex-1 sm:flex-initial"
-            >
-              {isSaving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-              保存并导入{selectedCount > 0 ? ` (${selectedCount})` : ''}
-            </Button>
-          </div>
-        </div>
       </div>
-    </div>
+    </AppDialog>
   );
 }

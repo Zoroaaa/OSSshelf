@@ -930,7 +930,7 @@ export function AIChat() {
       )}
 
       {previewFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-overlay flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <div className="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-background shadow-2xl">
             <FilePreview
               file={previewFile}

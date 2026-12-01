@@ -11,10 +11,10 @@
  * - 移动端触摸手势
  */
 
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useMemo, useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
-import { useFileStore, type ViewMode } from '@/stores/files';
+import { useFileStore } from '@/stores/files';
 import type { AdvancedSearchCondition } from '@/types/files';
 import { useAuthStore } from '@/stores/auth';
 import {
@@ -25,9 +25,9 @@ import {
   searchApi,
   migrateApi,
   type StorageBucket,
-  aiApi,
 } from '@/services/api';
 import { presignUpload } from '@/services/presignUpload';
+import { enqueueOfflineUpload, isNetworkError } from '@/services/offlineUploadQueue';
 import { downloadFile, DownloadTooLargeError } from '@/services/downloadFile';
 import { useFileKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useFolderUpload } from '@/hooks/useFolderUpload';
@@ -40,33 +40,10 @@ import { FolderSettings } from '@/components/files/FolderSettings';
 import { useToast } from '@/components/ui/useToast';
 import { Button } from '@/components/ui/Button';
 import { confirmAction } from '@/components/ui/useConfirm';
-import {
-  Upload,
-  FolderPlus,
-  FilePlus,
-  Grid,
-  List,
-  Trash2,
-  CheckSquare,
-  SortAsc,
-  SortDesc,
-  FolderInput,
-  RefreshCw,
-  CheckCircle2,
-  Tag,
-  X,
-  SlidersHorizontal,
-  Search,
-  History,
-  Trash2 as TrashIcon,
-  Sparkles,
-  Download,
-  Wand2,
-  MessageSquare,
-} from 'lucide-react';
+import { Upload } from 'lucide-react';
 import { ERROR_CODES } from '@osshelf/shared';
 import type { FileItem } from '@osshelf/shared';
-import { cn, copyToClipboard, decodeFileName, getErrorMessage, runWithConcurrency } from '@/utils';
+import { copyToClipboard, decodeFileName, getErrorMessage, runWithConcurrency } from '@/utils';
 
 import {
   NewFolderDialog,
@@ -82,6 +59,10 @@ import { parseProtocolPath, resolveProtocolFolder } from '@/utils/protocolPath';
 import { useFileHandlers } from '@/hooks/useFileHandlers';
 import { LocalFilePreviewDialog } from '@/components/files/LocalFilePreviewDialog';
 import { MobileFilesToolbar, MobileSearchPanel } from '@/components/files/MobileFilesToolbar';
+import { FilesDesktopToolbar } from '@/components/files/FilesDesktopToolbar';
+import { FilesSelectionBar } from '@/components/files/FilesSelectionBar';
+import { FilesUploadProgress } from '@/components/files/FilesUploadProgress';
+import { OfflineQueueButton } from '@/components/files/OfflineQueueButton';
 import { UploadLinkDialog } from '@/components/files/dialogs';
 import { DirectLinkDialog } from '@/components/files/dialogs';
 import { VersionHistory } from '@/components/files/VersionHistory';
@@ -89,6 +70,8 @@ import { FolderPickerDialog } from '@/components/files/dialogs';
 import { MigrateBucketDialog } from '@/components/files/dialogs';
 import { FileDetailPanel } from '@/components/files/dialogs';
 import { MobileDialog, MobileDialogFooter, MobileDialogAction } from '@/components/ui/MobileDialog';
+import { ErrorState } from '@/components/ui/AsyncState';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { useFileMutations } from '@/hooks/useFileMutations';
 import { useFileDragDrop } from '@/hooks/useFileDragDrop';
 import { useFileSearch } from '@/hooks/useFileSearch';
@@ -181,6 +164,20 @@ export default function Files() {
     enabled: false, // 手动触发
   });
 
+  const handleClearSearchHistory = useCallback(async () => {
+    await searchApi.clearHistory();
+    refetchHistory();
+    setShowSearchHistory(false);
+  }, [refetchHistory]);
+
+  const handleDeleteSearchHistoryItem = useCallback(
+    async (id: string) => {
+      await searchApi.deleteHistory(id);
+      refetchHistory();
+    },
+    [refetchHistory]
+  );
+
   const fileSearch = useFileSearch({ folderId });
   const {
     searchInput,
@@ -202,7 +199,6 @@ export default function Files() {
     tagSearchResults,
     advancedSearchResults,
     handleSearchInput,
-    handleSuggestionClick,
     handleTagClick,
     clearTagSearch,
     semanticSearch,
@@ -245,6 +241,8 @@ export default function Files() {
   const {
     data: filesData,
     isLoading,
+    isError,
+    error,
     refetch,
   } = useQuery<{
     items: FileItem[];
@@ -322,15 +320,24 @@ export default function Files() {
     staleTime: 30000,
   });
 
-  const displayFiles = tagSearchQuery
-    ? (tagSearchResults ?? [])
-    : showAdvancedSearch && advancedConditions.length > 0
-      ? (advancedSearchResults ?? [])
-      : searchQuery && searchResults
-        ? (searchResults ?? [])
-        : [...files].filter((f) => !searchQuery || f.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  // 列表项依赖 displayFiles 的引用稳定性：不缓存会让每次父级 state 变化都重渲染整张表
+  const displayFiles = useMemo(() => {
+    if (tagSearchQuery) return tagSearchResults ?? [];
+    if (showAdvancedSearch && advancedConditions.length > 0) return advancedSearchResults ?? [];
+    if (searchQuery && searchResults) return searchResults ?? [];
+    return files.filter((f) => !searchQuery || f.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  }, [
+    tagSearchQuery,
+    tagSearchResults,
+    showAdvancedSearch,
+    advancedConditions,
+    advancedSearchResults,
+    searchQuery,
+    searchResults,
+    files,
+  ]);
 
-  const imageFiles = displayFiles.filter((f) => f.mimeType?.startsWith('image/'));
+  const imageFiles = useMemo(() => displayFiles.filter((f) => f.mimeType?.startsWith('image/')), [displayFiles]);
   const hasImages = imageFiles.length > 0;
 
   // ── AI Chat deep-link: ?preview=<fileId> opens preview directly ──────────
@@ -409,13 +416,13 @@ export default function Files() {
     onError: (e) => toast({ title: '创建上传链接失败', description: getErrorMessage(e), variant: 'destructive' }),
   });
 
-  function getEffectiveBucket(): StorageBucket | null {
-    const folderBucketId = (currentFolderInfo as any)?.bucketId ?? null;
+  const getEffectiveBucket = useCallback((): StorageBucket | null => {
+    const folderBucketId = currentFolderInfo?.bucketId ?? null;
     if (folderBucketId) {
       return allBuckets.find((b) => b.id === folderBucketId) ?? null;
     }
     return allBuckets.find((b) => b.isDefault) ?? null;
-  }
+  }, [currentFolderInfo, allBuckets]);
 
   const handleUpload = useCallback(
     // refresh=false 用于批量上传：由调用方在整批结束后统一失效一次，避免 N 个文件触发 N 次列表请求
@@ -451,6 +458,19 @@ export default function Files() {
           delete n[key];
           return n;
         });
+        // 断网时把文件留在本地队列，联网后由 main.tsx 的 online 监听自动重放
+        if (isNetworkError(e)) {
+          try {
+            await enqueueOfflineUpload(file, { parentId: folderId || null, bucketId: bucket?.id ?? null });
+            toast({
+              title: '网络中断，已加入离线队列',
+              description: '恢复网络后会自动上传',
+            });
+            return false;
+          } catch {
+            // IndexedDB 不可用时退回普通失败提示
+          }
+        }
         toast({
           title: '上传失败',
           description: getErrorMessage(e, '请检查网络后重试'),
@@ -459,7 +479,7 @@ export default function Files() {
         return false;
       }
     },
-    [folderId, queryClient, toast, setUploadProgresses, checkTelegramLimit]
+    [folderId, queryClient, toast, setUploadProgresses, checkTelegramLimit, getEffectiveBucket]
   );
 
   const { isDragActive, handleDragOver, handleDragLeave, handleDrop } = useFileDragDrop({
@@ -518,6 +538,37 @@ export default function Files() {
       }
     },
   });
+
+  // 文件选择器统一的批量上传入口：整批结束只失效一次列表，避免 N 个文件触发 N 次请求
+  const handleUploadFilesInput = useCallback(
+    (files: File[]) => {
+      void runWithConcurrency(files, 3, async (file) => {
+        const key = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        await handleUpload(file, key, false);
+      }).then(() => {
+        queryClient.invalidateQueries({ queryKey: ['files'] });
+        queryClient.invalidateQueries({ queryKey: ['stats'] });
+      });
+    },
+    [handleUpload, queryClient]
+  );
+
+  const handleFolderInputChange = useCallback(
+    (files: FileList) => {
+      const rootFolderName = (files[0] as any).webkitRelativePath?.split('/')[0] || '文件夹';
+      const folderCount = new Set(
+        Array.from(files)
+          .map((f) => (f as any).webkitRelativePath?.split('/').slice(0, -1).join('/'))
+          .filter(Boolean)
+      ).size;
+      toast({
+        title: `开始上传文件夹 "${rootFolderName}"`,
+        description: `${folderCount} 个文件夹，${files.length} 个文件`,
+      });
+      uploadFilesWithRelativePath(files);
+    },
+    [toast, uploadFilesWithRelativePath]
+  );
 
   // ── 系统分享（Web Share Target）：SW 暂存文件后重定向到 /files?shareTarget=<token> ──
   const shareTargetToken = searchParams.get('shareTarget');
@@ -906,11 +957,6 @@ export default function Files() {
 
   const activeUploads = Object.entries(uploadProgresses);
 
-  const viewModes: { mode: ViewMode; icon: typeof List; label: string }[] = [
-    { mode: 'list', icon: List, label: '列表' },
-    { mode: 'grid', icon: Grid, label: '网格' },
-  ];
-
   const handleShareConfirm = useCallback(
     (params: { password?: string; expiresAt?: string; downloadLimit?: number }) => {
       if (!shareFileId) return;
@@ -931,7 +977,7 @@ export default function Files() {
       <ContextMenuComponent />
 
       {isDragActive && (
-        <div className="fixed inset-0 z-50 bg-primary/10 flex items-center justify-center pointer-events-none">
+        <div className="fixed inset-0 z-overlay bg-primary/10 flex items-center justify-center pointer-events-none">
           <div className="bg-card border-2 border-dashed border-primary rounded-xl p-12 text-center shadow-2xl">
             <Upload className="h-14 w-14 mx-auto mb-4 text-primary" />
             <p className="text-lg font-semibold">松开上传（支持整个文件夹）</p>
@@ -940,9 +986,12 @@ export default function Files() {
       )}
 
       <div className="space-y-4">
-        <div>
-          <h1 className="text-xl lg:text-2xl font-bold">文件管理</h1>
-          <p className="text-muted-foreground text-sm mt-0.5">管理您的文件与文件夹</p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl lg:text-2xl font-bold">文件管理</h1>
+            <p className="text-muted-foreground text-sm mt-0.5">管理您的文件与文件夹</p>
+          </div>
+          <OfflineQueueButton />
         </div>
         <div className="text-muted-foreground text-sm">
           <BreadcrumbNav items={breadcrumbs} />
@@ -1012,15 +1061,8 @@ export default function Files() {
           ftsSearch={ftsSearch}
           onToggleFtsSearch={() => setFtsSearch(!ftsSearch)}
           onClearTagSearch={clearTagSearch}
-          onClearHistory={async () => {
-            await searchApi.clearHistory();
-            refetchHistory();
-            setShowSearchHistory(false);
-          }}
-          onDeleteHistoryItem={async (id) => {
-            await searchApi.deleteHistory(id);
-            refetchHistory();
-          }}
+          onClearHistory={handleClearSearchHistory}
+          onDeleteHistoryItem={handleDeleteSearchHistoryItem}
           onFocus={() => {
             if (searchInput.length >= 2 && searchSuggestions.length > 0) {
               setShowSuggestions(true);
@@ -1052,520 +1094,45 @@ export default function Files() {
           onUploadFolder={() => folderInputRef.current?.click()}
         />
 
-        {/* C-03 修复：桌面工具栏与移动底栏(MobileFilesToolbar 为 lg:hidden)统一到 lg 断点，
-            避免 768–1023px 平板区间两套工具条同时出现。 */}
-        <div className="hidden lg:flex items-center gap-2 flex-wrap">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-            <input
-              ref={searchInputRef}
-              className={cn(
-                'pl-8 pr-16 h-9 w-40 sm:w-52 rounded-md border bg-background text-sm outline-none focus:ring-2 focus:ring-ring',
-                tagSearchQuery && 'border-primary ring-2 ring-primary/20'
-              )}
-              placeholder={tagSearchQuery ? `标签: ${tagSearchQuery}` : '搜索文件...'}
-              value={searchInput}
-              onChange={(e) => handleSearchInput(e.target.value)}
-              onBlur={() =>
-                setTimeout(() => {
-                  setShowSuggestions(false);
-                  setShowSearchHistory(false);
-                }, 200)
-              }
-              onFocus={() => {
-                if (searchInput.length >= 2 && searchSuggestions.length > 0) {
-                  setShowSuggestions(true);
-                } else if (searchInput.length === 0) {
-                  refetchHistory();
-                  setShowSearchHistory(true);
-                }
-              }}
-            />
-            {(searchInput || tagSearchQuery) && (
-              <button
-                className="absolute right-9 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                onClick={() => {
-                  setSearchInput('');
-                  setSearchQuery('');
-                  setTagSearchQuery(null);
-                  setShowSuggestions(false);
-                  setShowSearchHistory(false);
-                }}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              className={cn(
-                'absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded transition-colors',
-                showAdvancedSearch ? 'text-primary bg-primary/10' : 'text-muted-foreground hover:text-foreground'
-              )}
-              onClick={() => setShowAdvancedSearch(!showAdvancedSearch)}
-              title="高级搜索"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-            </button>
-            {/* 自动补全建议 */}
-            {showSuggestions && searchSuggestions.length > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-md shadow-lg z-50 max-h-48 overflow-auto">
-                {searchSuggestions.map((suggestion, idx) => (
-                  <button
-                    key={idx}
-                    className="w-full px-3 py-2 text-left text-sm hover:bg-muted/50 transition-colors"
-                    onMouseDown={() => handleSuggestionClick(suggestion)}
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-            )}
-            {/* 搜索历史下拉（仅输入框为空时显示） */}
-            {showSearchHistory &&
-              !showSuggestions &&
-              searchInput.length === 0 &&
-              (searchHistoryData?.length ?? 0) > 0 && (
-                <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-md shadow-lg z-50 max-h-56 overflow-auto">
-                  <div className="flex items-center justify-between px-3 py-1.5 border-b">
-                    <span className="text-xs text-muted-foreground flex items-center gap-1">
-                      <History className="h-3 w-3" />
-                      搜索历史
-                    </span>
-                    <button
-                      className="text-xs text-muted-foreground hover:text-destructive transition-colors"
-                      onMouseDown={async () => {
-                        await searchApi.clearHistory();
-                        refetchHistory();
-                        setShowSearchHistory(false);
-                      }}
-                    >
-                      清空
-                    </button>
-                  </div>
-                  {searchHistoryData?.map((item) => (
-                    <div key={item.id} className="flex items-center group hover:bg-muted/50 transition-colors">
-                      <button
-                        className="flex-1 px-3 py-2 text-left text-sm"
-                        onMouseDown={() => {
-                          handleSuggestionClick(item.query);
-                          setShowSearchHistory(false);
-                        }}
-                      >
-                        {item.query}
-                      </button>
-                      <button
-                        className="px-2 py-2 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all touch-visible"
-                        onMouseDown={async (e) => {
-                          e.stopPropagation();
-                          await searchApi.deleteHistory(item.id);
-                          refetchHistory();
-                        }}
-                      >
-                        <TrashIcon className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-          </div>
-
-          {aiConfigured && (
-            <Button
-              variant={semanticSearch ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setSemanticSearch(!semanticSearch)}
-              title={semanticSearch ? '语义搜索已开启' : '开启语义搜索'}
-            >
-              <Sparkles className="h-3.5 w-3.5 mr-1" />
-              {semanticSearch ? '语义' : '关键词'}
-            </Button>
-          )}
-
-          <Button
-            variant={ftsSearch ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setFtsSearch(!ftsSearch)}
-            title={ftsSearch ? 'FTS5全文搜索已开启' : '开启FTS5全文搜索'}
-          >
-            <Search className="h-3.5 w-3.5 mr-1" />
-            {ftsSearch ? 'FTS5' : '普通'}
-          </Button>
-
-          {showAdvancedSearch && (
-            <div className="flex items-center gap-2 p-2 bg-muted/30 border rounded-md">
-              <select
-                className="h-7 px-2 text-xs border rounded bg-background"
-                value={advancedLogic}
-                onChange={(e) => setAdvancedLogic(e.target.value as 'and' | 'or')}
-              >
-                <option value="and">且</option>
-                <option value="or">或</option>
-              </select>
-              <button
-                className="h-7 px-2 text-xs border rounded bg-background hover:bg-muted/50"
-                onClick={() => {
-                  setAdvancedConditions([...advancedConditions, { field: 'name', operator: 'contains', value: '' }]);
-                }}
-              >
-                + 添加条件
-              </button>
-              {advancedConditions.length > 0 && (
-                <button
-                  className="h-7 px-2 text-xs border rounded bg-background hover:bg-muted/50"
-                  onClick={() => setAdvancedConditions([])}
-                >
-                  清除
-                </button>
-              )}
-            </div>
-          )}
-
-          {advancedConditions.map((condition, idx) => (
-            <div key={idx} className="flex items-center gap-1 p-1.5 bg-muted/20 border rounded text-xs">
-              <select
-                className="h-6 px-1.5 border rounded bg-background"
-                value={condition.field}
-                onChange={(e) => {
-                  const newConditions = [...advancedConditions];
-                  newConditions[idx] = { ...condition, field: e.target.value as any };
-                  setAdvancedConditions(newConditions);
-                }}
-              >
-                <option value="name">文件名</option>
-                <option value="mimeType">类型</option>
-                <option value="size">大小</option>
-                <option value="createdAt">创建时间</option>
-                <option value="updatedAt">修改时间</option>
-                <option value="tags">标签</option>
-              </select>
-              <select
-                className="h-6 px-1.5 border rounded bg-background"
-                value={condition.operator}
-                onChange={(e) => {
-                  const newConditions = [...advancedConditions];
-                  newConditions[idx] = { ...condition, operator: e.target.value as any };
-                  setAdvancedConditions(newConditions);
-                }}
-              >
-                <option value="contains">包含</option>
-                <option value="equals">等于</option>
-                <option value="startsWith">开头是</option>
-                <option value="endsWith">结尾是</option>
-                {condition.field === 'size' && (
-                  <>
-                    <option value="gt">大于</option>
-                    <option value="lt">小于</option>
-                  </>
-                )}
-              </select>
-              <input
-                className="h-6 w-24 px-1.5 border rounded bg-background"
-                value={condition.value as string}
-                onChange={(e) => {
-                  const newConditions = [...advancedConditions];
-                  newConditions[idx] = { ...condition, value: e.target.value };
-                  setAdvancedConditions(newConditions);
-                }}
-                placeholder="输入值..."
-              />
-              <button
-                className="h-6 w-6 flex items-center justify-center hover:bg-muted/50 rounded"
-                onClick={() => {
-                  setAdvancedConditions(advancedConditions.filter((_, i) => i !== idx));
-                }}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
-
-          {tagSearchQuery && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-primary/10 border border-primary/20 rounded-md text-sm">
-              <Tag className="h-3.5 w-3.5 text-primary" />
-              <span className="text-primary font-medium">{tagSearchQuery}</span>
-              <button onClick={clearTagSearch} className="ml-1 hover:bg-primary/20 rounded p-0.5">
-                <X className="h-3 w-3 text-primary" />
-              </button>
-            </div>
-          )}
-
-          <Button variant="outline" size="sm" onClick={() => handleSort('name')} className="hidden sm:flex gap-1">
-            名称{' '}
-            {sortBy === 'name' &&
-              (sortOrder === 'asc' ? <SortAsc className="h-3.5 w-3.5" /> : <SortDesc className="h-3.5 w-3.5" />)}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => handleSort('size')} className="hidden sm:flex gap-1">
-            大小{' '}
-            {sortBy === 'size' &&
-              (sortOrder === 'asc' ? <SortAsc className="h-3.5 w-3.5" /> : <SortDesc className="h-3.5 w-3.5" />)}
-          </Button>
-
-          <div className="flex border rounded-md overflow-hidden">
-            {viewModes.map(({ mode, icon: Icon, label }) => (
-              <Button
-                key={mode}
-                variant="ghost"
-                size="icon"
-                className={cn('rounded-none h-9 w-9', viewMode === mode && 'bg-accent')}
-                onClick={() => setViewMode(mode)}
-                title={label}
-              >
-                <Icon className="h-4 w-4" />
-              </Button>
-            ))}
-          </div>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => selectAll(displayFiles)}
-            disabled={displayFiles.length === 0}
-          >
-            <CheckSquare className="h-4 w-4 mr-1.5" />
-            全选
-          </Button>
-
-          <Button variant="outline" size="sm" onClick={() => refetch()} title="刷新当前目录">
-            <RefreshCw className="h-4 w-4" />
-          </Button>
-
-          <Button variant="outline" size="sm" onClick={() => setShowNewFileDialog(true)} className="hidden sm:flex">
-            <FilePlus className="h-4 w-4 mr-1.5" />
-            新建文件
-          </Button>
-
-          <Button variant="outline" size="sm" onClick={() => setShowNewFolderDialog(true)} className="hidden sm:flex">
-            <FolderPlus className="h-4 w-4 mr-1.5" />
-            新建文件夹
-          </Button>
-
-          {aiConfigured && folderId && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => navigate(`/ai-chat?folderId=${folderId}`)}
-              className="hidden sm:flex"
-              title="对此文件夹提问，AI 将优先在此目录内搜索和操作"
-            >
-              <MessageSquare className="h-4 w-4 mr-1.5" />
-              AI 提问
-            </Button>
-          )}
-
-          <label className="inline-flex">
-            <Button variant="outline" size="sm" asChild disabled={!!folderId && !currentFolderInfo?.canWrite}>
-              <span>
-                <Upload className="h-4 w-4 mr-1.5" />
-                上传文件
-              </span>
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="hidden"
-              multiple
-              onChange={(e) => {
-                const files = Array.from(e.target.files || []);
-                e.target.value = '';
-                void runWithConcurrency(files, 3, async (file) => {
-                  const key = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-                  await handleUpload(file, key, false);
-                }).then(() => {
-                  queryClient.invalidateQueries({ queryKey: ['files'] });
-                  queryClient.invalidateQueries({ queryKey: ['stats'] });
-                });
-              }}
-            />
-          </label>
-
-          <label className="inline-flex">
-            <Button variant="outline" size="sm" asChild disabled={!!folderId && !currentFolderInfo?.canWrite}>
-              <span>
-                <FolderInput className="h-4 w-4 mr-1.5" />
-                上传文件夹
-              </span>
-            </Button>
-            <input
-              ref={folderInputRef}
-              type="file"
-              className="hidden"
-              webkitdirectory=""
-              directory=""
-              multiple
-              onChange={(e) => {
-                const files = e.target.files;
-                if (!files || files.length === 0) return;
-                const rootFolderName = (files[0] as any).webkitRelativePath?.split('/')[0] || '文件夹';
-                const folderCount = new Set(
-                  Array.from(files)
-                    .map((f) => (f as any).webkitRelativePath?.split('/').slice(0, -1).join('/'))
-                    .filter(Boolean)
-                ).size;
-                toast({
-                  title: `开始上传文件夹 "${rootFolderName}"`,
-                  description: `${folderCount} 个文件夹，${files.length} 个文件`,
-                });
-                uploadFilesWithRelativePath(files);
-                e.target.value = '';
-              }}
-            />
-          </label>
-        </div>
+        <FilesDesktopToolbar
+          search={fileSearch}
+          pageState={pageState}
+          showSearchHistory={showSearchHistory}
+          setShowSearchHistory={setShowSearchHistory}
+          searchHistoryData={searchHistoryData ?? []}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSort={handleSort}
+          folderId={folderId}
+          canWrite={currentFolderInfo?.canWrite ?? false}
+          displayFileCount={displayFiles.length}
+          onSelectAll={() => selectAll(displayFiles)}
+          onRefetch={() => refetch()}
+          onUploadFiles={handleUploadFilesInput}
+          onUploadFolder={handleFolderInputChange}
+          onNavigateAiChat={() => navigate("/ai-chat?folderId=" + folderId)}
+          onClearHistory={handleClearSearchHistory}
+          onDeleteHistoryItem={handleDeleteSearchHistoryItem}
+        />
       </div>
 
       {selectedFiles.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 bg-primary/10 border border-primary/20 rounded-lg text-sm sm:gap-3 sm:px-4">
-          <CheckCircle2 className="h-4 w-4 text-primary" />
-          <span className="font-medium">已选中 {selectedFiles.length} 个</span>
-          {undeletableSelectedCount > 0 && (
-            <span className="text-xs text-destructive">
-              {undeletableSelectedCount} 个共享项目无删除权限（需管理员权限）
-            </span>
-          )}
-          <div className="flex-1" />
-          <Button variant="outline" size="sm" onClick={clearSelection}>
-            <X className="h-3.5 w-3.5 mr-1" />
-            取消
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={async () => {
-              const selectedItems = selectedFileItems;
-              const hasEditable = selectedItems.some((f) => {
-                const ext = f.name.split('.').pop()?.toLowerCase() || '';
-                const codeExts = [
-                  'js',
-                  'ts',
-                  'jsx',
-                  'tsx',
-                  'py',
-                  'java',
-                  'go',
-                  'rs',
-                  'c',
-                  'cpp',
-                  'h',
-                  'cs',
-                  'rb',
-                  'php',
-                  'swift',
-                  'kt',
-                  'scala',
-                  'r',
-                  'sql',
-                  'sh',
-                  'bash',
-                  'yaml',
-                  'yml',
-                  'json',
-                  'xml',
-                  'html',
-                  'css',
-                  'scss',
-                  'vue',
-                  'svelte',
-                  'md',
-                  'txt',
-                  'log',
-                  'csv',
-                ];
-                const docExts = ['pdf', 'doc', 'docx', 'rtf', 'odt'];
-                const sheetExts = ['xls', 'xlsx', 'ods'];
-                const isEditable =
-                  f.mimeType?.startsWith('text/') ||
-                  f.mimeType === 'application/json' ||
-                  codeExts.includes(ext) ||
-                  docExts.includes(ext) ||
-                  sheetExts.includes(ext) ||
-                  ext === 'md';
-                return isEditable;
-              });
-              const hasImages = selectedItems.some((f) => f.mimeType?.startsWith('image/'));
-
-              if (!hasEditable && !hasImages) {
-                toast({
-                  title: '无可处理文件',
-                  description: '选中的文件中没有可生成摘要或标签的文件',
-                  variant: 'destructive',
-                });
-                return;
-              }
-
-              const types: ('summary' | 'tags')[] = [];
-              if (hasEditable) types.push('summary');
-              if (hasImages) types.push('tags');
-
-              try {
-                const res = await aiApi.processSelected({ fileIds: selectedFiles, types });
-                if (res.data.success && res.data.data) {
-                  toast({
-                    title: 'AI处理任务已提交',
-                    description: res.data.data.message,
-                  });
-                  clearSelection();
-                }
-              } catch (e: any) {
-                toast({
-                  title: '提交失败',
-                  description: e?.response?.data?.error?.message || e?.message,
-                  variant: 'destructive',
-                });
-              }
-            }}
-          >
-            <Wand2 className="h-3.5 w-3.5 mr-1" />
-            AI处理
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              // 后端单次最多打包 100 个，超出时会直接 400，此前没有任何提示。
-              if (selectedFiles.length > 100) {
-                toast({
-                  title: '批量下载最多 100 个文件',
-                  description: '请减少选择后重试',
-                  variant: 'destructive',
-                });
-                return;
-              }
-              batchZipMutation.mutate({ fileIds: selectedFiles });
-            }}
-            disabled={batchZipMutation.isPending}
-          >
-            <Download className="h-3.5 w-3.5 mr-1" />
-            批量下载
-          </Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={handleBatchDelete}
-            disabled={batchDeleteMutation.isPending}
-            title={undeletableSelectedCount > 0 ? '无删除权限的项目会被跳过，并在完成后保留选中' : undefined}
-          >
-            <Trash2 className="h-3.5 w-3.5 mr-1" />
-            批量删除
-          </Button>
-        </div>
+        <FilesSelectionBar
+          selectedIds={selectedFiles}
+          selectedItems={selectedFileItems}
+          undeletableCount={undeletableSelectedCount}
+          isZipPending={batchZipMutation.isPending}
+          isDeletePending={batchDeleteMutation.isPending}
+          onClear={clearSelection}
+          onBatchDelete={handleBatchDelete}
+          onBatchZip={() => batchZipMutation.mutate({ fileIds: selectedFiles })}
+          onAiProcessed={clearSelection}
+        />
       )}
 
-      {activeUploads.length > 0 && (
-        <div className="space-y-2">
-          {activeUploads.map(([key, progress]) => (
-            <div key={key} className="bg-card border rounded-lg px-4 py-3">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-sm font-medium truncate flex-1 min-w-0">
-                  {decodeFileName(key.split('-').slice(0, -2).join('-'))}
-                </span>
-                <span className="text-sm text-muted-foreground ml-2">{progress}%</span>
-              </div>
-              <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
-                <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      {activeUploads.length > 0 && <FilesUploadProgress uploads={activeUploads} />}
 
       <ShareTargetInbox
         open={showShareTargetDialog}
@@ -1891,119 +1458,122 @@ export default function Files() {
       )}
 
       {tagsFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-card border rounded-xl p-6 w-full max-w-md shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">标签管理</h2>
-              <button onClick={() => setTagsFile(null)} className="text-muted-foreground hover:text-foreground">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="text-sm text-muted-foreground mb-4 truncate">文件: {decodeFileName(tagsFile.name)}</p>
-            <FileTagsManager fileId={tagsFile.id} />
-            <div className="flex justify-end mt-4">
-              <Button variant="outline" onClick={() => setTagsFile(null)}>
-                关闭
-              </Button>
-            </div>
-          </div>
-        </div>
+        <AppDialog
+          open
+          onClose={() => setTagsFile(null)}
+          stackId="files-tags-dialog"
+          title="标签管理"
+          widthClass="max-w-md"
+          footer={
+            <Button variant="outline" onClick={() => setTagsFile(null)}>
+              关闭
+            </Button>
+          }
+        >
+          <p className="text-sm text-muted-foreground mb-4 truncate">文件: {decodeFileName(tagsFile.name)}</p>
+          <FileTagsManager fileId={tagsFile.id} />
+        </AppDialog>
       )}
 
       {permissionFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-card border rounded-xl p-6 w-full max-w-md shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">权限管理</h2>
-              <button onClick={() => setPermissionFile(null)} className="text-muted-foreground hover:text-foreground">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="text-sm text-muted-foreground mb-4 truncate">文件: {decodeFileName(permissionFile.name)}</p>
-            <FilePermissionManager
-              fileId={permissionFile.id}
-              isOwner={permissionFile.isOwner === true || permissionFile.accessPermission === 'admin'}
-              isFolder={permissionFile.isFolder ?? false}
-            />
-            <div className="flex justify-end mt-4">
-              <Button variant="outline" onClick={() => setPermissionFile(null)}>
-                关闭
-              </Button>
-            </div>
-          </div>
-        </div>
+        <AppDialog
+          open
+          onClose={() => setPermissionFile(null)}
+          stackId="files-permission-dialog"
+          title="权限管理"
+          widthClass="max-w-md"
+          footer={
+            <Button variant="outline" onClick={() => setPermissionFile(null)}>
+              关闭
+            </Button>
+          }
+        >
+          <p className="text-sm text-muted-foreground mb-4 truncate">文件: {decodeFileName(permissionFile.name)}</p>
+          <FilePermissionManager
+            fileId={permissionFile.id}
+            isOwner={permissionFile.isOwner === true || permissionFile.accessPermission === 'admin'}
+            isFolder={permissionFile.isFolder ?? false}
+          />
+        </AppDialog>
       )}
 
       {folderSettingsFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-card border rounded-xl p-6 w-full max-w-md shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">文件夹设置</h2>
-              <button
-                onClick={() => setFolderSettingsFile(null)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="text-sm text-muted-foreground mb-4 truncate">
-              文件夹: {decodeFileName(folderSettingsFile.name)}
-            </p>
-            <FolderSettings
-              folderId={folderSettingsFile.id}
-              folderName={decodeFileName(folderSettingsFile.name)}
-              currentAllowedTypes={
-                (folderSettingsFile as any).allowedMimeTypes
-                  ? JSON.parse((folderSettingsFile as any).allowedMimeTypes)
-                  : null
-              }
-              onClose={() => setFolderSettingsFile(null)}
-            />
-          </div>
-        </div>
+        <AppDialog
+          open
+          onClose={() => setFolderSettingsFile(null)}
+          stackId="files-folder-settings-dialog"
+          title="文件夹设置"
+          widthClass="max-w-md"
+        >
+          <p className="text-sm text-muted-foreground mb-4 truncate">
+            文件夹: {decodeFileName(folderSettingsFile.name)}
+          </p>
+          <FolderSettings
+            folderId={folderSettingsFile.id}
+            folderName={decodeFileName(folderSettingsFile.name)}
+            currentAllowedTypes={
+              (folderSettingsFile as any).allowedMimeTypes
+                ? JSON.parse((folderSettingsFile as any).allowedMimeTypes)
+                : null
+            }
+            onClose={() => setFolderSettingsFile(null)}
+          />
+        </AppDialog>
       )}
 
-      <FileListContainer
-        viewMode={viewMode}
-        displayFiles={displayFiles}
-        isLoading={isLoading}
-        searchQuery={searchQuery}
-        selectedFiles={selectedFiles}
-        fileTagsMap={fileTagsMap}
-        token={token || ''}
-        onFileClick={handleFileClick}
-        onToggleSelect={toggleFileSelection}
-        onDownload={handleDownload}
-        onShare={(id) => {
-          // Find file in displayFiles to get isFolder
-          const f = displayFiles.find((x) => x.id === id);
-          setShareFileItem(f ? { id, isFolder: f.isFolder } : { id, isFolder: false });
-          setShareFileId(id);
-        }}
-        onDelete={(file) => deleteMutation.mutate(file.id)}
-        onRename={setRenameFile}
-        onPreview={setPreviewFile}
-        onMove={setMoveFile}
-        onContextMenu={onContextMenu}
-        onTagClick={handleTagClick}
-        onUploadLink={(file) => {
-          if (file.isFolder) {
-            setUploadLinkFolder({ id: file.id, name: file.name });
-          }
-        }}
-        onDirectLink={(file) => {
-          if (!file.isFolder) {
-            setDirectLinkFile({ id: file.id, name: file.name });
-          }
-        }}
-        onVersionHistory={(file) => {
-          if (!file.isFolder) {
-            setVersionHistoryFile(file);
-          }
-        }}
-      />
+      {/* 首次加载失败必须明确报错：否则 filesData 为空会被渲染成“暂无文件”，用户误以为文件丢失。
+          已有缓存数据时后台刷新失败不覆盖列表，避免把可用内容换成错误页。 */}
+      {isError && !filesData ? (
+        <ErrorState
+          title="文件列表加载失败"
+          message={getErrorMessage(error)}
+          onRetry={() => {
+            void refetch();
+          }}
+        />
+      ) : (
+        <FileListContainer
+          viewMode={viewMode}
+          displayFiles={displayFiles}
+          isLoading={isLoading}
+          searchQuery={searchQuery}
+          selectedFiles={selectedFiles}
+          fileTagsMap={fileTagsMap}
+          token={token || ''}
+          onFileClick={handleFileClick}
+          onToggleSelect={toggleFileSelection}
+          onDownload={handleDownload}
+          onShare={(id) => {
+            // Find file in displayFiles to get isFolder
+            const f = displayFiles.find((x) => x.id === id);
+            setShareFileItem(f ? { id, isFolder: f.isFolder } : { id, isFolder: false });
+            setShareFileId(id);
+          }}
+          onDelete={(file) => deleteMutation.mutate(file.id)}
+          onRename={setRenameFile}
+          onPreview={setPreviewFile}
+          onMove={setMoveFile}
+          onContextMenu={onContextMenu}
+          onTagClick={handleTagClick}
+          onUploadLink={(file) => {
+            if (file.isFolder) {
+              setUploadLinkFolder({ id: file.id, name: file.name });
+            }
+          }}
+          onDirectLink={(file) => {
+            if (!file.isFolder) {
+              setDirectLinkFile({ id: file.id, name: file.name });
+            }
+          }}
+          onVersionHistory={(file) => {
+            if (!file.isFolder) {
+              setVersionHistoryFile(file);
+            }
+          }}
+        />
+      )}
 
-      {!isSearchActive && (
+      {!isSearchActive && !(isError && !filesData) && (
         <Pagination
           currentPage={currentPage}
           totalPages={totalPages}

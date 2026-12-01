@@ -5,8 +5,9 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Input } from '@/components/ui/Input';
-import { Link2, Upload, ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { decodeFileName } from '@/utils';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -43,55 +44,56 @@ export function ShareDialog({ fileId: _fileId, isFolder, isPending, onConfirm, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card border rounded-xl p-6 w-full max-w-md shadow-2xl">
-        <div className="flex items-center gap-2 mb-4">
-          <Link2 className="h-4 w-4 text-primary" />
-          <h2 className="text-lg font-semibold">创建下载分享{isFolder ? '（文件夹）' : ''}</h2>
-        </div>
-        {isFolder && (
-          <p className="text-xs text-muted-foreground mb-4 bg-amber-500/10 text-amber-700 dark:text-amber-400 rounded-lg px-3 py-2">
-            文件夹分享支持子文件列表浏览和 ZIP 打包下载
-          </p>
-        )}
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">访问密码（可选）</label>
-            <Input placeholder="留空则不设密码" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">有效天数（可选）</label>
-            <Input
-              type="number"
-              min={1}
-              placeholder="留空则使用默认（7天）"
-              value={expiresDays}
-              onChange={(e) => setExpiresDays(e.target.value ? Number(e.target.value) : '')}
-            />
-            {expiresInvalid && <p className="text-xs text-destructive">请输入不小于 1 的整数天</p>}
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">下载次数限制（可选）</label>
-            <Input
-              type="number"
-              min={1}
-              placeholder="留空则不限次数"
-              value={downloadLimit}
-              onChange={(e) => setDownloadLimit(e.target.value ? Number(e.target.value) : '')}
-            />
-            {limitInvalid && <p className="text-xs text-destructive">请输入不小于 1 的整数</p>}
-          </div>
-        </div>
-        <div className="flex justify-end gap-2 mt-5">
+    <AppDialog
+      open
+      onClose={onCancel}
+      stackId="share-download-dialog"
+      title={`创建下载分享${isFolder ? '（文件夹）' : ''}`}
+      footer={
+        <>
           <Button variant="outline" onClick={onCancel}>
             取消
           </Button>
           <Button onClick={handleConfirm} disabled={!canSubmit}>
             {isPending ? '创建中...' : '创建并复制链接'}
           </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {isFolder && (
+          <p className="text-xs text-muted-foreground bg-amber-500/10 text-amber-700 dark:text-amber-400 rounded-lg px-3 py-2">
+            文件夹分享支持子文件列表浏览和 ZIP 打包下载
+          </p>
+        )}
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">访问密码（可选）</label>
+          <Input placeholder="留空则不设密码" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">有效天数（可选）</label>
+          <Input
+            type="number"
+            min={1}
+            placeholder="留空则使用默认（7天）"
+            value={expiresDays}
+            onChange={(e) => setExpiresDays(e.target.value ? Number(e.target.value) : '')}
+          />
+          {expiresInvalid && <p className="text-xs text-destructive">请输入不小于 1 的整数天</p>}
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">下载次数限制（可选）</label>
+          <Input
+            type="number"
+            min={1}
+            placeholder="留空则不限次数"
+            value={downloadLimit}
+            onChange={(e) => setDownloadLimit(e.target.value ? Number(e.target.value) : '')}
+          />
+          {limitInvalid && <p className="text-xs text-destructive">请输入不小于 1 的整数</p>}
         </div>
       </div>
-    </div>
+    </AppDialog>
   );
 }
 
@@ -150,18 +152,28 @@ export function UploadLinkDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card border rounded-xl p-6 w-full max-w-md shadow-2xl">
-        <div className="flex items-center gap-2 mb-1">
-          <Upload className="h-4 w-4 text-primary" />
-          <h2 className="text-lg font-semibold">创建上传链接</h2>
-        </div>
-        <p className="text-xs text-muted-foreground mb-4">
+    <AppDialog
+      open
+      onClose={onCancel}
+      stackId="share-upload-link-dialog"
+      title="创建上传链接"
+      footer={
+        <>
+          <Button variant="outline" onClick={onCancel}>
+            取消
+          </Button>
+          <Button onClick={handleConfirm} disabled={!canSubmit}>
+            {isPending ? '创建中...' : '创建上传链接'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">
           目标文件夹：<span className="font-medium text-foreground">{decodeFileName(folderName)}</span>
           <br />
           生成的链接允许任何人无需登录即可上传文件到此文件夹
         </p>
-        <div className="space-y-3">
           <div className="space-y-1.5">
             <label className="text-sm font-medium">访问密码（可选）</label>
             <Input placeholder="留空则无需密码" value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -223,16 +235,7 @@ export function UploadLinkDialog({
               </div>
             </div>
           )}
-        </div>
-        <div className="flex justify-end gap-2 mt-5">
-          <Button variant="outline" onClick={onCancel}>
-            取消
-          </Button>
-          <Button onClick={handleConfirm} disabled={!canSubmit}>
-            {isPending ? '创建中...' : '创建上传链接'}
-          </Button>
-        </div>
       </div>
-    </div>
+    </AppDialog>
   );
 }

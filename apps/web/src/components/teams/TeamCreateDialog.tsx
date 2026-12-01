@@ -6,10 +6,11 @@
 import React, { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/useToast';
 import { teamsApi } from '@/services/collab';
-import { Loader2, X } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { cn } from '@/utils';
 
 interface TeamCreateDialogProps {
@@ -61,16 +62,8 @@ const TeamCreateDialog: React.FC<TeamCreateDialogProps> = ({ onClose, onCreated 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-md mx-4">
-        <div className="flex items-center justify-between p-4 border-b">
-          <h2 className="text-lg font-semibold">创建团队</h2>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+    <AppDialog open onClose={onClose} title="创建团队" widthClass="max-w-md">
+      <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <label className="text-sm font-medium">
               团队名称 <span className="text-destructive">*</span>
@@ -109,8 +102,7 @@ const TeamCreateDialog: React.FC<TeamCreateDialogProps> = ({ onClose, onCreated 
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </AppDialog>
   );
 };
 

@@ -8,7 +8,8 @@
  */
 
 import React from 'react';
-import { X, Eye, Edit, Crown, Folder, FileText, Share2, Trash2, Download, Upload, Settings, Users } from 'lucide-react';
+import { Eye, Edit, Crown, Folder, FileText, Share2, Trash2, Download, Upload, Settings, Users } from 'lucide-react';
+import { AppDialog } from '@/components/ui/AppDialog';
 
 interface PermissionHelpDialogProps {
   onClose: () => void;
@@ -16,16 +17,21 @@ interface PermissionHelpDialogProps {
 
 const PermissionHelpDialog: React.FC<PermissionHelpDialogProps> = ({ onClose }) => {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-2xl mx-4 max-h-[80vh] overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b">
-          <h2 className="text-lg font-semibold">权限说明</h2>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-auto p-4 space-y-6">
+    <AppDialog
+      open
+      onClose={onClose}
+      title="权限说明"
+      widthClass="max-w-2xl"
+      footer={
+        <button
+          onClick={onClose}
+          className="w-full px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
+        >
+          我已了解
+        </button>
+      }
+    >
+      <div className="space-y-6">
           <section>
             <h3 className="text-base font-semibold mb-3">权限级别说明</h3>
             <div className="space-y-4">
@@ -175,18 +181,8 @@ const PermissionHelpDialog: React.FC<PermissionHelpDialogProps> = ({ onClose }) 
               授权时可以设置过期时间。过期后权限将自动失效，用户将无法继续访问相关资源。 如需继续访问，需要重新授权。
             </p>
           </section>
-        </div>
-
-        <div className="p-4 border-t">
-          <button
-            onClick={onClose}
-            className="w-full px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
-          >
-            我已了解
-          </button>
-        </div>
       </div>
-    </div>
+    </AppDialog>
   );
 };
 

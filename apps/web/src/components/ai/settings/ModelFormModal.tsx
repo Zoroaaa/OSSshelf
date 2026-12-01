@@ -6,8 +6,9 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Brain, Key, Loader2, X } from 'lucide-react';
+import { Brain, Key, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import {
   aiApi,
   type AiDiscoveredModel,
@@ -169,19 +170,29 @@ export function ModelFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-card rounded-xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-        <div className="p-4 sm:p-6 border-b sticky top-0 bg-card z-10">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg sm:text-xl font-semibold">{editing ? '编辑模型' : '添加模型'}</h2>
-            <Button variant="ghost" size="icon" onClick={onClose} className="h-8 w-8">
-              <X className="h-5 w-5" />
-            </Button>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-5">
+    <AppDialog
+      open
+      onClose={onClose}
+      title={editing ? '编辑模型' : '添加模型'}
+      widthClass="max-w-2xl"
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose} className="w-full sm:w-auto">
+            取消
+          </Button>
+          <Button
+            type="submit"
+            form="model-form-modal"
+            disabled={isLoading || (!isWorkersAi && !providerId)}
+            className="w-full sm:w-auto"
+          >
+            {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+            {editing ? '保存修改' : '添加模型'}
+          </Button>
+        </>
+      }
+    >
+      <form id="model-form-modal" onSubmit={handleSubmit} className="space-y-5">
           <div className="space-y-3">
             <h3 className="font-medium text-sm sm:text-base">基本信息</h3>
 
@@ -542,22 +553,7 @@ export function ModelFormModal({
               密钥由供应商连接统一管理
             </div>
           )}
-
-          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-4 border-t">
-            <Button type="button" variant="outline" onClick={onClose} className="w-full sm:w-auto">
-              取消
-            </Button>
-            <Button
-              type="submit"
-              disabled={isLoading || (!isWorkersAi && !providerId)}
-              className="w-full sm:w-auto"
-            >
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-              {editing ? '保存修改' : '添加模型'}
-            </Button>
-          </div>
         </form>
-      </div>
-    </div>
+    </AppDialog>
   );
 }

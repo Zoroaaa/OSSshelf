@@ -4,9 +4,10 @@
  */
 
 import { useState, useEffect } from 'react';
-import { Sparkles, Check, Loader2 } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 import { aiApi, batchApi } from '@/services/api';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 
 interface SmartRenameDialogProps {
   open: boolean;
@@ -68,14 +69,24 @@ export function SmartRenameDialog({ open, onClose, fileId, currentName, onRename
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-background border rounded-lg shadow-lg w-full max-w-md mx-4 p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-primary" />
-          <h2 className="text-lg font-semibold">智能重命名</h2>
-        </div>
-
+    <AppDialog
+      open
+      onClose={onClose}
+      title="智能重命名"
+      widthClass="max-w-md"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            取消
+          </Button>
+          <Button onClick={handleRename} disabled={!selectedName || isRenaming || isLoading}>
+            {isRenaming ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+            确认重命名
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
         <div className="text-sm text-muted-foreground">当前名称：{currentName}</div>
 
         {isLoading ? (
@@ -118,16 +129,7 @@ export function SmartRenameDialog({ open, onClose, fileId, currentName, onRename
           </div>
         )}
 
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={onClose}>
-            取消
-          </Button>
-          <Button onClick={handleRename} disabled={!selectedName || isRenaming || isLoading}>
-            {isRenaming ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-            确认重命名
-          </Button>
-        </div>
       </div>
-    </div>
+    </AppDialog>
   );
 }

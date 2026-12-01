@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { getErrorMessage } from '@/utils';
 import { versionsApi, type VersionInfo } from '@/services/api';
@@ -164,24 +165,24 @@ export function VersionHistory({ fileId, fileName, mimeType, onClose, onVersionR
   };
 
   return (
-    <div className="fixed inset-0 z-popover flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label="版本历史">
-      <div className="bg-card border rounded-lg w-full max-w-2xl max-h-[80vh] shadow-xl flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b">
-          <div className="flex items-center gap-3">
-            <FileIcon mimeType={mimeType} size="md" />
-            <div>
-              <h2 className="text-lg font-semibold">{fileName}</h2>
-              <p className="text-sm text-muted-foreground">版本历史</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => setShowSettings(!showSettings)}>
-              设置
-            </Button>
-            <Button variant="ghost" size="sm" onClick={onClose}>
-              ✕
-            </Button>
-          </div>
+    <AppDialog
+      open
+      onClose={onClose}
+      title={fileName}
+      description="版本历史"
+      widthClass="max-w-2xl"
+      dismissible={false}
+      footer={
+        <div className="w-full text-sm text-muted-foreground">
+          共 {versions.length} 个版本 · 最多保留 {maxVersions} 个版本 · 保留 {versionRetentionDays} 天
+        </div>
+      }
+    >
+        <div className="mb-3 flex items-center justify-between">
+          <FileIcon mimeType={mimeType} size="md" />
+          <Button variant="outline" size="sm" onClick={() => setShowSettings(!showSettings)}>
+            设置
+          </Button>
         </div>
 
         {showSettings && (
@@ -310,11 +311,6 @@ export function VersionHistory({ fileId, fileName, mimeType, onClose, onVersionR
             </div>
           )}
         </div>
-
-        <div className="p-4 border-t text-sm text-muted-foreground">
-          共 {versions.length} 个版本 · 最多保留 {maxVersions} 个版本 · 保留 {versionRetentionDays} 天
-        </div>
-      </div>
-    </div>
+    </AppDialog>
   );
 }

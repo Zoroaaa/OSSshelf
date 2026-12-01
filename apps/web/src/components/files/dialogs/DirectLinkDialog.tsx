@@ -9,10 +9,10 @@
  */
 
 import { useState, useEffect } from 'react';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import {
-  Link,
   Copy,
   Trash2,
   RefreshCw,
@@ -173,13 +173,8 @@ export function DirectLinkDialog({ fileId, fileName, onClose }: DirectLinkDialog
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="bg-card border rounded-xl p-6 w-full max-w-md shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 mb-4">
-          <Link className="h-4 w-4 text-primary" />
-          <h2 className="text-lg font-semibold">文件直链</h2>
-        </div>
-
+    <AppDialog open onClose={onClose} title="文件直链" widthClass="max-w-md">
+      <div className="space-y-4">
         <p className="text-sm text-muted-foreground mb-4 break-all">
           文件：<span className="font-medium text-foreground">{decodeFileName(fileName)}</span>
         </p>
@@ -420,6 +415,6 @@ export function DirectLinkDialog({ fileId, fileName, onClose }: DirectLinkDialog
           </div>
         )}
       </div>
-    </div>
+    </AppDialog>
   );
 }

@@ -1,13 +1,39 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import './index.css';
 // 代码高亮主题：rehype-highlight 输出 hljs class，需配套样式才会生效
 import 'highlight.js/styles/github-dark.css';
+import { toast } from './components/ui/useToast';
+import { flushOfflineUploads } from './services/offlineUploadQueue';
+
+// 后台 refetch 失败原本完全静默；这里补一次提示，但按 queryKey 限频，避免整页查询同时失败时刷屏。
+// 首次加载失败（没有缓存数据）交给页面错误态处理，不重复弹窗；401 由 api-client 统一登出。
+const REFETCH_ERROR_THROTTLE_MS = 10_000;
+const lastRefetchErrorAt = new Map<string, number>();
+
+const queryCache = new QueryCache({
+  onError: (error, query) => {
+    if (query.state.data === undefined) return;
+    if ((error as { response?: { status?: number } })?.response?.status === 401) return;
+
+    const key = JSON.stringify(query.queryKey);
+    const now = Date.now();
+    if (now - (lastRefetchErrorAt.get(key) ?? 0) < REFETCH_ERROR_THROTTLE_MS) return;
+    lastRefetchErrorAt.set(key, now);
+
+    toast({
+      title: '数据刷新失败',
+      description: '当前显示的是缓存内容，请检查网络后重试',
+      variant: 'destructive',
+    });
+  },
+});
 
 const queryClient = new QueryClient({
+  queryCache,
   defaultOptions: {
     queries: {
       staleTime: 1000 * 60 * 5,
@@ -15,6 +41,27 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// 离线队列：启动与网络恢复时自动重放，成功后刷新文件列表
+let flushingOffline = false;
+async function flushOfflineUploadsOnce() {
+  if (flushingOffline || !navigator.onLine) return;
+  flushingOffline = true;
+  try {
+    const { uploaded } = await flushOfflineUploads();
+    if (uploaded > 0) {
+      queryClient.invalidateQueries({ queryKey: ['files'] });
+      queryClient.invalidateQueries({ queryKey: ['stats'] });
+      toast({ title: `已自动上传 ${uploaded} 个离线文件` });
+    }
+  } catch {
+    // IndexedDB/网络异常：保留队列，等待下次 online 事件
+  } finally {
+    flushingOffline = false;
+  }
+}
+window.addEventListener('online', () => void flushOfflineUploadsOnce());
+if (navigator.onLine) void flushOfflineUploadsOnce();
 
 const savedTheme = localStorage.getItem('ossshelf-theme');
 if (savedTheme) {

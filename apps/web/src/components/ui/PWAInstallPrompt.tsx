@@ -153,7 +153,7 @@ export function PWAPrompt() {
       <PWAInstallPrompt />
 
       {showOfflineBanner && (
-        <div className="fixed top-0 left-0 right-0 z-50 bg-amber-500 text-amber-950 px-4 py-2 text-center text-sm font-medium safe-top">
+        <div className="fixed top-0 left-0 right-0 z-overlay bg-amber-500 text-amber-950 px-4 py-2 text-center text-sm font-medium safe-top">
           {isOffline ? '网络已断开，部分功能可能不可用' : '网络已恢复'}
         </div>
       )}

@@ -6,6 +6,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/useToast';
 import { confirmAction } from '@/components/ui/useConfirm';
@@ -174,16 +175,6 @@ const TeamMemberDialog: React.FC<TeamMemberDialogProps> = ({ teamId, teamName, o
 
   const isOwner = teamData?.isOwner ?? false;
 
-  if (isLoading) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-        <div className="bg-card rounded-lg shadow-lg p-8">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </div>
-    );
-  }
-
   const roleOptions: { value: MemberRole; label: string; icon: React.ReactNode }[] = [
     { value: 'member', label: '普通成员', icon: <User className="h-3.5 w-3.5" /> },
     { value: 'admin', label: '管理员', icon: <Shield className="h-3.5 w-3.5" /> },
@@ -191,21 +182,26 @@ const TeamMemberDialog: React.FC<TeamMemberDialogProps> = ({ teamId, teamName, o
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-lg mx-4 max-h-[80vh] flex flex-col">
-        {/* 头部 */}
-        <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-          <div>
-            <h2 className="text-lg font-semibold">{teamName}</h2>
-            <p className="text-sm text-muted-foreground">管理团队成员</p>
-          </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
+    <AppDialog
+      open
+      onClose={onClose}
+      title={teamName}
+      description="管理团队成员"
+      widthClass="max-w-lg"
+      footer={
+        <Button variant="outline" className="w-full" onClick={onClose}>
+          关闭
+        </Button>
+      }
+    >
+      {isLoading ? (
+        <div className="flex items-center justify-center py-8">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
-
-        {/* 添加成员区域 */}
-        <div className="p-4 border-b flex-shrink-0">
+      ) : (
+        <>
+          {/* 添加成员区域 */}
+          <div className="pb-4 border-b">
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm font-medium">成员列表</span>
             {isOwner && (
@@ -304,7 +300,7 @@ const TeamMemberDialog: React.FC<TeamMemberDialogProps> = ({ teamId, teamName, o
         </div>
 
         {/* 成员列表 */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="pt-4">
           {!members || members.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground text-sm">暂无成员</div>
           ) : (
@@ -325,14 +321,9 @@ const TeamMemberDialog: React.FC<TeamMemberDialogProps> = ({ teamId, teamName, o
           )}
         </div>
 
-        {/* 底部按钮 */}
-        <div className="p-4 border-t flex-shrink-0">
-          <Button variant="outline" className="w-full" onClick={onClose}>
-            关闭
-          </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </AppDialog>
   );
 };
 

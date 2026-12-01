@@ -15,6 +15,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { AppDialog } from '../ui/AppDialog';
 import { Button } from '../ui/Button';
 import { useToast } from '../ui/useToast';
 import { ErrorState } from '../ui/AsyncState';
@@ -289,42 +290,38 @@ const FileEditor: React.FC<FileEditorProps> = ({ fileId, fileName, mimeType, onC
         </div>
       </div>
 
-      {showSaveDialog && (
-        <div
-          className="fixed inset-0 bg-black/30 z-popover flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="save-dialog-title"
-        >
-          <div className="bg-card rounded-lg shadow-overlay w-full max-w-md p-4">
-            <h4 id="save-dialog-title" className="font-medium mb-3">
-              保存更改
-            </h4>
-            <div className="mb-4">
-              <label htmlFor="save-change-summary" className="block text-sm font-medium mb-1">
-                变更说明（可选）
-              </label>
-              <input
-                id="save-change-summary"
-                type="text"
-                value={changeSummary}
-                onChange={(e) => setChangeSummary(e.target.value)}
-                className="w-full px-3 py-2 border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-ring bg-background"
-                placeholder="例如：修复拼写错误"
-                maxLength={500}
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setShowSaveDialog(false)}>
-                取消
-              </Button>
-              <Button onClick={handleSave} disabled={isSaving}>
-                {isSaving ? '保存中...' : '保存'}
-              </Button>
-            </div>
-          </div>
+      <AppDialog
+        open={showSaveDialog}
+        onClose={() => setShowSaveDialog(false)}
+        title="保存更改"
+        widthClass="max-w-md"
+        dismissible={false}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setShowSaveDialog(false)}>
+              取消
+            </Button>
+            <Button onClick={handleSave} disabled={isSaving}>
+              {isSaving ? '保存中...' : '保存'}
+            </Button>
+          </>
+        }
+      >
+        <div>
+          <label htmlFor="save-change-summary" className="block text-sm font-medium mb-1">
+            变更说明（可选）
+          </label>
+          <input
+            id="save-change-summary"
+            type="text"
+            value={changeSummary}
+            onChange={(e) => setChangeSummary(e.target.value)}
+            className="w-full px-3 py-2 border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-ring bg-background"
+            placeholder="例如：修复拼写错误"
+            maxLength={500}
+          />
         </div>
-      )}
+      </AppDialog>
     </div>
   );
 };

@@ -5,6 +5,7 @@
 
 import React, { useState } from 'react';
 import { Button } from '../ui/Button';
+import { AppDialog } from '../ui/AppDialog';
 import { useToast } from '../ui/useToast';
 import { apiKeysApi } from '@/services/api';
 
@@ -77,14 +78,23 @@ const ApiKeyCreateDialog: React.FC<ApiKeyCreateDialogProps> = ({ onClose, onCrea
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full max-w-md">
-        <form onSubmit={handleSubmit}>
-          <div className="p-4 border-b border-gray-200 dark:border-gray-700">
-            <h3 className="text-lg font-semibold">创建 API Key</h3>
-          </div>
-
-          <div className="p-4 space-y-4">
+    <AppDialog
+      open
+      onClose={onClose}
+      title="创建 API Key"
+      widthClass="max-w-md"
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose}>
+            取消
+          </Button>
+          <Button type="submit" form="api-key-create-form" disabled={isCreating || selectedScopes.length === 0}>
+            {isCreating ? '创建中...' : '创建'}
+          </Button>
+        </>
+      }
+    >
+      <form id="api-key-create-form" onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-sm font-medium mb-1">名称</label>
               <input
@@ -134,19 +144,8 @@ const ApiKeyCreateDialog: React.FC<ApiKeyCreateDialogProps> = ({ onClose, onCrea
                 <option value="365">1 年后过期</option>
               </select>
             </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 p-4 border-t border-gray-200 dark:border-gray-700">
-            <Button type="button" variant="outline" onClick={onClose}>
-              取消
-            </Button>
-            <Button type="submit" disabled={isCreating || selectedScopes.length === 0}>
-              {isCreating ? '创建中...' : '创建'}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </AppDialog>
   );
 };
 

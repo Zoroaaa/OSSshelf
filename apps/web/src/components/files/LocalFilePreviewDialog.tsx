@@ -113,7 +113,7 @@ export function LocalFilePreviewDialog({ files, index, onIndexChange, onClose }:
   const language = getLanguageFromExtension(file.name);
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/90 backdrop-blur-sm">
+    <div className="fixed inset-0 z-overlay flex flex-col bg-black/90 backdrop-blur-sm">
       <div className="flex items-center gap-3 px-4 py-3 text-white">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{file.name}</p>

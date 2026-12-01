@@ -84,7 +84,7 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 ### 3.5 SQL 迁移是唯一事实源
 
 表结构看 `migrations/*.sql`，`schema.ts` 只做类型推导。禁止用 `drizzle-kit generate` 覆盖 migrations。
-编号只增不改，当前最大 123，下一个 124。远程迁移由 CI 执行，agent 只写文件与本地验证。
+编号只增不改，当前最大 128，下一个 129。远程迁移由 CI 执行，agent 只写文件与本地验证。
 
 ### 3.6 shared 必须先构建
 
@@ -134,7 +134,7 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 
 ## 7. 数据库迁移
 
-1. 新建 `apps/api/migrations/<下一个编号>_<snake_case>.sql`（`010` / `020` / … / `110` 为模块块，块内递增；写文件前 `ls apps/api/migrations` 确认当前最大编号，当前下一个是 **124**）。
+1. 新建 `apps/api/migrations/<下一个编号>_<snake_case>.sql`（`010` / `020` / … / `110` 为模块块，块内递增；写文件前 `ls apps/api/migrations` 确认当前最大编号，当前下一个是 **129**）。
 2. 同步修改 `src/db/schema.ts`。
 3. `pnpm db:migrate:local` 验证。
 4. 新表或新关系更新 `docs/architecture.md` 数据模型。
@@ -175,7 +175,7 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 - 测试失败先找根因；不允许删、跳、弱化测试或改断言。
 - 没验证的（真实桶、模型 key、线上 D1）在汇报里写「未验证 + 原因」。
 - web 测试栈已固定为 vitest + jsdom + @testing-library/react（`vitest.config.ts` 用 mergeConfig 复用 vite 的 alias）；不要引入 jest 等第二套框架。`dialogStack` 是模块单例，跨用例共享，测试需固定 id 并 afterEach 清理。
-- lint 基线不通过（`--max-warnings 0` + 历史 `any` / 非空断言）。不要批量修绿或加 disable，只保证改动文件不新增问题。
+- lint 门禁只硬拦 error 与「基线未登记的新文件问题」；存量 `any` / 非空断言等 warning 不阻断（规则见 `scripts/lint-baseline.mjs`）。新文件必须零问题，不要批量修绿或加 disable。
 - UI 验证用 Chrome headless，每次换新的 `--user-data-dir`，否则 Service Worker 会返回旧模块。
 
 ## 10. Git 与禁区

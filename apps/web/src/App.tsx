@@ -14,6 +14,7 @@ import { useAuthStore } from './stores/auth';
 import MainLayout from './components/layouts/MainLayout';
 import AuthLayout from './components/layouts/AuthLayout';
 import { GlobalConfirmDialog } from './components/ui/GlobalConfirmDialog';
+import { Toaster } from './components/ui/Toaster';
 import {
   LazyLogin,
   LazyRegister,
@@ -425,6 +426,9 @@ function App() {
           }
         />
       </Routes>
+      {/* Toaster 必须挂在路由树之外：/ai-chat、/verify-email、/invite 等独立路由
+          不经过 MainLayout/AuthLayout，挂在布局里会让这些页面的 toast 静默丢失 */}
+      <Toaster />
       <GlobalConfirmDialog />
     </>
   );

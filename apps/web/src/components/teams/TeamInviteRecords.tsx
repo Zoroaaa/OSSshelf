@@ -11,10 +11,11 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { useToast } from '@/components/ui/useToast';
 import { confirmAction } from '@/components/ui/useConfirm';
 import api from '@/services/api-client';
-import { Loader2, X, Clock, CheckCircle2, XCircle, Ban, Filter, Mail, User, Calendar, Shield } from 'lucide-react';
+import { Loader2, Clock, CheckCircle2, XCircle, Ban, Filter, Mail, User, Calendar, Shield } from 'lucide-react';
 import { cn } from '@/utils';
 
 interface TeamInviteRecordsProps {
@@ -113,21 +114,38 @@ const TeamInviteRecords: React.FC<TeamInviteRecordsProps> = ({ teamId, teamName,
   const canManageInvites = userRole === 'admin' || userRole === 'owner';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-3xl mx-4 max-h-[85vh] flex flex-col">
-        {/* 头部 */}
-        <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-          <div>
-            <h2 className="text-lg font-semibold">邀请记录</h2>
-            <p className="text-sm text-muted-foreground">{teamName} · 管理和追踪邀请</p>
+    <AppDialog
+      open
+      onClose={onClose}
+      title="邀请记录"
+      description={`${teamName} · 管理和追踪邀请`}
+      widthClass="max-w-3xl"
+      footer={
+        <div className="flex w-full items-center justify-between">
+          <div className="text-xs text-muted-foreground">
+            {invites && invites.length > 0 && (
+              <span>
+                共 {invites.length} 条记录
+                {' · '}
+                待处理: {invites.filter((i) => i.status === 'pending').length} | 已接受:{' '}
+                {invites.filter((i) => i.status === 'accepted').length}
+              </span>
+            )}
           </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => refetch()}>
+              <Loader2 className={cn('h-3.5 w-3.5 mr-1', isLoading && 'animate-spin')} />
+              刷新
+            </Button>
+            <Button variant="outline" size="sm" onClick={onClose}>
+              关闭
+            </Button>
+          </div>
         </div>
-
-        {/* 状态筛选栏 */}
-        <div className="px-4 py-3 border-b flex-shrink-0">
+      }
+    >
+      {/* 状态筛选栏 */}
+      <div className="pb-3 border-b">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-medium text-muted-foreground flex items-center gap-1">
               <Filter className="h-3.5 w-3.5" /> 筛选:
@@ -155,7 +173,7 @@ const TeamInviteRecords: React.FC<TeamInviteRecordsProps> = ({ teamId, teamName,
         </div>
 
         {/* 邀请记录列表 */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="pt-4">
           {isLoading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -281,30 +299,7 @@ const TeamInviteRecords: React.FC<TeamInviteRecordsProps> = ({ teamId, teamName,
           )}
         </div>
 
-        {/* 底部统计 + 关闭按钮 */}
-        <div className="p-4 border-t flex items-center justify-between flex-shrink-0">
-          <div className="text-xs text-muted-foreground">
-            {invites && invites.length > 0 && (
-              <span>
-                共 {invites.length} 条记录
-                {' · '}
-                待处理: {invites.filter((i) => i.status === 'pending').length} | 已接受:{' '}
-                {invites.filter((i) => i.status === 'accepted').length}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => refetch()}>
-              <Loader2 className={cn('h-3.5 w-3.5 mr-1', isLoading && 'animate-spin')} />
-              刷新
-            </Button>
-            <Button variant="outline" size="sm" onClick={onClose}>
-              关闭
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </AppDialog>
   );
 };
 

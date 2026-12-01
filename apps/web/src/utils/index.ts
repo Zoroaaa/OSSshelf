@@ -54,12 +54,42 @@ export function formatDate(date: string | Date | undefined | null): string {
   });
 }
 
+/**
+ * HTTP 状态码 → 中文动作建议。
+ * 仅在响应没有后端错误体时兜底，避免把 axios/网关英文直接展示给用户。
+ */
+const STATUS_MESSAGES: Record<number, string> = {
+  400: '请求参数有误，请检查后重试',
+  401: '登录已过期，请重新登录',
+  403: '没有权限执行此操作',
+  404: '目标不存在或已被删除',
+  408: '请求超时，请稍后重试',
+  409: '名称或状态冲突，请修改后重试',
+  413: '文件过大，请压缩或分片后重试',
+  429: '操作过于频繁，请稍后重试',
+  500: '服务器开小差了，请稍后重试',
+  502: '服务暂时不可用，请稍后重试',
+  503: '服务暂时不可用，请稍后重试',
+  504: '服务响应超时，请稍后重试',
+};
+
 export function getErrorMessage(error: unknown, fallback = '操作失败'): string {
   const err = error as any;
   const backendMessage = err?.response?.data?.error?.message || err?.response?.data?.message;
   if (backendMessage) return backendMessage;
-  // 后端未返回错误体时（如网关拦截），把状态码转成可读中文，避免暴露英文原始信息
-  if (err?.response?.status === 413) return '文件过大，请压缩或分片后重试';
+
+  const status = err?.response?.status as number | undefined;
+  if (status) {
+    const message = STATUS_MESSAGES[status];
+    if (message) return message;
+    if (status >= 500) return STATUS_MESSAGES[500] ?? '服务器开小差了，请稍后重试';
+  }
+
+  // 超时与断网没有 response，只能按 axios 错误码判定
+  const code = err?.code as string | undefined;
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') return '网络较慢，请求超时，请稍后重试';
+  if (code === 'ERR_NETWORK' || code === 'ERR_CONNECTION_REFUSED') return '网络连接失败，请检查网络后重试';
+
   return err?.message || fallback;
 }
 

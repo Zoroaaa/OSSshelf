@@ -10,10 +10,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { useToast } from '@/components/ui/useToast';
 import { confirmAction } from '@/components/ui/useConfirm';
 import { teamsApi } from '@/services/collab';
-import { filesApi } from '@/services/core';
+import { searchApi } from '@/services/api';
 import api from '@/services/api-client';
 import { Loader2, X, FolderPlus, FolderOpen, Link2Off, Search, Check, ChevronRight, FolderTree } from 'lucide-react';
 import { cn, formatBytes } from '@/utils';
@@ -66,14 +67,17 @@ const TeamResourceMountDialog: React.FC<TeamResourceMountDialogProps> = ({ teamI
     queryKey: ['mount-file-search', searchQuery],
     queryFn: async () => {
       if (!searchQuery.trim()) return [];
-      const res = await filesApi.list({ search: searchQuery.trim(), limit: 20, scope: 'all' });
-      return (res.data?.data ?? []).map((f: any) => ({
-        id: f.id,
-        name: f.name,
-        isFolder: f.isFolder,
-        size: f.size,
-        mimeType: f.mimeType,
-      })) as FileSearchResult[];
+      // 走 /api/search（FTS/语义检索链路），不再用 files 列表的 LIKE 全表扫描
+      const res = await searchApi.query({ query: searchQuery.trim(), limit: 20 });
+      return (res.data.data?.items ?? []).map(
+        (f): FileSearchResult => ({
+          id: f.id,
+          name: f.name,
+          isFolder: f.isFolder,
+          size: f.size,
+          mimeType: f.mimeType,
+        })
+      );
     },
     enabled: showMountForm && searchQuery.trim().length > 0,
   });
@@ -159,32 +163,27 @@ const TeamResourceMountDialog: React.FC<TeamResourceMountDialogProps> = ({ teamI
     if (ok) unmountMutation.mutate(resourceId);
   };
 
-  if (isLoading) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-        <div className="bg-card rounded-lg shadow-lg p-8">
+  return (
+    <AppDialog
+      open
+      onClose={onClose}
+      title={teamName}
+      description="管理团队资源"
+      widthClass="max-w-lg"
+      footer={
+        <Button variant="outline" className="w-full" onClick={onClose}>
+          关闭
+        </Button>
+      }
+    >
+      {isLoading ? (
+        <div className="flex items-center justify-center py-8">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-card rounded-lg shadow-lg w-full max-w-lg mx-4 max-h-[80vh] flex flex-col">
-        {/* 头部 */}
-        <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-          <div>
-            <h2 className="text-lg font-semibold">{teamName}</h2>
-            <p className="text-sm text-muted-foreground">管理团队资源</p>
-          </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* 操作栏 */}
-        <div className="p-4 border-b flex-shrink-0">
+      ) : (
+        <>
+          {/* 操作栏 */}
+          <div className="pb-4 border-b">
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm font-medium">已挂载资源</span>
             <Button size="sm" onClick={() => setShowMountForm(!showMountForm)}>
@@ -337,7 +336,7 @@ const TeamResourceMountDialog: React.FC<TeamResourceMountDialogProps> = ({ teamI
         </div>
 
         {/* 资源列表 */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="pt-4">
           {!resources || resources.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground text-sm">
               <FolderOpen className="h-8 w-8 mx-auto mb-2 opacity-50" />
@@ -380,14 +379,9 @@ const TeamResourceMountDialog: React.FC<TeamResourceMountDialogProps> = ({ teamI
           )}
         </div>
 
-        {/* 底部按钮 */}
-        <div className="p-4 border-t flex-shrink-0">
-          <Button variant="outline" className="w-full" onClick={onClose}>
-            关闭
-          </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </AppDialog>
   );
 };
 

@@ -168,7 +168,7 @@ const NotePanel: React.FC<NotePanelProps> = ({ fileId, isOpen, onClose }) => {
 
   return (
     // E-30：窄屏占满视口宽度，≥sm 恢复固定侧栏宽度
-    <div className="fixed inset-y-0 right-0 w-full max-w-full bg-white dark:bg-gray-900 shadow-xl z-50 flex flex-col border-l border-gray-200 dark:border-gray-700 sm:w-96">
+    <div className="fixed inset-y-0 right-0 w-full max-w-full bg-white dark:bg-gray-900 shadow-xl z-overlay flex flex-col border-l border-gray-200 dark:border-gray-700 sm:w-96">
       <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
         <h2 className="text-lg font-semibold">笔记</h2>
         <div className="flex items-center gap-2">

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarize, compare } from './lint-baseline-lib.mjs';
+import { summarize, compare, baselineFiles, findNewFileIssues } from './lint-baseline-lib.mjs';
 
 const R = '/repo';
 const res = (file, msgs) => ({ filePath: `${R}/${file}`, messages: msgs });
@@ -34,4 +34,22 @@ test('compare：问题全部消失时视为改进而非回归', () => {
   const { regressions, improvements } = compare({}, { 'a.ts::x': 2 });
   assert.equal(regressions.length, 0);
   assert.equal(improvements.length, 1);
+});
+
+test('baselineFiles：从 文件::规则 的 key 中还原文件集合', () => {
+  assert.deepEqual([...baselineFiles({ 'a.ts::x': 1, 'a.ts::y': 2, 'b/c.tsx::z': 1 })].sort(), [
+    'a.ts',
+    'b/c.tsx',
+  ]);
+});
+
+test('summarize：返回全部已扫描文件（含零问题文件）', () => {
+  const { files } = summarize([res('a.ts', []), res('b.ts', [w('x')])], R);
+  assert.deepEqual([...files].sort(), ['a.ts', 'b.ts']);
+});
+
+test('findNewFileIssues：只报告基线未登记的文件，存量文件数量增长不算', () => {
+  const known = new Set(['a.ts']);
+  const issues = findNewFileIssues({ 'a.ts::x': 5, 'b.ts::y': 1 }, known);
+  assert.deepEqual(issues, [{ key: 'b.ts::y', actual: 1 }]);
 });

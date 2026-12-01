@@ -344,7 +344,7 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
     <div
       ref={overlayRef}
       className={cn(
-        'fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm',
+        'fixed inset-0 z-overlay flex items-center justify-center bg-black/80 backdrop-blur-sm',
         windowSize === 'fullscreen' ? 'p-0' : 'p-4'
       )}
       onClick={(e) => e.target === overlayRef.current && onClose()}
@@ -646,7 +646,7 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
       {/* 底部操作栏 - 移动端全屏时可隐藏（Phase 3） */}
       <div
         className={cn(
-          'lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-card border-t safe-bottom transition-transform duration-300',
+          'lg:hidden fixed bottom-0 left-0 right-0 z-overlay bg-card border-t safe-bottom transition-transform duration-300',
           isMobileFullscreen && !showMobileBar && 'translate-y-full'
         )}
       >

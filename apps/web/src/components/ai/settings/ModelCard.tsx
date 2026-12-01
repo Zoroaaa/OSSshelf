@@ -28,7 +28,7 @@ import {
   MoreVertical,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AiModel } from '@/services/api';
 
 interface ModelCardProps {
@@ -111,6 +111,19 @@ export function ModelCard({
 }: ModelCardProps) {
   const currentTestResult = testResult?.modelId === model.id ? testResult : null;
   const [showMenu, setShowMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // 卡片菜单用点击外部关闭替代全屏透明遮罩，避免额外的手写浮层
+  useEffect(() => {
+    if (!showMenu) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setShowMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [showMenu]);
 
   return (
     <div
@@ -165,7 +178,7 @@ export function ModelCard({
             </p>
           </div>
 
-          <div className="relative flex-shrink-0">
+          <div ref={menuRef} className="relative flex-shrink-0">
             <button
               onClick={() => setShowMenu(!showMenu)}
               className="h-8 w-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
@@ -174,9 +187,7 @@ export function ModelCard({
             </button>
 
             {showMenu && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setShowMenu(false)} />
-                <div className="absolute right-0 top-full mt-1 z-20 w-36 bg-popover border rounded-lg shadow-lg py-1">
+              <div className="absolute right-0 top-full mt-1 z-20 w-36 bg-popover border rounded-lg shadow-lg py-1">
                   <button
                     onClick={() => {
                       onEdit();
@@ -199,8 +210,7 @@ export function ModelCard({
                       删除
                     </button>
                   )}
-                </div>
-              </>
+              </div>
             )}
           </div>
         </div>

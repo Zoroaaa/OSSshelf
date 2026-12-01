@@ -15,11 +15,18 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const ROUTES_DIR = path.dirname(fileURLToPath(import.meta.url));
+const MIDDLEWARE_DIR = path.resolve(ROUTES_DIR, '../middleware');
 
-const files = fs
-  .readdirSync(ROUTES_DIR)
-  .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
-  .map((f) => path.join(ROUTES_DIR, f));
+// T-5：中间件同样可能绕过统一错误契约（历史 auth.ts 有 16 处手写 401），一并纳入扫描。
+const MIDDLEWARE_TARGETS = ['auth.ts', 'aiRateLimit.ts'].map((f) => path.join(MIDDLEWARE_DIR, f));
+
+const files = [
+  ...fs
+    .readdirSync(ROUTES_DIR)
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+    .map((f) => path.join(ROUTES_DIR, f)),
+  ...MIDDLEWARE_TARGETS,
+];
 
 const isCJson = (node: ts.Node): node is ts.CallExpression =>
   ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'json';

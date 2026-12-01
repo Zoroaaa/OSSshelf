@@ -8,9 +8,10 @@
  * - upload：创建上传链接，必须选择具体文件夹
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { filesApi } from '@/services/api';
+import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { AlertCircle, Folder, Home, Loader2, Search, X } from 'lucide-react';
@@ -127,52 +128,32 @@ export function FolderPickerDialog({
     (f) => f.isFolder && !excludeIds.includes(f.id) && (!writableOnly || isWritableFolder(f))
   );
 
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [onCancel]);
-
   const dialogTitle = title ?? config.title;
   const confirmText = confirmLabel ?? config.confirmLabel;
   const canConfirm = !!selected && (config.allowRoot || selected.id !== null) && !isPending;
   const displayPath = selected?.path && selected.path !== '/' ? selected.path : '';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="presentation"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
+    <AppDialog
+      open
+      onClose={onCancel}
+      stackId="folder-picker-dialog"
+      title={dialogTitle}
+      description={config.description}
+      widthClass="max-w-md"
+      footer={
+        <>
+          <Button variant="outline" size="sm" onClick={onCancel}>
+            取消
+          </Button>
+          <Button size="sm" disabled={!canConfirm} onClick={() => canConfirm && selected && onConfirm(selected)}>
+            {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+            {isPending ? config.pendingLabel : confirmText}
+          </Button>
+        </>
+      }
     >
-      <div
-        className="flex max-h-[75vh] w-full max-w-md flex-col rounded-xl border bg-card shadow-2xl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="folder-picker-title"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex flex-shrink-0 items-start justify-between gap-3 border-b px-5 py-4">
-          <div className="min-w-0">
-            <h2 id="folder-picker-title" className="text-base font-semibold">
-              {dialogTitle}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{config.description}</p>
-          </div>
-          <button
-            type="button"
-            aria-label="关闭"
-            className="-mr-1.5 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            onClick={onCancel}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="flex-shrink-0 px-4 pb-2 pt-3">
+        <div className="pb-2">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -195,7 +176,7 @@ export function FolderPickerDialog({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="p-2">
           {searchTerm ? (
             <div className="space-y-0.5">
               {isSearching && (
@@ -255,7 +236,7 @@ export function FolderPickerDialog({
           )}
         </div>
 
-        <div className="flex-shrink-0 border-t bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
+        <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5">
             {selected ? (
               selected.id === null ? (
@@ -275,17 +256,6 @@ export function FolderPickerDialog({
           </div>
           {displayPath && <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{displayPath}</p>}
         </div>
-
-        <div className="flex flex-shrink-0 justify-end gap-2 border-t px-4 py-3">
-          <Button variant="outline" size="sm" onClick={onCancel}>
-            取消
-          </Button>
-          <Button size="sm" disabled={!canConfirm} onClick={() => canConfirm && selected && onConfirm(selected)}>
-            {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-            {isPending ? config.pendingLabel : confirmText}
-          </Button>
-        </div>
-      </div>
-    </div>
+    </AppDialog>
   );
 }

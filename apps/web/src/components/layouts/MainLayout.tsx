@@ -15,7 +15,6 @@ import { useFileStore } from '@/stores/files';
 import { useThemeStore, resolveTheme } from '@/stores/theme';
 import { Button } from '@/components/ui/Button';
 import { StorageBar } from '@/components/files/StorageBar';
-import { Toaster } from '@/components/ui/Toaster';
 import { MobileBottomNav } from '@/components/layouts/MobileBottomNav';
 import { PWAPrompt } from '@/components/ui/PWAInstallPrompt';
 import { SWUpdatePrompt } from '@/components/ui/SWUpdatePrompt';
@@ -151,7 +150,7 @@ export default function MainLayout() {
   return (
     <div className="min-h-screen bg-background">
       {/* 移动端顶部栏 - 精简版 */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 z-50 bg-background/95 backdrop-blur border-b px-3 py-2.5 flex items-center justify-between safe-top">
+      <div className="lg:hidden fixed top-0 left-0 right-0 z-overlay bg-background/95 backdrop-blur border-b px-3 py-2.5 flex items-center justify-between safe-top">
         <div className="flex items-center gap-2">
           {location.pathname.startsWith('/files') && canGoBack() && (
             <Button
@@ -356,7 +355,6 @@ export default function MainLayout() {
       />
 
       <SWUpdatePrompt />
-      <Toaster />
 
       <KeyboardShortcutsDialog isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
