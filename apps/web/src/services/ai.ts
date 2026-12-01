@@ -184,6 +184,95 @@ export interface VectorListResponse {
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 }
 
+/** 可执行 AI 建议 */
+export interface AiSuggestionActionItem {
+  label: string;
+  args: Record<string, unknown>;
+}
+
+export interface AiSuggestionAction {
+  id: string;
+  label: string;
+  toolName: string;
+  items: AiSuggestionActionItem[];
+  destructive: boolean;
+  estimatedAiCalls: number;
+}
+
+export interface AiSuggestion {
+  id: string;
+  category: 'metadata' | 'index' | 'storage' | 'security' | 'trash' | 'notification';
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  description: string;
+  reason: string;
+  count: number;
+  targets: Array<{ id: string; label: string }>;
+  actions: AiSuggestionAction[];
+}
+
+export interface AiSuggestionReport {
+  generatedAt: string;
+  counts: { total: number; warning: number; critical: number };
+  suggestions: AiSuggestion[];
+}
+
+export interface AiSuggestionApplyResult {
+  successCount: number;
+  failCount: number;
+  results: Array<{ toolName: string; label: string; ok: boolean; result: unknown }>;
+}
+
+/** AI 文件整理 */
+export interface OrganizePlanItem {
+  fileId: string;
+  fileName: string;
+  mimeType: string | null;
+  fromParentId: string | null;
+  targetFolderName: string;
+  reason: string;
+  confidence: 'high' | 'medium';
+  conflict: boolean;
+}
+
+export interface OrganizePreviewResult {
+  batchId: string;
+  strategy: 'mixed' | 'by_type' | 'by_time';
+  scopeFolderId: string | null;
+  status: 'preview';
+  scannedCount: number;
+  plannedCount: number;
+  skippedCount: number;
+  targetFolders: Array<{ name: string; count: number }>;
+  items: OrganizePlanItem[];
+}
+
+export interface OrganizeApplyResult {
+  batchId: string;
+  successCount: number;
+  failCount: number;
+  createdFolders: number;
+  failures: Array<{ fileId: string; fileName: string; error: string }>;
+}
+
+export interface OrganizeRevertResult {
+  batchId: string;
+  successCount: number;
+  failCount: number;
+  failures: Array<{ fileId: string; error: string }>;
+}
+
+export interface OrganizeBatchSummary {
+  id: string;
+  strategy: string;
+  scopeFolderId: string | null;
+  status: 'preview' | 'applied' | 'reverted' | 'failed';
+  plannedCount: number;
+  createdAt: string;
+  appliedAt: string | null;
+  revertedAt: string | null;
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // 类型定义 — AI 配置相关（模型/提供商/系统配置）
 // ══════════════════════════════════════════════════════════════════════════════
@@ -712,6 +801,38 @@ export const aiApi = {
         return null;
       }
     },
+  },
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // suggestions — 可执行 AI 建议
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  suggestions: {
+    list: () => api.get<ApiResponse<AiSuggestionReport>>('/api/ai/suggestions'),
+    apply: (data: { toolName: string; items: Array<Record<string, unknown>>; confirm?: boolean }) =>
+      api.post<ApiResponse<AiSuggestionApplyResult>>('/api/ai/suggestions/apply', data, {
+        timeout: AI_LONG_REQUEST_TIMEOUT_MS,
+      }),
+  },
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // organize — AI 文件整理（预览 / 执行 / 撤销）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  organize: {
+    preview: (data: { scopeFolderId?: string | null; strategy?: 'mixed' | 'by_type' | 'by_time'; maxFiles?: number }) =>
+      api.post<ApiResponse<OrganizePreviewResult>>('/api/ai/organize/preview', data, {
+        timeout: AI_LONG_REQUEST_TIMEOUT_MS,
+      }),
+    apply: (data: { batchId: string; selectedFileIds?: string[] }) =>
+      api.post<ApiResponse<OrganizeApplyResult>>('/api/ai/organize/apply', data, {
+        timeout: AI_LONG_REQUEST_TIMEOUT_MS,
+      }),
+    revert: (batchId: string) =>
+      api.post<ApiResponse<OrganizeRevertResult>>('/api/ai/organize/revert', { batchId }, {
+        timeout: AI_LONG_REQUEST_TIMEOUT_MS,
+      }),
+    batches: () => api.get<ApiResponse<OrganizeBatchSummary[]>>('/api/ai/organize/batches'),
   },
 
   // ═══════════════════════════════════════════════════════════════════════════

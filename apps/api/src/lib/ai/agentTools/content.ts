@@ -535,6 +535,9 @@ export class ContentTools {
       buildFileTextForVector(env, fileIdB),
     ]);
 
+    // 真正做内容层对比：行级相似度 + 新增/缺失行样例，而不是只比元数据
+    const contentComparison = compareTextContent(textA || '', textB || '');
+
     return {
       fileA: {
         id: fileA.id,
@@ -559,6 +562,11 @@ export class ContentTools {
       isSameHash: fileA.hash && fileB.hash && fileA.hash === fileB.hash,
       sizeDiff: fileA.size - fileB.size,
       sizeDiffFormatted: formatBytes(Math.abs(fileA.size - fileB.size)),
+      contentComparison,
+      _next_actions:
+        contentComparison.similarity < 0.6
+          ? ['两个文件内容差异较大，如需查看差异可分别调用 read_file_text']
+          : ['内容基本一致，可考虑保留一份并用 batch_delete 清理重复'],
     };
   }
 
@@ -809,6 +817,61 @@ export class ContentTools {
       };
     }
   }
+}
+
+/** 行级内容对比：返回相似度、行数与差异样例 */
+function compareTextContent(textA: string, textB: string) {
+  const linesA = textA.split('\n').map((line) => line.trimEnd()).filter((line) => line.length > 0);
+  const linesB = textB.split('\n').map((line) => line.trimEnd()).filter((line) => line.length > 0);
+
+  if (linesA.length === 0 && linesB.length === 0) {
+    return {
+      available: false,
+      reason: '两个文件都没有可解析的文本内容',
+      lineCountA: 0,
+      lineCountB: 0,
+      addedLines: 0,
+      removedLines: 0,
+      similarity: 0,
+      addedSamples: [] as string[],
+      removedSamples: [] as string[],
+    };
+  }
+
+  const countLines = (lines: string[]) => {
+    const map = new Map<string, number>();
+    for (const line of lines) map.set(line, (map.get(line) ?? 0) + 1);
+    return map;
+  };
+  const mapA = countLines(linesA);
+  const mapB = countLines(linesB);
+
+  let common = 0;
+  for (const [line, count] of mapA) {
+    common += Math.min(count, mapB.get(line) ?? 0);
+  }
+
+  const removedSamples: string[] = [];
+  for (const [line, count] of mapA) {
+    const diff = count - (mapB.get(line) ?? 0);
+    if (diff > 0 && removedSamples.length < 5) removedSamples.push(line.slice(0, 120));
+  }
+  const addedSamples: string[] = [];
+  for (const [line, count] of mapB) {
+    const diff = count - (mapA.get(line) ?? 0);
+    if (diff > 0 && addedSamples.length < 5) addedSamples.push(line.slice(0, 120));
+  }
+
+  return {
+    available: true,
+    lineCountA: linesA.length,
+    lineCountB: linesB.length,
+    addedLines: Math.max(0, linesB.length - common),
+    removedLines: Math.max(0, linesA.length - common),
+    similarity: Number(((common * 2) / (linesA.length + linesB.length)).toFixed(3)),
+    addedSamples,
+    removedSamples,
+  };
 }
 
 function isTextFile(mimeType: string | null | undefined): boolean {

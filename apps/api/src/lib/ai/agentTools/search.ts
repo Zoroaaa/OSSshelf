@@ -609,7 +609,12 @@ export class SearchTools {
     if (!file) return { error: `文件不存在: ${fileId}` };
 
     try {
-      const vectorResults = await searchFilesHybrid(env, file.name || '', userId, {
+      // 用摘要 + 标签 + 文件名组成语义查询，避免只靠文件名匹配
+      const semanticQuery =
+        [file.aiSummary, file.aiTags, file.name].filter((part) => typeof part === 'string' && part.length > 0).join(' ').slice(0, 500) ||
+        file.name ||
+        '';
+      const vectorResults = await searchFilesHybrid(env, semanticQuery, userId, {
         limit: limit + 1,
         threshold: 0.3,
       });

@@ -8,7 +8,7 @@
  * - 文件类型分布
  */
 
-import { eq, and, isNull, isNotNull, desc, sql, count } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, desc, sql, count, lt } from 'drizzle-orm';
 import { getDb, files, storageBuckets, shares } from '../../../db';
 import type { Env } from '../../../types/env';
 import { logger } from '@osshelf/shared';
@@ -329,31 +329,53 @@ export class StorageTools {
       db
         .select()
         .from(shares)
-        .where(and(eq(shares.userId, userId), sql`${shares.expiresAt} < datetime('now')`))
+        .where(and(eq(shares.userId, userId), isNotNull(shares.expiresAt), lt(shares.expiresAt, new Date().toISOString())))
         .limit(10)
         .all(),
     ]);
 
+    // 不只给文案：每条建议都带可直接执行的工具调用，模型无需再猜下一步
+    const suggestions: Array<Record<string, unknown>> = [];
+    if (duplicates.length > 0) {
+      suggestions.push({
+        type: 'duplicates',
+        message: `发现 ${duplicates.length} 组重复文件`,
+        count: duplicates.length,
+        action: { toolName: 'search_duplicates', args: {} },
+      });
+    }
+    if (largeFiles.length > 0) {
+      suggestions.push({
+        type: 'large_files',
+        message: `发现 ${largeFiles.length} 个超过100MB的大文件`,
+        count: largeFiles.length,
+        action: { toolName: 'get_large_files', args: { limit: 20 } },
+      });
+    }
+    if (expiredShares.length > 0) {
+      suggestions.push({
+        type: 'expired_shares',
+        message: `发现 ${expiredShares.length} 个已过期的分享链接`,
+        count: expiredShares.length,
+        action: {
+          toolName: 'revoke_share',
+          args: { shareId: expiredShares[0].id },
+          note: expiredShares.length > 1 ? '其余过期分享请逐个撤销' : undefined,
+        },
+        shareIds: expiredShares.map((share) => share.id),
+      });
+    }
+
     return {
-      suggestions: [
-        {
-          type: 'duplicates',
-          message: `发现 ${duplicates.length} 组重复文件`,
-          count: duplicates.length,
-          potentialSavings: '可节省空间',
-        },
-        {
-          type: 'large_files',
-          message: `发现 ${largeFiles.length} 个超过100MB的大文件`,
-          count: largeFiles.length,
-        },
-        {
-          type: 'expired_shares',
-          message: `发现 ${expiredShares.length} 个已过期的分享链接`,
-          count: expiredShares.length,
-        },
-      ],
-      _next_actions: ['可使用 search_duplicates 查看重复文件详情', '可使用 get_large_files 查看大文件列表'],
+      suggestions,
+      totalSuggestions: suggestions.length,
+      _next_actions:
+        suggestions.length > 0
+          ? suggestions.map((item) => {
+              const action = item.action as { toolName: string };
+              return `调用 ${action.toolName} 执行「${String(item.type)}」`;
+            })
+          : ['当前没有需要清理的内容'],
     };
   }
 

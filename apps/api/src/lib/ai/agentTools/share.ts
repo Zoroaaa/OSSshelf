@@ -13,7 +13,7 @@
  * - 到期时间设置
  */
 
-import { eq, and, isNull, desc } from 'drizzle-orm';
+import { eq, and, isNull, desc, lt, isNotNull, inArray } from 'drizzle-orm';
 import { getDb, files, shares } from '../../../db';
 import type { Env } from '../../../types/env';
 import { logger } from '@osshelf/shared';
@@ -104,6 +104,25 @@ export const definitions: ToolDefinition[] = [
         { user_query: '撤销这个分享链接', tool_call: { shareId: '<share_id>' } },
         { user_query: '取消文件分享', tool_call: { shareId: '<share_id>' } },
       ],
+    },
+  },
+
+  // 3.1 purge_expired_shares — 清理已过期分享（硬删除，避免建议反复出现）
+  {
+    type: 'function',
+    function: {
+      name: 'purge_expired_shares',
+      description: `【清理过期分享】永久删除所有已过期的分享记录（含已撤销的分享）。
+适用场景："把过期分享都清理掉"、"过期链接太多了"、"清理失效分享"
+⚠️ 只删除已过期记录，不会影响有效分享；删除后不可恢复`,
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: '本次最多清理数量，默认 200' },
+          _confirmed: { type: 'boolean', description: '用户确认' },
+        },
+      },
+      examples: [{ user_query: '清理所有过期分享', tool_call: { _confirmed: true } }],
     },
   },
 
@@ -343,6 +362,32 @@ export class ShareTools {
       message: result.message,
       shareId,
       revokedAt: new Date().toISOString(),
+    };
+  }
+
+  static async executePurgeExpiredShares(env: Env, userId: string, args: Record<string, unknown>) {
+    const limit = Math.min((args.limit as number) || 200, 500);
+    const db = getDb(env.DB);
+    const now = new Date().toISOString();
+
+    const expired = await db
+      .select({ id: shares.id })
+      .from(shares)
+      .where(and(eq(shares.userId, userId), isNotNull(shares.expiresAt), lt(shares.expiresAt, now)))
+      .limit(limit)
+      .all();
+
+    if (expired.length === 0) {
+      return { success: true, deletedCount: 0, message: '没有已过期的分享' };
+    }
+
+    await db.delete(shares).where(inArray(shares.id, expired.map((row) => row.id)));
+
+    return {
+      success: true,
+      deletedCount: expired.length,
+      message: `已清理 ${expired.length} 个过期分享`,
+      _next_actions: expired.length >= limit ? ['仍有剩余过期分享，可再次执行'] : [],
     };
   }
 

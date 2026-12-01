@@ -461,6 +461,108 @@ Workers AI 模型目录。
 
 ---
 
+# 可执行 AI 建议（/api/ai/suggestions）
+
+## GET /suggestions
+
+返回基于真实数据聚合的建议，每条建议的 `actions[]` 都带可执行的 `toolName + items`。
+
+```json
+{
+  "success": true,
+  "data": {
+    "generatedAt": "2026-12-01T00:00:00.000Z",
+    "counts": { "total": 3, "warning": 1, "critical": 0 },
+    "suggestions": [
+      {
+        "id": "duplicate-files",
+        "category": "storage",
+        "severity": "warning",
+        "title": "清理重复文件",
+        "description": "发现 2 组重复文件，删除多余副本可释放约 20.0 MB。",
+        "reason": "按内容 hash 分组后存在多个副本；建议保留每组最新一份。",
+        "count": 2,
+        "targets": [{ "id": "file-1", "label": "报告.pdf" }],
+        "actions": [
+          {
+            "id": "delete-duplicates",
+            "label": "删除 2 个重复副本",
+            "toolName": "batch_delete",
+            "items": [{ "label": "重复副本", "args": { "fileIds": ["file-1"] } }],
+            "destructive": true,
+            "estimatedAiCalls": 0
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## POST /suggestions/apply
+
+```json
+{
+  "toolName": "revoke_share",
+  "items": [{ "shareId": "share-1" }],
+  "confirm": true
+}
+```
+
+- `toolName` 必须在服务端白名单内；
+- `batch_delete / revoke_share / purge_expired_shares / revoke_permission` 等不可恢复动作必须 `confirm: true`；
+- 单次最多 50 项；返回逐项 `ok / result`。
+
+```json
+{
+  "success": true,
+  "data": {
+    "successCount": 1,
+    "failCount": 0,
+    "results": [{ "toolName": "revoke_share", "label": "share-1", "ok": true, "result": {} }]
+  }
+}
+```
+
+---
+
+# AI 文件整理（/api/ai/organize）
+
+策略 D：规则打底 + AI 标签主题候选 + dry-run 预览 + 可撤销。只处理指定文件夹的直接子文件，不重命名文件，单批最多 200。
+
+## POST /organize/preview
+
+```json
+{ "scopeFolderId": "folder-id", "strategy": "mixed", "maxFiles": 200 }
+```
+
+- `strategy`：`mixed`（默认）| `by_type` | `by_time`；
+- 只写批次计划，不移动文件；
+- 返回 `batchId`、`items[]`（含目标文件夹、依据、置信度、同名冲突）、`targetFolders[]`。
+
+## POST /organize/apply
+
+```json
+{ "batchId": "batch-id", "selectedFileIds": ["file-1", "file-2"] }
+```
+
+- 不传 `selectedFileIds` 表示执行全部计划项；
+- 同一批次只能执行一次；逐文件返回失败原因。
+
+## POST /organize/revert
+
+```json
+{ "batchId": "batch-id" }
+```
+
+按 `ai_organize_moves` 记录反向移动；整理时创建的空文件夹会保留。
+
+## GET /organize/batches
+
+返回最近 10 个批次的策略、状态、计划数量与执行/撤销时间。
+
+---
+
 ## 错误响应
 
 ```json

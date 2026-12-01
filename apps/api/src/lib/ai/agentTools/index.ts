@@ -77,8 +77,11 @@ import { definitions as storageDefinitions, StorageTools } from './storage';
 // 系统管理模块 (7个工具)
 import { definitions as systemDefinitions, SystemTools } from './system';
 
-// AI增强模块 (5个工具)
+// AI增强模块 (6个工具)
 import { definitions as aiEnhanceDefinitions, AiEnhanceTools } from './ai-enhance';
+
+// 协作与系统触达模块 (8个工具)
+import { definitions as collabDefinitions, CollabTools } from './collab';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 聚合所有工具定义（发送给 LLM）
@@ -109,8 +112,10 @@ export const TOOL_DEFINITIONS = [
   ...storageDefinitions,
   // ⚙️ 系统管理 (7)
   ...systemDefinitions,
-  // 🤖 AI增强 (5)
+  // 🤖 AI增强 (6)
   ...aiEnhanceDefinitions,
+  // 👥 协作与通知 (8)
+  ...collabDefinitions,
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -202,6 +207,7 @@ const TOOL_EXECUTOR_MAP: Record<string, (env: Env, userId: string, args: Record<
     list_shares: (env, userId, args) => ShareTools.executeListShares(env, userId, args),
     update_share_settings: (env, userId, args) => ShareTools.executeUpdateShare(env, userId, args),
     revoke_share: (env, userId, args) => ShareTools.executeRevokeShare(env, userId, args),
+    purge_expired_shares: (env, userId, args) => ShareTools.executePurgeExpiredShares(env, userId, args),
     get_share_stats: (env, userId, args) => ShareTools.executeGetShareDetails(env, userId, args),
     create_direct_link: (env, userId, args) => ShareTools.executeCreateDirectLink(env, userId, args),
     revoke_direct_link: (env, userId, args) => ShareTools.executeRevokeDirectLink(env, userId, args),
@@ -273,6 +279,18 @@ const TOOL_EXECUTOR_MAP: Record<string, (env: Env, userId: string, args: Record<
     ask_rag_question: (env, userId, args) => AiEnhanceTools.executeAskRagQuestion(env, userId, args),
     smart_rename_suggest: (env, userId, args) => AiEnhanceTools.executeSmartRenameSuggest(env, userId, args),
     smart_organize_suggest: (env, userId, args) => AiEnhanceTools.executeSmartOrganizeSuggest(env, userId, args),
+
+    // ════════════════════════════════════════════════════════════════
+    // 👥 协作与通知 (collab.ts)
+    // ════════════════════════════════════════════════════════════════
+    list_teams: (env, userId, args) => CollabTools.executeListTeams(env, userId, args),
+    get_team_details: (env, userId, args) => CollabTools.executeGetTeamDetails(env, userId, args),
+    list_file_comments: (env, userId, args) => CollabTools.executeListFileComments(env, userId, args),
+    add_file_comment: (env, userId, args) => CollabTools.executeAddFileComment(env, userId, args),
+    resolve_file_comment: (env, userId, args) => CollabTools.executeResolveFileComment(env, userId, args),
+    list_notifications: (env, userId, args) => CollabTools.executeListNotifications(env, userId, args),
+    mark_notifications_read: (env, userId, args) => CollabTools.executeMarkNotificationsRead(env, userId, args),
+    list_trash: (env, userId, args) => CollabTools.executeListTrash(env, userId, args),
   };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -410,6 +428,7 @@ export function getToolsByCategory(): Record<string, string[]> {
       'list_shares',
       'update_share_settings',
       'revoke_share',
+      'purge_expired_shares',
       'get_share_stats',
       'create_direct_link',
       'revoke_direct_link',
@@ -456,6 +475,16 @@ export function getToolsByCategory(): Record<string, string[]> {
       'ask_rag_question',
       'smart_rename_suggest',
       'smart_organize_suggest',
+    ],
+    '👥 协作与通知': [
+      'list_teams',
+      'get_team_details',
+      'list_file_comments',
+      'add_file_comment',
+      'resolve_file_comment',
+      'list_notifications',
+      'mark_notifications_read',
+      'list_trash',
     ],
   };
 

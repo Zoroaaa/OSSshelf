@@ -15,6 +15,7 @@ import { authApi } from '@/services/api';
 import { useAuthStore } from '@/stores/auth';
 import { FileIcon } from '@/components/files/FileIcon';
 import { StorageBar } from '@/components/files/StorageBar';
+import { AiSuggestionPanel } from '@/components/ai/suggestions/AiSuggestionPanel';
 import { formatBytes, formatDate, decodeFileName } from '@/utils';
 import { PROVIDER_META } from '@/services/api';
 import { cn } from '@/utils';
@@ -134,6 +135,8 @@ export default function Dashboard() {
               isString
             />
           </div>
+
+          <AiSuggestionPanel maxItems={4} />
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* ── Recent files ── */}

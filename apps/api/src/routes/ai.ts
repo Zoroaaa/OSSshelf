@@ -42,6 +42,8 @@ import {
   retryFailedTaskItems,
 } from '../lib/ai/aiTaskQueue';
 import { rebuildFtsForUser } from '../lib/ai/retrieval/fts';
+import { buildSuggestions, applySuggestionActions } from '../lib/ai/suggestionService';
+import { previewOrganize, applyOrganize, revertOrganize, listOrganizeBatches } from '../lib/ai/organizeService';
 import { throwAppError } from '../middleware/error';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -66,6 +68,91 @@ const searchSchema = z.object({
   limit: z.number().int().min(1).max(50).default(20),
   threshold: z.number().min(0).max(1).default(0.7),
   mimeType: z.string().optional(),
+});
+
+app.get('/suggestions', async (c) => {
+  const userId = c.get('userId')!;
+  const report = await buildSuggestions(c.env, userId);
+  return c.json({ success: true, data: report });
+});
+
+const suggestionApplySchema = z.object({
+  toolName: z.string().min(1),
+  items: z.array(z.record(z.string(), z.unknown())).min(1).max(50),
+  confirm: z.boolean().optional(),
+});
+
+app.post('/suggestions/apply', aiRateLimit({ estimatedTokens: 0 }), async (c) => {
+  const userId = c.get('userId')!;
+  const body = await c.req.json();
+  const parsed = suggestionApplySchema.safeParse(body);
+  if (!parsed.success) {
+    throwAppError('VALIDATION_ERROR', parsed.error.issues[0].message);
+  }
+
+  try {
+    const result = await applySuggestionActions(c.env, userId, parsed.data.toolName, parsed.data.items, {
+      confirm: parsed.data.confirm === true,
+    });
+    return c.json({ success: true, data: result });
+  } catch (error) {
+    if (error instanceof Error) {
+      throwAppError('VALIDATION_ERROR', error.message);
+    }
+    throw error;
+  }
+});
+
+const organizePreviewSchema = z.object({
+  scopeFolderId: z.string().nullable().optional(),
+  strategy: z.enum(['mixed', 'by_type', 'by_time']).optional(),
+  maxFiles: z.number().int().min(1).max(200).optional(),
+});
+
+app.post('/organize/preview', aiRateLimit({ estimatedTokens: 0 }), async (c) => {
+  const userId = c.get('userId')!;
+  const body = await c.req.json();
+  const parsed = organizePreviewSchema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throwAppError('VALIDATION_ERROR', parsed.error.issues[0].message);
+  }
+  const result = await previewOrganize(c.env, userId, parsed.data);
+  return c.json({ success: true, data: result });
+});
+
+const organizeApplySchema = z.object({
+  batchId: z.string().min(1),
+  selectedFileIds: z.array(z.string()).max(200).optional(),
+});
+
+app.post('/organize/apply', aiRateLimit({ estimatedTokens: 0 }), async (c) => {
+  const userId = c.get('userId')!;
+  const body = await c.req.json();
+  const parsed = organizeApplySchema.safeParse(body);
+  if (!parsed.success) {
+    throwAppError('VALIDATION_ERROR', parsed.error.issues[0].message);
+  }
+  const result = await applyOrganize(c.env, userId, parsed.data);
+  return c.json({ success: true, data: result });
+});
+
+const organizeRevertSchema = z.object({ batchId: z.string().min(1) });
+
+app.post('/organize/revert', aiRateLimit({ estimatedTokens: 0 }), async (c) => {
+  const userId = c.get('userId')!;
+  const body = await c.req.json();
+  const parsed = organizeRevertSchema.safeParse(body);
+  if (!parsed.success) {
+    throwAppError('VALIDATION_ERROR', parsed.error.issues[0].message);
+  }
+  const result = await revertOrganize(c.env, userId, parsed.data.batchId);
+  return c.json({ success: true, data: result });
+});
+
+app.get('/organize/batches', async (c) => {
+  const userId = c.get('userId')!;
+  const batches = await listOrganizeBatches(c.env, userId);
+  return c.json({ success: true, data: batches });
 });
 
 app.get('/status', async (c) => {

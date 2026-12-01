@@ -1578,6 +1578,25 @@ v3.2.0 起工具审批由 AI SDK `needsApproval` 在 Durable Object 内管理，
 
 ---
 
+## 可执行 AI 建议（2026-12-01）
+
+建议不是“提示文案”，而是 `{ category, severity, title, description, targets[], actions[] }` 的结构化对象；每个 action 直接携带 Agent 工具名与参数，由 `/api/ai/suggestions/apply` 走既有 `AgentToolExecutor` 执行，写/破坏性动作必须显式 `confirm`。
+
+- 后端聚合：`apps/api/src/lib/ai/suggestionService.ts`，覆盖元数据缺失、索引缺失、重复/大文件、过期分享、即将到期授权、回收站临期、未读通知。
+- 执行白名单：`APPLY_ALLOWED_TOOLS`；不可恢复动作：`DESTRUCTIVE_APPLY_TOOLS`。
+- 前端面板：`apps/web/src/components/ai/suggestions/AiSuggestionPanel.tsx`，挂在仪表盘，移动端单列、桌面双列。
+
+## AI 文件整理（策略 D，2026-12-01）
+
+- 流程：`preview`（只落计划，不移动）→ 用户勾选 → `apply`（真实移动）→ `revert`（按 moves 反向移动）。
+- 策略：`mixed`（AI 标签主题优先，否则按类型）、`by_type`、`by_time`；不重命名文件；只处理指定文件夹直接子文件；单批 ≤200。
+- 表：`ai_organize_batches`、`ai_organize_moves`（迁移 `129_ai_organize_batches.sql`）。
+- 入口：文件页工具栏「AI 整理」、移动端 FAB 菜单「AI 整理」。
+
+## AI 工具覆盖（2026-12-01）
+
+新增 `apps/api/src/lib/ai/agentTools/collab.ts` 8 个工具（团队 / 评论 / 通知 / 回收站）与 `purge_expired_shares`，工具总数 113。盘点与智能化评估见 [AI 工具盘点](./plans/2026-12-01-ai-tools-audit-and-upgrade.md)。
+
 ## 相关文档
 
 - [API 文档 - AI 部分](./API_AI.md)

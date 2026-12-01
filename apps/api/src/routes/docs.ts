@@ -222,6 +222,12 @@ const routeMetadata: Record<string, RouteMeta> = {
   'get  /admin/email/config': { summary: '查询邮件服务状态', tags: ['Admin'] },
 
   // ── AI ──────────────────────────────────────────────
+  'get  /ai/suggestions': { summary: '获取可执行 AI 建议', tags: ['AI'] },
+  'post /ai/suggestions/apply': { summary: '执行 AI 建议动作（写操作需 confirm）', tags: ['AI'] },
+  'post /ai/organize/preview': { summary: '生成 AI 文件整理预览（不移动文件）', tags: ['AI'] },
+  'post /ai/organize/apply': { summary: '执行 AI 文件整理', tags: ['AI'] },
+  'post /ai/organize/revert': { summary: '撤销一次 AI 文件整理', tags: ['AI'] },
+  'get  /ai/organize/batches': { summary: '最近 AI 整理批次', tags: ['AI'] },
 
   // ── AI Config ──────────────────────────────────────
   'get  /ai-config/models': { summary: '获取模型列表', tags: ['AI'] },

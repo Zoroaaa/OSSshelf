@@ -988,6 +988,45 @@ export const aiIngestAssets = sqliteTable(
 export type AiIngestAsset = typeof aiIngestAssets.$inferSelect;
 
 // ═══════════════════════════════════════════════════════════════════════════
+// AI 文件整理批次（dry-run 计划 + 可撤销的移动记录）
+// plan 存 JSON；moves 逐文件记录源/目标，撤销只按 moves 反向移动，不重算策略
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const aiOrganizeBatches = sqliteTable(
+  'ai_organize_batches',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    strategy: text('strategy').notNull(), // mixed | by_type | by_time
+    scopeFolderId: text('scope_folder_id'),
+    status: text('status').notNull().default('preview'), // preview | applied | reverted | failed
+    plan: text('plan').notNull().default('[]'),
+    createdAt: text('created_at').notNull(),
+    appliedAt: text('applied_at'),
+    revertedAt: text('reverted_at'),
+  },
+  (table) => ({
+    userCreatedIdx: index('idx_ai_organize_batches_user').on(table.userId, table.createdAt),
+  })
+);
+
+export const aiOrganizeMoves = sqliteTable(
+  'ai_organize_moves',
+  {
+    id: text('id').primaryKey(),
+    batchId: text('batch_id').notNull(),
+    userId: text('user_id').notNull(),
+    fileId: text('file_id').notNull(),
+    fromParentId: text('from_parent_id'),
+    toParentId: text('to_parent_id').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => ({
+    batchIdx: index('idx_ai_organize_moves_batch').on(table.batchId),
+  })
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 任务编排内核（PlanRuntime）
 // 事实源在 D1：DO 回收 / 断线 / 审批挂起后按 step 状态续跑
 // ═══════════════════════════════════════════════════════════════════════════

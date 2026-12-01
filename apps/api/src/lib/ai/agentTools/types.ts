@@ -116,6 +116,7 @@ export const WRITE_TOOLS = new Set([
   'create_share_link',
   'update_share_settings',
   'revoke_share',
+  'purge_expired_shares',
   'create_direct_link',
   'revoke_direct_link',
   'create_upload_link_for_folder',
@@ -147,6 +148,10 @@ export const WRITE_TOOLS = new Set([
   // AI 任务（会消耗模型额度或覆盖摘要/标签/索引）
   'trigger_ai_summary',
   'trigger_ai_tags',
+  // 协作与通知：会写评论/通知状态，属于有副作用写操作
+  'add_file_comment',
+  'resolve_file_comment',
+  'mark_notifications_read',
   // 同步生成摘要/标签：会调用模型并覆盖文件元数据，属于有副作用写操作
   'generate_summary',
   'generate_tags',

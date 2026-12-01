@@ -11,8 +11,10 @@
  * 注意：所有数据库操作已提取到 aiEnhanceService.ts 和 fileQueryService.ts，本文件仅负责参数处理和结果组装
  */
 
+import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Env } from '../../../types/env';
 import { logger } from '@osshelf/shared';
+import { getDb, files } from '../../../db';
 import type { ToolDefinition } from './types';
 import {
   getFileBasicInfo,
@@ -22,6 +24,7 @@ import {
   getFilesForVectorIndex,
 } from '../../../lib/aiEnhanceService';
 import { getFileById } from '../../../lib/fileQueryService';
+import { buildOrganizePlan } from '../../../lib/ai/organizeService';
 
 export const definitions: ToolDefinition[] = [
   {
@@ -542,69 +545,120 @@ export class AiEnhanceTools {
   // ── Phase 8: 智能整理建议执行方法 ───────────────────────
   static async executeSmartOrganizeSuggest(env: Env, userId: string, args: Record<string, unknown>) {
     const scope = (args.scope as string) || 'all';
+    const folderId = (args.folderId as string) || null;
     const limit = Math.min((args.limit as number) || 200, 500);
+    const db = getDb(env.DB);
 
-    const fileList = await getFilesForVectorIndex(env, userId, true).then((files) =>
-      files.slice(0, limit).map((f) => ({
-        id: f.id,
-        name: '',
-        mimeType: '',
-        path: '',
-        parentId: '',
-        aiTags: '',
-        aiSummary: '',
-        size: 0,
-        isFolder: false,
-        createdAt: new Date(),
-      }))
-    );
+    if (scope === 'folder' && !folderId) {
+      return { error: 'scope=folder 时必须提供 folderId' };
+    }
 
-    // ── 四维度分析 ───────────────────────────────────────
+    const conditions = [eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, false)];
+    if (scope === 'folder' && folderId) conditions.push(eq(files.parentId, folderId));
+    if (scope === 'untagged') conditions.push(sql`(${files.aiTags} IS NULL OR ${files.aiTags} = '[]')`);
 
-    // 1. 命名问题
+    // 真实字段查询：此前的实现把 name/mimeType/parentId 全写成空串，四个维度恒为空
+    const fileList = await db
+      .select({
+        id: files.id,
+        name: files.name,
+        mimeType: files.mimeType,
+        parentId: files.parentId,
+        aiTags: files.aiTags,
+        aiSummary: files.aiSummary,
+        createdAt: files.createdAt,
+      })
+      .from(files)
+      .where(and(...conditions))
+      .orderBy(desc(files.createdAt))
+      .limit(limit)
+      .all();
+
+    // 1. 命名问题（只给建议，不自动重命名）
     const namingPattern = /^(IMG|DSC|截图|Screenshot|未命名|Untitled|New )/i;
     const numericPattern = /^\d+$/;
     const namingIssues = fileList
-      .filter((f) => !f.isFolder && (namingPattern.test(f.name) || numericPattern.test(f.name.replace(/\..*$/, ''))))
+      .filter((f) => namingPattern.test(f.name) || numericPattern.test(f.name.replace(/\..*$/, '')))
       .slice(0, 20)
       .map((f) => ({
         fileId: f.id,
         currentName: f.name,
         issue: namingPattern.test(f.name) ? '不规范命名' : '纯数字文件名',
+        hint: '可使用 smart_rename_suggest + rename_file 逐个处理',
       }));
 
     // 2. 标签缺失
     const missingTags = fileList
-      .filter((f) => !f.isFolder && (!f.aiTags || f.aiTags === '[]') && f.aiSummary)
+      .filter((f) => (!f.aiTags || f.aiTags === '[]') && f.aiSummary)
       .slice(0, 20)
       .map((f) => ({
         fileId: f.id,
         fileName: f.name,
       }));
 
-    // 3. 归类建议（根目录文件）
-    const rootFiles = fileList.filter((f) => !f.isFolder && !f.parentId);
-    const mimeTypeGroups: Record<string, typeof rootFiles> = {};
-    rootFiles.forEach((f) => {
-      const category = f.mimeType?.split('/')[0] || 'other';
-      if (!mimeTypeGroups[category]) mimeTypeGroups[category] = [];
-      mimeTypeGroups[category].push(f);
-    });
+    // 3. 归类建议：复用整理计划的混合策略（不落批次、不移动文件）
+    let relocateSuggestions: Array<{
+      fileId: string;
+      fileName: string;
+      suggestedFolderName: string;
+      reason: string;
+      confidence: string;
+    }> = [];
+    if (scope !== 'untagged') {
+      const plan = await buildOrganizePlan(env, userId, {
+        scopeFolderId: scope === 'folder' ? folderId : null,
+        strategy: 'mixed',
+        maxFiles: limit,
+      });
+      relocateSuggestions = plan.items.slice(0, 50).map((item) => ({
+        fileId: item.fileId,
+        fileName: item.fileName,
+        suggestedFolderName: item.targetFolderName,
+        reason: item.reason,
+        confidence: item.confidence,
+      }));
+    }
 
-    const relocateSuggestions = Object.entries(mimeTypeGroups)
-      .filter(([, files]) => files.length > 3)
-      .slice(0, 10)
-      .flatMap(([category, files]) =>
-        files.slice(0, 3).map((f) => ({
-          fileId: f.id,
-          fileName: f.name,
-          suggestedFolderName: `${category}文件`,
-          reason: `与 ${files.length} 个同类型文件散落在根目录`,
-        }))
-      );
-
-    // 4. 结构问题
-    const structureIssues: Array<{ folderId: string; folderName: string; issue: string; suggestion: string }> = [];
+    // 4. 结构问题：直接子文件过多 / 目录层级过深
+    const [folderRows, childCounts] = await Promise.all([
+      db
+        .select({ id: files.id, name: files.name, path: files.path })
+        .from(files)
+        .where(and(eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, true)))
+        .limit(300)
+        .all(),
+      db
+        .select({ parentId: files.parentId, cnt: count() })
+        .from(files)
+        .where(and(eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, false)))
+        .groupBy(files.parentId)
+        .all(),
+    ]);
+    const childCountMap = new Map(childCounts.map((row) => [row.parentId ?? 'root', Number(row.cnt)]));
+    const structureIssues = folderRows
+      .map((folder) => {
+        const directCount = childCountMap.get(folder.id) ?? 0;
+        const depth = (folder.path.match(/\//g) ?? []).length;
+        if (directCount > 200) {
+          return {
+            folderId: folder.id,
+            folderName: folder.name,
+            issue: `直接子文件 ${directCount} 个，浏览与检索都会变慢`,
+            suggestion: '使用 AI 整理按类型或主题创建子文件夹',
+          };
+        }
+        if (depth > 4) {
+          return {
+            folderId: folder.id,
+            folderName: folder.name,
+            issue: `目录层级 ${depth} 层，过深`,
+            suggestion: '合并中间层或把常用目录提升到更浅层级',
+          };
+        }
+        return null;
+      })
+      .filter((issue): issue is NonNullable<typeof issue> => issue !== null)
+      .slice(0, 20);
 
     return {
       scannedCount: fileList.length,
@@ -614,9 +668,9 @@ export class AiEnhanceTools {
       relocateSuggestions,
       structureIssues,
       _next_actions: [
-        '可调用 batch_rename 处理命名问题',
-        '可调用 auto_tag_files 补全标签',
-        '可调用 move_file 执行归类',
+        '整理建议只会生成计划，不会直接移动文件；确认后调用 POST /api/ai/organize/preview 再 /apply',
+        '命名问题可用 smart_rename_suggest + rename_file 逐个处理',
+        '标签缺失可用 auto_tag_files 或 trigger_ai_tags 补全',
       ],
     };
   }
