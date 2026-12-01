@@ -17,8 +17,9 @@ import type { MiddlewareHandler } from 'hono';
 import { eq, and } from 'drizzle-orm';
 import { verifyJWT } from '../lib/crypto';
 import { getDb, apiKeys, users } from '../db';
-import { ERROR_CODES, logger } from '@osshelf/shared';
+import { logger } from '@osshelf/shared';
 import type { Env, Variables, AppContext } from '../types/env';
+import { AppError, throwAppError } from './error';
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 
@@ -38,7 +39,7 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
     return await handleApiKeyAuth(c, next, xApiKey);
   }
 
-  return c.json({ success: false, error: { code: ERROR_CODES.UNAUTHORIZED.code, message: '未提供认证令牌' } }, 401);
+  throwAppError('UNAUTHORIZED', '未提供认证令牌');
 };
 
 async function handleJwtAuth(c: AppContext, next: () => Promise<void>, token: string) {
@@ -47,27 +48,21 @@ async function handleJwtAuth(c: AppContext, next: () => Promise<void>, token: st
 
     const session = await c.env.KV.get(`session:${token}`);
     if (!session) {
-      return c.json(
-        { success: false, error: { code: ERROR_CODES.SESSION_EXPIRED.code, message: '会话已过期，请重新登录' } },
-        401
-      );
+      throwAppError('SESSION_EXPIRED', '会话已过期，请重新登录');
     }
 
     const db = getDb(c.env.DB);
     const user = await db.select().from(users).where(eq(users.id, decoded.userId)).get();
 
     if (!user) {
-      return c.json({ success: false, error: { code: ERROR_CODES.USER_NOT_FOUND.code, message: '用户不存在' } }, 401);
+      throwAppError('USER_NOT_FOUND', '用户不存在');
     }
 
     if (user.passwordChangedAt && decoded.iat) {
       const passwordChangedAt = new Date(user.passwordChangedAt).getTime() / 1000;
       if (passwordChangedAt > decoded.iat) {
         await c.env.KV.delete(`session:${token}`);
-        return c.json(
-          { success: false, error: { code: ERROR_CODES.TOKEN_EXPIRED.code, message: '密码已更改，请重新登录' } },
-          401
-        );
+        throwAppError('TOKEN_EXPIRED', '密码已更改，请重新登录');
       }
     }
 
@@ -76,20 +71,16 @@ async function handleJwtAuth(c: AppContext, next: () => Promise<void>, token: st
     c.set('authType', 'jwt');
 
     await next();
-  } catch {
-    return c.json(
-      { success: false, error: { code: ERROR_CODES.TOKEN_INVALID.code, message: '令牌无效或已过期' } },
-      401
-    );
+  } catch (error) {
+    // 业务错误（会话过期/用户不存在等）必须原样抛出，不能被这里的兜底改写成 TOKEN_INVALID
+    if (error instanceof AppError) throw error;
+    throwAppError('TOKEN_INVALID', '令牌无效或已过期');
   }
 }
 
 async function handleApiKeyAuth(c: AppContext, next: () => Promise<void>, apiKey: string) {
   if (!apiKey.startsWith('osk_live_')) {
-    return c.json(
-      { success: false, error: { code: ERROR_CODES.TOKEN_INVALID.code, message: '无效的 API Key 格式' } },
-      401
-    );
+    throwAppError('TOKEN_INVALID', '无效的 API Key 格式');
   }
 
   try {
@@ -109,25 +100,19 @@ async function handleApiKeyAuth(c: AppContext, next: () => Promise<void>, apiKey
       .get();
 
     if (!keyRecord) {
-      return c.json(
-        { success: false, error: { code: ERROR_CODES.TOKEN_INVALID.code, message: 'API Key 无效或已被撤销' } },
-        401
-      );
+      throwAppError('TOKEN_INVALID', 'API Key 无效或已被撤销');
     }
 
     if (keyRecord.expiresAt) {
       const expiresAt = new Date(keyRecord.expiresAt);
       if (expiresAt < new Date()) {
-        return c.json(
-          { success: false, error: { code: ERROR_CODES.TOKEN_EXPIRED.code, message: 'API Key 已过期' } },
-          401
-        );
+        throwAppError('TOKEN_EXPIRED', 'API Key 已过期');
       }
     }
 
     const user = await db.select().from(users).where(eq(users.id, keyRecord.userId)).get();
     if (!user) {
-      return c.json({ success: false, error: { code: ERROR_CODES.USER_NOT_FOUND.code, message: '用户不存在' } }, 401);
+      throwAppError('USER_NOT_FOUND', '用户不存在');
     }
 
     const now = new Date().toISOString();
@@ -141,11 +126,9 @@ async function handleApiKeyAuth(c: AppContext, next: () => Promise<void>, apiKey
 
     await next();
   } catch (error) {
+    if (error instanceof AppError) throw error;
     logger.error('AUTH', 'API Key验证失败', {}, error);
-    return c.json(
-      { success: false, error: { code: ERROR_CODES.TOKEN_INVALID.code, message: 'API Key 验证失败' } },
-      401
-    );
+    throwAppError('TOKEN_INVALID', 'API Key 验证失败');
   }
 }
 /**
@@ -181,13 +164,7 @@ export function requireApiKeyScope(readScope: ApiKeyScope, writeScope: ApiKeySco
     const required = isRead ? readScope : writeScope;
 
     if (!scopes.includes(required) && !scopes.includes(writeScope)) {
-      return c.json(
-        {
-          success: false,
-          error: { code: ERROR_CODES.FORBIDDEN.code, message: `API Key 缺少所需权限: ${required}` },
-        },
-        403
-      );
+      throwAppError('FORBIDDEN', `API Key 缺少所需权限: ${required}`);
     }
 
     await next();
@@ -202,13 +179,7 @@ export function requireApiKeyScope(readScope: ApiKeyScope, writeScope: ApiKeySco
 export function denyApiKeyAuth(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     if (c.get('authType') === 'apiKey') {
-      return c.json(
-        {
-          success: false,
-          error: { code: ERROR_CODES.FORBIDDEN.code, message: '该接口不支持 API Key 认证，请使用登录令牌' },
-        },
-        403
-      );
+      throwAppError('FORBIDDEN', '该接口不支持 API Key 认证，请使用登录令牌');
     }
     await next();
   };
@@ -222,20 +193,14 @@ export function requireAdmin(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const userId = c.get('userId');
     if (!userId) {
-      return c.json({ success: false, error: { code: ERROR_CODES.UNAUTHORIZED.code, message: '未认证' } }, 401);
+      throwAppError('UNAUTHORIZED', '未认证');
     }
 
     const db = getDb(c.env.DB);
     const user = await db.select().from(users).where(eq(users.id, userId)).get();
 
     if (!user || user.role !== 'admin') {
-      return c.json(
-        {
-          success: false,
-          error: { code: ERROR_CODES.ADMIN_REQUIRED.code, message: ERROR_CODES.ADMIN_REQUIRED.message },
-        },
-        403
-      );
+      throwAppError('ADMIN_REQUIRED');
     }
 
     c.set('user', { id: user.id, email: user.email, role: user.role });

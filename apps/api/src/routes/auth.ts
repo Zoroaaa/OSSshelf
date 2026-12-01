@@ -10,7 +10,16 @@
  */
 
 import { Hono } from 'hono';
-import { getDb, users, loginAttempts, userDevices, files, storageBuckets, emailTokens } from '../db';
+import {
+  getDb,
+  users,
+  loginAttempts,
+  userDevices,
+  files,
+  storageBuckets,
+  emailTokens,
+  totpRecoveryCodes,
+} from '../db';
 import { eq, and, gt, desc, isNull, isNotNull } from 'drizzle-orm';
 import { authMiddleware } from '../middleware/auth';
 import { signJWT, hashPassword, verifyPassword } from '../lib/crypto';
@@ -22,6 +31,13 @@ import { purgeUser } from '../lib/accountDeletion';
 import { getRegConfig } from '../lib/utils';
 import { throwAppError } from '../middleware/error';
 import { sendNotification } from '../lib/notificationUtils';
+import {
+  buildOtpauthUrl,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  verifyTotpCode,
+} from '../lib/totp';
 
 const DEFAULT_STORAGE_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10GB
 import {
@@ -364,6 +380,13 @@ app.post('/login', async (c) => {
 
   await recordLoginAttempt(db, email, ipAddress || '', true, userAgent);
 
+  // 已启用两步验证：先返回 5 分钟临时凭证，TOTP/恢复码通过后才签发正式会话
+  if (user.totpEnabled && user.totpSecret) {
+    const tempToken = crypto.randomUUID();
+    await c.env.KV.put(`2fa:${tempToken}`, JSON.stringify({ userId: user.id }), { expirationTtl: 300 });
+    return c.json({ success: true, data: { requires2FA: true, tempToken } });
+  }
+
   const token = await signJWT({ userId: user.id, email: user.email, role: user.role }, c.env.JWT_SECRET);
   await c.env.KV.put(`session:${token}`, JSON.stringify({ userId: user.id, email: user.email }), {
     expirationTtl: Math.floor(JWT_EXPIRY / 1000),
@@ -379,6 +402,188 @@ app.post('/login', async (c) => {
     resourceType: 'user',
     resourceId: user.id,
     details: { deviceId, deviceName },
+    ipAddress,
+    userAgent,
+  });
+
+  return c.json({
+    success: true,
+    data: {
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        emailVerified: user.emailVerified,
+        storageQuota: user.storageQuota,
+        storageUsed: user.storageUsed,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+      },
+      token,
+      deviceId,
+    },
+  });
+});
+
+// ── 两步验证（TOTP） ──────────────────────────────────────────────────────
+
+async function consumeRecoveryCode(
+  db: ReturnType<typeof getDb>,
+  userId: string,
+  code: string
+): Promise<boolean> {
+  const codeHash = await hashRecoveryCode(code);
+  const row = await db
+    .select()
+    .from(totpRecoveryCodes)
+    .where(
+      and(
+        eq(totpRecoveryCodes.userId, userId),
+        eq(totpRecoveryCodes.codeHash, codeHash),
+        isNull(totpRecoveryCodes.usedAt)
+      )
+    )
+    .get();
+  if (!row) return false;
+  await db.update(totpRecoveryCodes).set({ usedAt: new Date().toISOString() }).where(eq(totpRecoveryCodes.id, row.id));
+  return true;
+}
+
+app.get('/2fa/status', authMiddleware, async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const db = getDb(c.env.DB);
+  const user = await db.select({ totpEnabled: users.totpEnabled }).from(users).where(eq(users.id, userId)).get();
+  return c.json({ success: true, data: { enabled: Boolean(user?.totpEnabled) } });
+});
+
+app.post('/2fa/setup', authMiddleware, async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const db = getDb(c.env.DB);
+  const user = await db.select().from(users).where(eq(users.id, userId)).get();
+  if (!user) throwAppError('USER_NOT_FOUND');
+  if (user.totpEnabled) throwAppError('VALIDATION_ERROR', '两步验证已启用');
+
+  const secret = generateTotpSecret();
+  await db.update(users).set({ totpSecret: secret, updatedAt: new Date().toISOString() }).where(eq(users.id, userId));
+
+  return c.json({
+    success: true,
+    data: { secret, otpauthUrl: buildOtpauthUrl(secret, user.email) },
+  });
+});
+
+const twoFactorCodeSchema = z.object({ code: z.string().min(6).max(20) });
+
+app.post('/2fa/enable', authMiddleware, async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const body = await c.req.json();
+  const result = twoFactorCodeSchema.safeParse(body);
+  if (!result.success) throwAppError('VALIDATION_ERROR', result.error.issues[0].message);
+
+  const db = getDb(c.env.DB);
+  const user = await db.select().from(users).where(eq(users.id, userId)).get();
+  if (!user) throwAppError('USER_NOT_FOUND');
+  if (user.totpEnabled) throwAppError('VALIDATION_ERROR', '两步验证已启用');
+  if (!user.totpSecret) throwAppError('VALIDATION_ERROR', '请先生成两步验证密钥');
+
+  if (!(await verifyTotpCode(user.totpSecret, result.data.code))) {
+    throwAppError('TOTP_INVALID');
+  }
+
+  const now = new Date().toISOString();
+  const recoveryCodes = generateRecoveryCodes();
+  await db.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
+  for (const code of recoveryCodes) {
+    await db.insert(totpRecoveryCodes).values({
+      id: crypto.randomUUID(),
+      userId,
+      codeHash: await hashRecoveryCode(code),
+      createdAt: now,
+    });
+  }
+  await db.update(users).set({ totpEnabled: true, updatedAt: now }).where(eq(users.id, userId));
+
+  return c.json({ success: true, data: { recoveryCodes } });
+});
+
+const disableTwoFactorSchema = z.object({ password: z.string().min(1) });
+
+app.post('/2fa/disable', authMiddleware, async (c) => {
+  const userId = c.get('userId');
+  if (!userId) throwAppError('UNAUTHORIZED');
+  const body = await c.req.json();
+  const result = disableTwoFactorSchema.safeParse(body);
+  if (!result.success) throwAppError('VALIDATION_ERROR', result.error.issues[0].message);
+
+  const db = getDb(c.env.DB);
+  const user = await db.select().from(users).where(eq(users.id, userId)).get();
+  if (!user) throwAppError('USER_NOT_FOUND');
+  if (!user.totpEnabled) throwAppError('VALIDATION_ERROR', '两步验证未启用');
+  if (!(await verifyPassword(result.data.password, user.passwordHash))) {
+    throwAppError('WRONG_PASSWORD');
+  }
+
+  await db
+    .update(users)
+    .set({ totpEnabled: false, totpSecret: null, updatedAt: new Date().toISOString() })
+    .where(eq(users.id, userId));
+  await db.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
+
+  return c.json({ success: true, data: { message: '已关闭两步验证' } });
+});
+
+app.post('/2fa/verify', async (c) => {
+  const body = await c.req.json();
+  const result = z
+    .object({ tempToken: z.string().min(1), code: z.string().min(6).max(20) })
+    .safeParse(body);
+  if (!result.success) throwAppError('VALIDATION_ERROR', result.error.issues[0].message);
+
+  const { tempToken, code } = result.data;
+  const key = `2fa:${tempToken}`;
+  const raw = await c.env.KV.get(key);
+  if (!raw) throwAppError('TOKEN_EXPIRED', '验证已过期，请重新登录');
+
+  let payload: { userId?: string };
+  try {
+    payload = JSON.parse(raw) as { userId?: string };
+  } catch {
+    throwAppError('TOKEN_INVALID', '验证凭证无效');
+  }
+  if (!payload.userId) throwAppError('TOKEN_INVALID', '验证凭证无效');
+
+  const db = getDb(c.env.DB);
+  const user = await db.select().from(users).where(eq(users.id, payload.userId)).get();
+  if (!user || !user.totpEnabled || !user.totpSecret) {
+    throwAppError('TOKEN_INVALID', '账户状态已变化，请重新登录');
+  }
+
+  let verified = await verifyTotpCode(user.totpSecret, code);
+  if (!verified) verified = await consumeRecoveryCode(db, user.id, code);
+  if (!verified) throwAppError('TOTP_INVALID');
+
+  await c.env.KV.delete(key);
+
+  const token = await signJWT({ userId: user.id, email: user.email, role: user.role }, c.env.JWT_SECRET);
+  await c.env.KV.put(`session:${token}`, JSON.stringify({ userId: user.id, email: user.email }), {
+    expirationTtl: Math.floor(JWT_EXPIRY / 1000),
+  });
+
+  const deviceId = crypto.randomUUID();
+  const ipAddress = getClientIp(c);
+  const userAgent = getUserAgent(c);
+  await registerOrUpdateDevice(db, user.id, deviceId, undefined, userAgent, ipAddress);
+  await createAuditLog({
+    env: c.env,
+    userId: user.id,
+    action: 'user.login',
+    resourceType: 'user',
+    resourceId: user.id,
+    details: { deviceId, twoFactor: true },
     ipAddress,
     userAgent,
   });

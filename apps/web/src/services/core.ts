@@ -25,6 +25,7 @@ import type {
   AuthRegisterParams,
   UploadedFile,
   AuthResponse,
+  TwoFactorChallenge,
   FileListParams,
   UserDevice,
   UploadTask,
@@ -171,7 +172,15 @@ export interface VersionsListData {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const authApi = {
-  login: (params: AuthLoginParams) => api.post<ApiResponse<AuthResponse>>('/api/auth/login', params),
+  login: (params: AuthLoginParams) =>
+    api.post<ApiResponse<AuthResponse | TwoFactorChallenge>>('/api/auth/login', params),
+  verify2FA: (params: { tempToken: string; code: string }) =>
+    api.post<ApiResponse<AuthResponse>>('/api/auth/2fa/verify', params),
+  get2FAStatus: () => api.get<ApiResponse<{ enabled: boolean }>>('/api/auth/2fa/status'),
+  setup2FA: () => api.post<ApiResponse<{ secret: string; otpauthUrl: string }>>('/api/auth/2fa/setup'),
+  enable2FA: (code: string) => api.post<ApiResponse<{ recoveryCodes: string[] }>>('/api/auth/2fa/enable', { code }),
+  disable2FA: (password: string) =>
+    api.post<ApiResponse<{ message: string }>>('/api/auth/2fa/disable', { password }),
   register: (params: AuthRegisterParams) => api.post<ApiResponse<AuthResponse>>('/api/auth/register', params),
   logout: () => api.post<ApiResponse<{ message: string }>>('/api/auth/logout'),
   me: () => api.get<ApiResponse<User>>('/api/auth/me'),
@@ -200,6 +209,37 @@ export const authApi = {
   getEmailPreferences: () => api.get<ApiResponse<EmailPreferences>>('/api/auth/email-preferences'),
   setEmailPreferences: (data: Partial<EmailPreferences>) =>
     api.put<ApiResponse<EmailPreferences>>('/api/auth/email-preferences', data),
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Comments — 文件评论/批注
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface FileComment {
+  id: string;
+  fileId: string;
+  userId: string;
+  authorName: string | null;
+  authorEmail: string;
+  parentId: string | null;
+  body: string;
+  anchor: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const commentsApi = {
+  list: (fileId: string) => api.get<ApiResponse<FileComment[]>>('/api/comments', { params: { fileId } }),
+  create: (data: { fileId: string; body: string; parentId?: string; anchor?: string }) =>
+    api.post<ApiResponse<FileComment>>('/api/comments', data),
+  resolve: (commentId: string, resolved: boolean) =>
+    api.patch<ApiResponse<{ id: string; resolvedAt: string | null }>>(
+      `/api/comments/${encodeURIComponent(commentId)}/resolve`,
+      { resolved }
+    ),
+  remove: (commentId: string) =>
+    api.delete<ApiResponse<{ id: string }>>(`/api/comments/${encodeURIComponent(commentId)}`),
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

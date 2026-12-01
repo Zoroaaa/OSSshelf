@@ -94,6 +94,9 @@ export const ERROR_CODES = {
   EMAIL_TOKEN_USED: { code: 'A406', httpStatus: 400, message: '验证链接已使用' },
   EMAIL_SEND_FAILED: { code: 'A407', httpStatus: 500, message: '邮件发送失败' },
   EMAIL_NOT_CONFIGURED: { code: 'A408', httpStatus: 500, message: '邮件服务未配置' },
+  // 两步验证（N-1）：登录密码通过后仍需 TOTP/恢复码
+  TOTP_REQUIRED: { code: 'A409', httpStatus: 401, message: '需要两步验证' },
+  TOTP_INVALID: { code: 'A410', httpStatus: 401, message: '两步验证码错误' },
 
   // ═══════════════════════════════════════════════════════════════
   // 文件模块 F0xx-F5xx
@@ -108,6 +111,7 @@ export const ERROR_CODES = {
   FILE_DELETE_FAILED: { code: 'F007', httpStatus: 500, message: '文件删除失败' },
   FILE_PREVIEW_NOT_SUPPORTED: { code: 'F008', httpStatus: 400, message: '该文件类型不支持预览' },
   FILE_CONTENT_NOT_FOUND: { code: 'F009', httpStatus: 404, message: '文件内容不存在' },
+  FILE_COMMENT_NOT_FOUND: { code: 'F010', httpStatus: 404, message: '评论不存在' },
 
   // 文件验证 F1xx
   INVALID_FILENAME: { code: 'F100', httpStatus: 400, message: '文件名无效' },

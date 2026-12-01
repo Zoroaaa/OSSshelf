@@ -27,12 +27,55 @@ export const users = sqliteTable(
     emailVerified: integer('email_verified', { mode: 'boolean' }).notNull().default(false),
     emailPreferences: text('email_preferences').notNull().default('{}'),
     passwordChangedAt: text('password_changed_at'),
+    totpSecret: text('totp_secret'),
+    totpEnabled: integer('totp_enabled', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (table) => ({
     roleIdx: index('idx_users_role').on(table.role),
     createdIdx: index('idx_users_created').on(table.createdAt),
+  })
+);
+
+// 文件评论/批注：parent_id 只支持一层回复；resolved_at 非空表示已解决。
+export const fileComments = sqliteTable(
+  'file_comments',
+  {
+    id: text('id').primaryKey(),
+    fileId: text('file_id')
+      .notNull()
+      .references(() => files.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    parentId: text('parent_id'),
+    body: text('body').notNull(),
+    anchor: text('anchor'),
+    resolvedAt: text('resolved_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => ({
+    fileIdx: index('idx_file_comments_file').on(table.fileId, table.createdAt),
+    parentIdx: index('idx_file_comments_parent').on(table.parentId),
+  })
+);
+
+// 恢复码只存 sha256 哈希；明文仅在启用 2FA 时一次性返回。
+export const totpRecoveryCodes = sqliteTable(
+  'totp_recovery_codes',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    usedAt: text('used_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => ({
+    userIdx: index('idx_totp_recovery_user').on(table.userId),
   })
 );
 
@@ -69,6 +112,9 @@ export const files = sqliteTable(
     noteCount: integer('note_count').default(0),
     aiSummary: text('ai_summary'),
     aiSummaryAt: text('ai_summary_at'),
+    // N-5：OCR / 音视频转写文本，buildFileTextForVector 会拼进检索文本
+    ocrText: text('ocr_text'),
+    transcriptText: text('transcript_text'),
     aiTags: text('ai_tags'),
     aiTagsAt: text('ai_tags_at'),
     vectorIndexedAt: text('vector_indexed_at'),

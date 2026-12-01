@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
 import { StorageBar } from '@/components/files/StorageBar';
+import { TwoFactorCard } from '@/components/settings/TwoFactorCard';
 import { useToast } from '@/components/ui/useToast';
 import { formatBytes, formatDate } from '@/utils';
 import { cn } from '@/utils';
@@ -827,6 +828,8 @@ export default function Settings() {
               </Button>
             </CardContent>
           </Card>
+
+          <TwoFactorCard />
         </>
       )}
 

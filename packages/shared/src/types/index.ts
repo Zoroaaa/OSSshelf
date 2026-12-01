@@ -287,6 +287,12 @@ export interface AuthResponse {
   deviceId?: string;
 }
 
+/** 已启用 TOTP 时，登录先返回临时凭证，需再调用 /api/auth/2fa/verify */
+export interface TwoFactorChallenge {
+  requires2FA: true;
+  tempToken: string;
+}
+
 export interface BatchOperationResult {
   success: number;
   failed: number;
