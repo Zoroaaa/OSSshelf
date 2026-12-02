@@ -51,17 +51,15 @@ export function FilesSelectionBar({
       'swift', 'kt', 'scala', 'r', 'sql', 'sh', 'bash', 'yaml', 'yml', 'json', 'xml', 'html',
       'css', 'scss', 'vue', 'svelte', 'md', 'txt', 'log', 'csv',
     ];
-    const docExts = ['pdf', 'doc', 'docx', 'rtf', 'odt'];
-    const sheetExts = ['xls', 'xlsx', 'ods'];
+    // 与服务端 canGenerateSummary 对齐：文本/代码 + 可抽取正文的 PDF/OOXML 文档
+    const summaryDocExts = ['pdf', 'docx', 'pptx', 'xlsx'];
     const hasEditable = selectedItems.some((f) => {
       const ext = f.name.split('.').pop()?.toLowerCase() || '';
       return (
         f.mimeType?.startsWith('text/') ||
         f.mimeType === 'application/json' ||
         codeExts.includes(ext) ||
-        docExts.includes(ext) ||
-        sheetExts.includes(ext) ||
-        ext === 'md'
+        summaryDocExts.includes(ext)
       );
     });
     const hasImages = selectedItems.some((f) => f.mimeType?.startsWith('image/'));

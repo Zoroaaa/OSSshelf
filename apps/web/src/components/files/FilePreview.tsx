@@ -59,6 +59,15 @@ import { AudioPreview } from './filepreview/AudioPreview';
 import { PdfPreview, MarkdownPreview, CodePreview, OfficePreview, CsvPreview, ZipPreview, FontPreview, EpubPreview } from './filepreview/lazyPreviews';
 import { WINDOW_SIZE_CONFIG, WindowSize, getLanguageFromExtension, isCodeFile } from './filepreview/previewUtils';
 
+/** 服务端 documentExtract 支持的文档类型；旧版 .doc/.xls/.ppt 不在内 */
+const AI_SUMMARY_DOC_EXTENSIONS = new Set(['pdf', 'docx', 'pptx', 'xlsx']);
+const AI_SUMMARY_DOC_MIMES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+]);
+
 interface PreviewInfo {
   id: string;
   name: string;
@@ -162,7 +171,11 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
     }
   }, [file.id, toast]);
 
-  const canGenerateSummary = isEditableFile(file.mimeType, file.name);
+  const summaryDocumentExt = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const canGenerateSummary =
+    isEditableFile(file.mimeType, file.name) ||
+    AI_SUMMARY_DOC_EXTENSIONS.has(summaryDocumentExt) ||
+    (file.mimeType ? AI_SUMMARY_DOC_MIMES.has(file.mimeType) : false);
   const canPreview = isPreviewable(file.mimeType);
 
   const isImage = file.mimeType?.startsWith('image/');
