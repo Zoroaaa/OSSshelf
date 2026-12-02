@@ -659,6 +659,8 @@ export const aiApi = {
 
   // ── 批量处理 ──
   summarizeBatch: () => api.post<ApiResponse<{ message: string; task: AISummarizeTask }>>('/api/ai/summarize/batch'),
+  rebuildSummaries: () =>
+    api.post<ApiResponse<{ message: string; task: AISummarizeTask }>>('/api/ai/summarize/rebuild'),
   getSummarizeTask: () => api.get<ApiResponse<AISummarizeTask>>('/api/ai/summarize/task'),
   cancelSummarizeTask: () =>
     api.delete<ApiResponse<{ message: string; task: AISummarizeTask }>>('/api/ai/summarize/batch'),

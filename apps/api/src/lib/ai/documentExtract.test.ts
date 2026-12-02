@@ -43,6 +43,75 @@ function makeZip(fileName: string, content: string): ArrayBuffer {
   return out.buffer;
 }
 
+interface ZipInput {
+  name: string;
+  content: string | Uint8Array;
+}
+
+/** 多条目 stored ZIP，用于验证 OOXML 图片关系与顺序 */
+function makeZipArchive(inputs: ZipInput[]): ArrayBuffer {
+  const encoder = new TextEncoder();
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const input of inputs) {
+    const nameBytes = encoder.encode(input.name);
+    const dataBytes = typeof input.content === 'string' ? encoder.encode(input.content) : input.content;
+
+    const local = new Uint8Array(30 + nameBytes.length + dataBytes.length);
+    const localView = new DataView(local.buffer);
+    localView.setUint32(0, 0x04034b50, true);
+    localView.setUint16(4, 20, true);
+    localView.setUint16(8, 0, true);
+    localView.setUint32(18, dataBytes.length, true);
+    localView.setUint32(22, dataBytes.length, true);
+    localView.setUint16(26, nameBytes.length, true);
+    local.set(nameBytes, 30);
+    local.set(dataBytes, 30 + nameBytes.length);
+
+    const central = new Uint8Array(46 + nameBytes.length);
+    const centralView = new DataView(central.buffer);
+    centralView.setUint32(0, 0x02014b50, true);
+    centralView.setUint16(4, 20, true);
+    centralView.setUint16(6, 20, true);
+    centralView.setUint16(10, 0, true);
+    centralView.setUint32(20, dataBytes.length, true);
+    centralView.setUint32(24, dataBytes.length, true);
+    centralView.setUint16(28, nameBytes.length, true);
+    centralView.setUint32(42, offset, true);
+    central.set(nameBytes, 46);
+
+    locals.push(local);
+    centrals.push(central);
+    offset += local.length;
+  }
+
+  const centralOffset = offset;
+  const centralSize = centrals.reduce((sum, item) => sum + item.length, 0);
+  const eocd = new Uint8Array(22);
+  const eocdView = new DataView(eocd.buffer);
+  eocdView.setUint32(0, 0x06054b50, true);
+  eocdView.setUint16(8, inputs.length, true);
+  eocdView.setUint16(10, inputs.length, true);
+  eocdView.setUint32(12, centralSize, true);
+  eocdView.setUint32(16, centralOffset, true);
+
+  const total = centralOffset + centralSize + eocd.length;
+  const out = new Uint8Array(total);
+  let cursor = 0;
+  for (const local of locals) {
+    out.set(local, cursor);
+    cursor += local.length;
+  }
+  for (const central of centrals) {
+    out.set(central, cursor);
+    cursor += central.length;
+  }
+  out.set(eocd, cursor);
+  return out.buffer;
+}
+
 describe('isDocumentFile', () => {
   it('识别 PDF 与 Office 扩展名', () => {
     expect(isDocumentFile('application/pdf', 'a.pdf')).toBe(true);
@@ -58,6 +127,32 @@ describe('extractDocumentText', () => {
     const result = await extractDocumentText(buffer, 'application/octet-stream', 'demo.docx', 10_000);
     expect(result?.text).toContain('第一段');
     expect(result?.text).toContain('第二段');
+  });
+
+  it('DOCX 图片描述按 XML 原位置插入', async () => {
+    const xml = [
+      '<w:document><w:body>',
+      '<w:p><w:r><w:t>图片说明：</w:t></w:r></w:p>',
+      '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p>',
+      '<w:p><w:r><w:t>这是图片下方的解释文字</w:t></w:r></w:p>',
+      '</w:body></w:document>',
+    ].join('');
+    const buffer = makeZipArchive([
+      { name: 'word/document.xml', content: xml },
+      {
+        name: 'word/_rels/document.xml.rels',
+        content: '<Relationships><Relationship Id="rId1" Target="media/image1.png"/></Relationships>',
+      },
+      { name: 'word/media/image1.png', content: new Uint8Array([137, 80, 78, 71]) },
+    ]);
+
+    const result = await extractDocumentText(buffer, 'application/octet-stream', 'demo.docx', 10_000, {
+      describeImage: async () => '一张架构图',
+    });
+
+    const text = result?.text ?? '';
+    expect(text.indexOf('图片说明')).toBeLessThan(text.indexOf('[图片内容：一张架构图]'));
+    expect(text.indexOf('[图片内容：一张架构图]')).toBeLessThan(text.indexOf('这是图片下方的解释文字'));
   });
 
   it('抽取未压缩 PDF 文本层', async () => {

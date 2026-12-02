@@ -38,6 +38,7 @@ interface IndexProcessingTabProps {
   isStartingTags: boolean;
   queueConfigured: boolean;
   onStartSummarize: () => void;
+  onRebuildSummaries: () => void;
   onStartTags: () => void;
   onStartIndex: () => void;
   onRebuildIndex: () => void;
@@ -57,6 +58,7 @@ export function IndexProcessingTab({
   isStartingTags,
   queueConfigured,
   onStartSummarize,
+  onRebuildSummaries,
   onStartTags,
   onStartIndex,
   onRebuildIndex,
@@ -119,7 +121,7 @@ export function IndexProcessingTab({
             { label: '未索引', count: stats?.editable.notIndexed || 0, color: 'text-red-600' },
           ]}
           actionButton={
-            <div className="pt-3 border-t mt-3">
+            <div className="pt-3 border-t mt-3 space-y-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -138,6 +140,16 @@ export function IndexProcessingTab({
                     批量生成摘要
                   </>
                 )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full"
+                onClick={onRebuildSummaries}
+                disabled={isStartingSummarize || summarizeTask?.status === 'running' || !queueConfigured}
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-2" />
+                重建全部摘要
               </Button>
               {summarizeTask && summarizeTask.status !== 'idle' && (
                 <TaskProgress task={summarizeTask} onCancel={onCancelSummarize} />

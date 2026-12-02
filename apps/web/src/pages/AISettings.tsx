@@ -713,6 +713,37 @@ export function AISettings() {
     }
   };
 
+  const handleRebuildSummaries = async () => {
+    const ok = await confirmAction({
+      title: '重建全部摘要？',
+      description: '将为所有可抽取正文的文件重新生成摘要，已有摘要会被覆盖。',
+      level: 'warn',
+      confirmText: '开始重建',
+    });
+    if (!ok) return;
+
+    setIsStartingSummarize(true);
+    try {
+      const response = await aiApi.rebuildSummaries();
+      if (response.data.success && response.data.data) {
+        setSummarizeTask(response.data.data.task);
+        toast({
+          title: '摘要重建任务已启动',
+          description: response.data.data.message,
+        });
+      }
+    } catch (e: unknown) {
+      console.error('Failed to rebuild summaries:', e);
+      toast({
+        title: '启动摘要重建失败',
+        description: e instanceof Error ? e.message : '请稍后重试',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsStartingSummarize(false);
+    }
+  };
+
   const handleStartTags = async () => {
     setIsStartingTags(true);
     try {
@@ -1148,6 +1179,7 @@ export function AISettings() {
             isStartingSummarize={isStartingSummarize}
             isStartingTags={isStartingTags}
             onStartSummarize={handleStartSummarize}
+            onRebuildSummaries={handleRebuildSummaries}
             onStartTags={handleStartTags}
             onStartIndex={handleStartIndex}
             onRebuildIndex={handleRebuildIndex}

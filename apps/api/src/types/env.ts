@@ -21,6 +21,8 @@ export interface AiTaskMessage {
   retryCount?: number;
   /** tags/summary 完成后是否自动触发向量索引（上传自动处理时使用） */
   triggerIndexOnComplete?: boolean;
+  /** summary：忽略 KV 缓存强制重新生成（重建全部摘要） */
+  force?: boolean;
   /** 是否支持断点续传（批量索引时标记） */
   isResumable?: boolean;
   /** agent_batch 操作类型（move/delete/rename） */

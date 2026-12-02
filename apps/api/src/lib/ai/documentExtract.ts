@@ -5,16 +5,44 @@
  * 取舍：
  * - 不引入 pdfjs/ffmpeg 等重依赖；PDF 只做「文本层 best-effort」抽取，
  *   扫描件仍需 OCR，复杂 CID 字体 PDF 可能抽不全，失败时返回空并让调用方降级。
- * - Office 走 ZIP + XML：只取正文文本，不保留样式/表格结构。
+ * - Office 走 ZIP + XML：正文文本 + 按文档顺序插入图片占位符；
+ *   调用方提供 describeImage 时，把图片描述替换到原位置，避免图片与下方解释错位。
  * - 抽取器版本写入 files.extract_version，模型/解析器升级后可重跑。
  */
 
-export const DOCUMENT_EXTRACT_VERSION = 'doc-extract-v1';
+export const DOCUMENT_EXTRACT_VERSION = 'doc-extract-v2';
 
 export interface DocumentExtractResult {
   text: string;
   version: string;
 }
+
+export interface DocumentImage {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+export interface DocumentExtractOptions {
+  /** 对文档内图片生成描述；不传时只保留 [图片] 占位 */
+  describeImage?: (image: DocumentImage) => Promise<string | null | undefined>;
+  /** 单次抽取最多解析的图片数量，默认 10，控制视觉调用成本 */
+  maxImages?: number;
+}
+
+const DEFAULT_MAX_IMAGES = 10;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_MARKER_PREFIX = '@@OSSHELF_IMAGE:';
+const IMAGE_MARKER_PATTERN = /@@OSSHELF_IMAGE:([^@]+)@@/g;
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+};
 
 const OFFICE_MIME: Record<string, 'docx' | 'pptx' | 'xlsx'> = {
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
@@ -99,6 +127,122 @@ async function readZipEntry(bytes: Uint8Array, entry: ZipEntry): Promise<Uint8Ar
   return null;
 }
 
+function resolveZipPath(baseDir: string, target: string): string {
+  const segments = `${baseDir}/${target}`.split('/');
+  const out: string[] = [];
+  for (const segment of segments) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') out.pop();
+    else out.push(segment);
+  }
+  return out.join('/');
+}
+
+function readRelationships(xml: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const match of xml.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+    const tag = match[0];
+    const id = /Id="([^"]+)"/.exec(tag)?.[1];
+    const target = /Target="([^"]+)"/.exec(tag)?.[1];
+    if (!id || !target || /^https?:/i.test(target)) continue;
+    map.set(id, decodeXmlEntities(target));
+  }
+  return map;
+}
+
+function imageMarker(path: string): string {
+  return `\n${IMAGE_MARKER_PREFIX}${path}@@\n`;
+}
+
+/**
+ * 把图片引用替换成占位符，保持它在 XML 中的原始位置。
+ * 只处理可直接解析的 OOXML 关系 ID，不猜测图片顺序。
+ */
+function injectImageMarkers(
+  xml: string,
+  kind: 'docx' | 'pptx',
+  relationships: Map<string, string>,
+  baseDir: string
+): string {
+  const markerFor = (relationshipId: string | undefined): string => {
+    if (!relationshipId) return '';
+    const target = relationships.get(relationshipId);
+    return target ? imageMarker(resolveZipPath(baseDir, target)) : '';
+  };
+
+  if (kind === 'docx') {
+    return xml
+      .replace(/<w:drawing\b[\s\S]*?<\/w:drawing>/gi, (block) =>
+        markerFor(/r:embed="([^"]+)"/.exec(block)?.[1] ?? /r:id="([^"]+)"/.exec(block)?.[1])
+      )
+      .replace(/<w:pict\b[\s\S]*?<\/w:pict>/gi, (block) =>
+        markerFor(/r:id="([^"]+)"/.exec(block)?.[1] ?? /r:embed="([^"]+)"/.exec(block)?.[1])
+      );
+  }
+
+  return xml.replace(/<p:pic\b[\s\S]*?<\/p:pic>/gi, (block) =>
+    markerFor(/r:embed="([^"]+)"/.exec(block)?.[1])
+  );
+}
+
+function imageMimeFromName(name: string): string | null {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return IMAGE_MIME_BY_EXT[ext] ?? null;
+}
+
+async function resolveImageMarkers(
+  bytes: Uint8Array,
+  text: string,
+  maxChars: number,
+  options: DocumentExtractOptions
+): Promise<string> {
+  if (!text.includes(IMAGE_MARKER_PREFIX)) return text.slice(0, maxChars);
+
+  const entries = readZipEntries(bytes);
+  const entryByName = new Map(entries.map((entry) => [entry.name, entry]));
+  const maxImages = Math.max(0, options.maxImages ?? DEFAULT_MAX_IMAGES);
+  const describeImage = options.describeImage;
+  let output = '';
+  let cursor = 0;
+  let imageCount = 0;
+
+  IMAGE_MARKER_PATTERN.lastIndex = 0;
+  for (const match of text.matchAll(IMAGE_MARKER_PATTERN)) {
+    const markerIndex = match.index ?? cursor;
+    const before = text.slice(cursor, markerIndex);
+    if (output.length + before.length >= maxChars) {
+      output += before.slice(0, maxChars - output.length);
+      return output;
+    }
+    output += before;
+
+    let description = '';
+    const path = match[1];
+    if (describeImage && imageCount < maxImages) {
+      const entry = entryByName.get(path);
+      const mimeType = imageMimeFromName(path);
+      if (entry && mimeType) {
+        const data = await readZipEntry(bytes, entry);
+        if (data && data.byteLength <= MAX_IMAGE_BYTES) {
+          imageCount++;
+          try {
+            description = ((await describeImage({ name: path, mimeType, bytes: data })) ?? '').trim();
+          } catch {
+            description = '';
+          }
+        }
+      }
+    }
+
+    output += description ? `\n[图片内容：${description}]\n` : '\n[图片]\n';
+    cursor = (match.index ?? 0) + match[0].length;
+    if (output.length >= maxChars) return output.slice(0, maxChars);
+  }
+
+  output += text.slice(cursor);
+  return output.slice(0, maxChars);
+}
+
 function decodeXmlEntities(value: string): string {
   return value
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
@@ -143,11 +287,39 @@ async function extractOffice(
     if (used >= maxChars) break;
     const data = await readZipEntry(bytes, entry);
     if (!data) continue;
-    const text = xmlToText(new TextDecoder('utf-8').decode(data));
+
+    const xml = new TextDecoder('utf-8').decode(data);
+    let text: string;
+    if (kind === 'docx' || kind === 'pptx') {
+      const slash = entry.name.lastIndexOf('/');
+      const baseDir = entry.name.slice(0, slash);
+      const baseName = entry.name.slice(slash + 1);
+      const relsEntry = entries.find((item) => item.name === `${baseDir}/_rels/${baseName}.rels`);
+      let relationships = new Map<string, string>();
+      if (relsEntry) {
+        const relsData = await readZipEntry(bytes, relsEntry);
+        if (relsData) {
+          relationships = readRelationships(new TextDecoder('utf-8').decode(relsData));
+        }
+      }
+      text = xmlToText(injectImageMarkers(xml, kind, relationships, baseDir));
+    } else {
+      text = xmlToText(xml);
+    }
+
     if (!text) continue;
     parts.push(text);
     used += text.length;
   }
+
+  // XLSX 图片在 drawing XML 中按锚点定位，暂无法可靠还原到单元格顺序，统一附在末尾
+  if (kind === 'xlsx') {
+    const media = entries.filter((entry) => /^xl\/media\/[^/]+\.(png|jpe?g|gif|webp|bmp)$/i.test(entry.name));
+    if (media.length > 0) {
+      parts.push(`\n[工作表内图片]\n${media.map((entry) => imageMarker(entry.name)).join('')}`);
+    }
+  }
+
   return parts.join('\n').slice(0, maxChars);
 }
 
@@ -229,7 +401,8 @@ export async function extractDocumentText(
   buffer: ArrayBuffer,
   mimeType: string,
   fileName: string,
-  maxChars: number
+  maxChars: number,
+  options: DocumentExtractOptions = {}
 ): Promise<DocumentExtractResult | null> {
   const kind = detectKind(mimeType, fileName);
   if (!kind) return null;
@@ -239,6 +412,7 @@ export async function extractDocumentText(
   try {
     if (kind === 'pdf') text = await extractPdf(bytes, maxChars);
     else text = await extractOffice(bytes, kind, maxChars);
+    text = await resolveImageMarkers(bytes, text, maxChars, options);
   } catch {
     return null;
   }

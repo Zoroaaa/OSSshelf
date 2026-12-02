@@ -287,7 +287,7 @@ async function handleSummaryTask(env: Env, message: AiTaskMessage): Promise<{ su
   const { fileId, userId, taskId } = message;
 
   try {
-    await generateFileSummary(env, fileId, undefined, userId);
+    await generateFileSummary(env, fileId, undefined, userId, undefined, { force: message.force });
     await invalidateAsset(env, fileId, { reason: 'summary' });
 
     try {
@@ -590,7 +590,8 @@ export async function enqueueAiTasks(
   taskId: string,
   resumeFrom?: string,
   operation?: string,
-  operationArgs?: Record<string, unknown>
+  operationArgs?: Record<string, unknown>,
+  extra?: Pick<AiTaskMessage, 'force' | 'triggerIndexOnComplete'>
 ): Promise<void> {
   if (!env.AI_TASKS_QUEUE) {
     throw new Error('AI 任务队列未配置');
@@ -638,7 +639,7 @@ export async function enqueueAiTasks(
 
   for (let i = 0; i < pendingFileIds.length; i += BATCH_SIZE) {
     const batch = pendingFileIds.slice(i, i + BATCH_SIZE).map((fileId) => {
-      const baseMessage: any = { type, fileId, userId, taskId, isResumable: true };
+      const baseMessage: any = { type, fileId, userId, taskId, isResumable: true, ...extra };
       if (type === 'agent_batch' && operation) {
         baseMessage.operation = operation;
         if (operationArgs) Object.assign(baseMessage, operationArgs);

@@ -32,11 +32,17 @@ export interface ChatMessage {
 }
 
 export interface ChatContentPart {
-  type: 'text' | 'image_url';
+  type: 'text' | 'image_url' | 'file';
   text?: string;
   image_url?: {
     url: string;
     detail?: 'auto' | 'low' | 'high';
+  };
+  /** AI SDK file part：PDF/音频/视频等；data 为 base64 或 data URL */
+  file?: {
+    data: string;
+    mediaType: string;
+    filename?: string;
   };
 }
 

@@ -404,6 +404,10 @@ Workers AI 模型目录。
 
 批量摘要 / 批量标签，需要队列。返回任务对象。
 
+## POST /summarize/rebuild
+
+重建全部摘要：不筛选 `ai_summary`，所有可抽取正文的文件重新入队；带 `force` 跳过 KV 摘要缓存。已有运行中的摘要任务时返回 409。
+
 ## GET /summarize/task / GET /tags/task
 
 查询任务状态（同样会回收停滞任务）。
@@ -487,7 +491,7 @@ Workers AI 模型目录。
 
 ## POST /summarize/:fileId / POST /tags/:fileId
 
-单文件摘要 / 单图片标签。
+单文件摘要 / 单图片标签。摘要支持纯文本与 PDF/DOCX/PPTX/XLSX；PDF 在摘要模型声明 `pdf` 输入模态且 ≤10MB 时走原生 `file` part，否则回退文本层抽取；Office 内嵌图片按 XML 原位置插入图片描述。
 
 ## POST /rename-suggest/:fileId
 

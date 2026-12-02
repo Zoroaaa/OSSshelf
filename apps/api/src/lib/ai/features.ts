@@ -25,10 +25,14 @@ import { invalidateAsset } from './assetInvalidation';
 import { completeText, transcribeAudio, type CompleteRequest } from './modelRuntime';
 import { decryptSecret } from '../s3client';
 import { AI_EXTRACT_DEFAULTS, getAiConfigString, getAiConfigBoolean, getAiConfigNumber } from './aiConfigService';
-import { extractDocumentText, isDocumentFile } from './documentExtract';
+import { DOCUMENT_EXTRACT_VERSION, extractDocumentText, isDocumentFile } from './documentExtract';
 import { uint8ArrayToBase64, fetchFileBuffer, buildVisionMessageContent, formatBytes } from './utils';
+import { getModelById } from './modelService';
 import type { AiFeatureType } from './types';
 import type { TelegramBotConfig } from '../telegramClient';
+
+/** PDF 原生输入上限：过大文件直接走文本抽取，避免模型请求体超限 */
+const MAX_PDF_INPUT_BYTES = 10 * 1024 * 1024;
 
 const SUMMARY_PROMPTS: Record<string, string> = {
   default: '你是文件助手。请用简洁的中文（不超过3句话）概括文件主要内容。',
@@ -235,6 +239,17 @@ export function isAIConfigured(env: Env): boolean {
   return !!(env.AI || env.VECTORIZE);
 }
 
+async function resolveFeatureModelId(
+  env: Env,
+  userId: string,
+  featureType: AiFeatureType
+): Promise<string> {
+  const defaultModels = await getDefaultModels(env);
+  const featureConfig = await getFeatureModelConfig(env, userId);
+  const configKey = mapFeatureTypeToConfigKey(featureType);
+  return featureConfig[configKey] || defaultModels[configKey] || defaultModels.summary;
+}
+
 /**
  * 通过统一模型运行时调用聊天模型
  * 自定义模型与 Workers AI 均走 AI SDK，记账在 modelRuntime 内完成
@@ -244,13 +259,14 @@ async function callChatModel(
   userId: string,
   featureType: AiFeatureType,
   request: CompleteRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  modelIdOverride?: string
 ): Promise<string> {
   const defaultModels = await getDefaultModels(env);
   const featureConfig = await getFeatureModelConfig(env, userId);
   const configKey = mapFeatureTypeToConfigKey(featureType);
   const customModelId = featureConfig[configKey];
-  const effectiveModelId = customModelId || defaultModels[configKey] || defaultModels.summary;
+  const effectiveModelId = modelIdOverride || customModelId || defaultModels[configKey] || defaultModels.summary;
 
   try {
     const result = await completeText(env, userId, { ...request, featureType }, { modelId: effectiveModelId, signal });
@@ -301,6 +317,28 @@ async function callVisionModel(
     logger.error('AI', 'Vision model call failed', { modelId: visionModelId }, error);
     throw error;
   }
+}
+
+/**
+ * 文档内图片描述：复用 OCR/图片描述模型，把说明插回文档原位置。
+ * 摘要与索引共用；不写 files.ocr_text，避免覆盖单文件 OCR 结果。
+ */
+export async function describeDocumentImage(
+  env: Env,
+  userId: string,
+  image: { name: string; mimeType: string; bytes: Uint8Array }
+): Promise<string> {
+  const defaultModels = await getDefaultModels(env);
+  const raw = await callVisionModel(
+    env,
+    userId,
+    defaultModels.imageCaption,
+    Array.from(image.bytes),
+    '请描述这张图片的内容，并提取图片中的所有文字。输出简洁纯文本，不要客套或解释；如果是图表，请概括图表表达的信息。',
+    image.mimeType,
+    ['ocr', 'imageCaption']
+  );
+  return raw.trim().slice(0, 1200);
 }
 
 const IMAGE_TAG_PROMPT = `请分析这张图片，生成5-8个描述性标签。
@@ -376,7 +414,8 @@ export async function generateFileSummary(
   fileId: string,
   content?: string,
   userId?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: { force?: boolean } = {}
 ): Promise<SummaryResult> {
   const db = getDb(env.DB);
   const file = await db.select().from(files).where(eq(files.id, fileId)).get();
@@ -386,46 +425,100 @@ export async function generateFileSummary(
   }
 
   const cacheKey = `ai:summary:${fileId}:${file.hash || 'unknown'}`;
-  const cached = await env.KV.get(cacheKey);
+  // 重建摘要必须绕过 KV，否则会直接拿回旧摘要
+  const cached = options.force ? null : await env.KV.get(cacheKey);
 
   if (cached) {
     return { summary: cached, cached: true };
   }
 
-  let textContent = content;
-  if (!textContent) {
-    textContent = await extractTextFromFile(env, file);
+  const effectiveUserId = userId || file.userId || 'default';
+  const summaryModelId = await resolveFeatureModelId(env, effectiveUserId, 'summary');
+  const customPrompts = await getSummaryPromptFromConfig(env);
+  const summaryPrompt = getSummaryPrompt(file.mimeType, file.name, customPrompts);
+  let summary: string | null = null;
+
+  // PDF 原生输入：仅当摘要模型明确声明 pdf 模态时尝试，失败自动回退文本抽取
+  const isPdf = file.mimeType === 'application/pdf' || /\.pdf$/i.test(file.name);
+  if (isPdf && !content && file.size <= MAX_PDF_INPUT_BYTES) {
+    try {
+      const modelConfig = await getModelById(env, effectiveUserId, summaryModelId);
+      if (modelConfig?.inputModalities?.includes('pdf')) {
+        const pdfBuffer = await fetchFileBuffer(env, file);
+        if (pdfBuffer) {
+          summary = await callChatModel(
+            env,
+            effectiveUserId,
+            'summary',
+            {
+              messages: [
+                { role: 'system', content: summaryPrompt },
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'text', text: '请阅读附件 PDF，并按系统要求生成摘要。' },
+                    {
+                      type: 'file',
+                      file: {
+                        data: uint8ArrayToBase64(new Uint8Array(pdfBuffer)),
+                        mediaType: 'application/pdf',
+                        filename: file.name,
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+            signal,
+            summaryModelId
+          );
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      logger.warn('AI', 'PDF 原生摘要失败，回退文本抽取', { fileId }, error);
+    }
   }
 
-  if (!textContent) {
-    throw new Error('无法获取文件内容，请检查文件存储配置');
+  if (!summary) {
+    let textContent = content;
+    if (!textContent) {
+      textContent = await extractTextFromFile(env, file, effectiveUserId);
+    }
+
+    if (!textContent) {
+      throw new Error('无法获取文件内容，请检查文件存储配置');
+    }
+
+    if (textContent.length < 50) {
+      throw new Error('文件内容太短（少于50字符），无法生成摘要');
+    }
+
+    try {
+      summary = await callChatModel(
+        env,
+        effectiveUserId,
+        'summary',
+        {
+          messages: [
+            { role: 'system', content: summaryPrompt },
+            { role: 'user', content: textContent },
+          ],
+        },
+        signal,
+        summaryModelId
+      );
+    } catch (error) {
+      logAiError('生成摘要', fileId, error);
+      throw error;
+    }
   }
 
-  if (textContent.length < 50) {
-    throw new Error('文件内容太短（少于50字符），无法生成摘要');
+  if (!summary) {
+    throw new Error('生成摘要失败');
   }
 
   try {
-    const customPrompts = await getSummaryPromptFromConfig(env);
-    const summary = await callChatModel(
-      env,
-      userId || file.userId || 'default',
-      'summary',
-      {
-        messages: [
-          {
-            role: 'system',
-            content: getSummaryPrompt(file.mimeType, file.name, customPrompts),
-          },
-          {
-            role: 'user',
-            content: textContent,
-          },
-        ],
-      },
-      signal
-    );
-
     await Promise.all([
       env.KV.put(cacheKey, summary, { expirationTtl: 86400 }),
       db.update(files).set({ aiSummary: summary, aiSummaryAt: new Date().toISOString() }).where(eq(files.id, fileId)),
@@ -636,7 +729,7 @@ export async function suggestFileName(
   if (canGenerateSummary(file.mimeType, file.name)) {
     let textContent = content;
     if (!textContent) {
-      textContent = await extractTextFromFile(env, file);
+      textContent = await extractTextFromFile(env, file, userId || file.userId || 'default');
     }
     if (textContent && textContent.length >= 30) {
       contextForAI = `文件内容：\n${textContent}`;
@@ -740,7 +833,11 @@ export async function suggestFileNameFromContent(
   }
 }
 
-async function extractTextFromFile(env: Env, file: typeof files.$inferSelect): Promise<string> {
+async function extractTextFromFile(
+  env: Env,
+  file: typeof files.$inferSelect,
+  userId?: string
+): Promise<string> {
   if (!canGenerateSummary(file.mimeType, file.name)) {
     return '';
   }
@@ -750,12 +847,16 @@ async function extractTextFromFile(env: Env, file: typeof files.$inferSelect): P
   const MAX_CHARS = 8000;
 
   if (isDocumentFile(file.mimeType, file.name)) {
-    if (file.documentText) return file.documentText.slice(0, MAX_CHARS);
+    if (file.documentText && file.extractVersion === DOCUMENT_EXTRACT_VERSION) {
+      return file.documentText.slice(0, MAX_CHARS);
+    }
     try {
       const buffer = await fetchFileBuffer(env, file);
       if (!buffer) return '';
       const maxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
-      const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars);
+      const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars, {
+        describeImage: (image) => describeDocumentImage(env, userId || file.userId, image),
+      });
       if (!extracted) return '';
       await getDb(env.DB)
         .update(files)

@@ -238,6 +238,7 @@ const routeMetadata: Record<string, RouteMeta> = {
   'get  /ai-config/system-config': { summary: '获取系统配置', tags: ['AI'] },
   'post /ai-config/models/probe-batch': { summary: '批量探测模型可用性与延迟（TTFT/p50/p95）', tags: ['AI'] },
   'get  /ai-config/models/probe-runs/:runId': { summary: '查询批量探测进度与聚合结果', tags: ['AI'] },
+  'post /ai/summarize/rebuild': { summary: '重建全部文件摘要（队列执行，忽略缓存）', tags: ['AI'] },
   'get  /ai-config/models/rankings': { summary: '查询外部免费榜单快照匹配结果', tags: ['AI'] },
   'get  /ai-config/models/rankings/status': { summary: '查询外部榜单快照状态', tags: ['AI'] },
   'post /ai-config/models/rankings/import': { summary: '导入外部榜单 JSON（管理员）', tags: ['AI'] },

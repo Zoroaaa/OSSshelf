@@ -297,8 +297,13 @@ function parseDataUrl(value: string): { mediaType: string; data: string } | null
 
 function toUserContent(
   parts: ChatContentPart[]
-): Array<{ type: 'text'; text: string } | { type: 'file'; data: string | URL; mediaType: string }> {
-  const content: Array<{ type: 'text'; text: string } | { type: 'file'; data: string | URL; mediaType: string }> = [];
+): Array<
+  | { type: 'text'; text: string }
+  | { type: 'file'; data: string | URL; mediaType: string; filename?: string }
+> {
+  const content: Array<
+    { type: 'text'; text: string } | { type: 'file'; data: string | URL; mediaType: string; filename?: string }
+  > = [];
 
   for (const part of parts) {
     if (part.type === 'text') {
@@ -314,6 +319,17 @@ function toUserContent(
       } else {
         content.push({ type: 'file', data: new URL(part.image_url.url), mediaType: 'image' });
       }
+      continue;
+    }
+
+    if (part.type === 'file' && part.file?.data) {
+      const dataUrl = parseDataUrl(part.file.data);
+      content.push({
+        type: 'file',
+        data: dataUrl?.data ?? part.file.data,
+        mediaType: dataUrl?.mediaType ?? part.file.mediaType,
+        ...(part.file.filename ? { filename: part.file.filename } : {}),
+      });
     }
   }
 
@@ -367,7 +383,12 @@ function hasImageContent(messages: ChatMessage[]): boolean {
   return messages.some(
     (message) =>
       Array.isArray(message.content) &&
-      message.content.some((part) => part.type === 'image_url' && !!part.image_url?.url)
+      message.content.some((part) => {
+        if (part.type === 'image_url' && part.image_url?.url) return true;
+        if (part.type !== 'file') return false;
+        const mediaType = part.file?.mediaType ?? '';
+        return mediaType.startsWith('image/') || mediaType === 'application/pdf';
+      })
   );
 }
 

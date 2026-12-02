@@ -89,7 +89,8 @@
 | **记忆异步** | `ai.agent.memory_extract_async=true` 时记忆提取走 `ctx.waitUntil`，不阻塞回复 |
 | **批量探测** | `POST /api/ai-config/models/probe-batch` 只测可用性与延迟（连通性、TTFT、p50/p95、成功率），不做质量评分；结果写 `ai_model_probe_runs` / `ai_model_probe_results`，队列消息类型 `model_probe` |
 | **外部榜单** | 设置页「模型外部榜单」支持 JSON 导入 / URL 拉取 / 恢复内置（管理员）；快照存 D1 `ai_catalog_snapshot`，默认为空、不伪造分数；`apps/api/scripts/sync-model-rankings.mjs` 仍可用于离线生成内置快照 |
-| **文档抽取** | DOCX/PPTX/XLSX（ZIP+XML）与 PDF 文本层 best-effort，正文写 `files.document_text`；索引、摘要与对话 `read_file_text` 自动复用；扫描版 PDF 仍需 OCR |
+| **文档抽取** | DOCX/PPTX/XLSX（ZIP+XML）与 PDF 文本层 best-effort，正文写 `files.document_text`；DOCX/PPTX 内嵌图片按 XML 原位置插入 `[图片内容：…]`（复用 OCR/图片描述模型，单图 ≤5MB、最多 10 张），XLSX 图片统一追加到表末；索引、摘要与对话 `read_file_text` 自动复用；`extract_version` 落后时自动重跑；扫描版 PDF 仍需 OCR |
+| **PDF 原生输入** | 摘要模型声明 `inputModalities` 含 `pdf` 且文件 ≤10MB 时，PDF 直接以 AI SDK `file` part 发送，失败自动回退文本层抽取；音频/视频已具备 `file` part 运行时能力，暂无自动功能消费方 |
 | **自动 OCR / 转写** | `ai.ocr.auto_enabled`（默认关）、`ai.transcription.auto_enabled`（默认开，仅 Workers AI Whisper、≤25MB），结果并入检索文本；无 ffmpeg，故不做视频关键帧/视觉分析 |
 | **模型能力展示** | 输入模态补齐 `pdf`；元数据按输出模态派生能力，生图/语音模型不再误标为对话；未知能力与输入模态在模型卡片原样展示 |
 | **功能模型配置** | 独立「功能模型」标签页：摘要/图片描述/图片标签/OCR/智能重命名；OCR 可单独指定视觉模型，留空依次回退图片描述模型、默认视觉模型；下拉来源包含已添加模型、Workers AI 目录、全局回退模型 |
@@ -989,18 +990,21 @@ addToolApprovalResponse({ id, approved: true })
 
 ### 1️⃣ 文件摘要生成
 
-**功能**：为文本文件自动生成内容摘要
+**功能**：为文件自动生成内容摘要
 
 **支持的文件类型**：
 
 - 代码文件（JS、TS、Python、Java、Go 等）
 - 配置文件（JSON、YAML、XML、INI 等）
 - Markdown、TXT、CSV 等纯文本文件
+- PDF、DOCX、PPTX、XLSX：服务端抽取正文后摘要；DOCX/PPTX 内嵌图片按原位置插入图片描述，避免图文错位
+- PDF 额外走原生输入：摘要模型声明支持 `pdf` 模态且文件 ≤10MB 时，直接把 PDF 作为文件内容发送，不依赖文本层
 
 **使用方式**：
 
 - 单个文件：右键菜单 →「AI 摘要」
 - 批量处理：AI 设置 → 索引与处理 →「批量生成摘要」
+- 重建缓存：AI 设置 → 索引与处理 →「重建全部摘要」（跳过 KV 缓存，走队列重跑）
 - AI 对话中：直接说"帮我总结这个文件"
 
 **输出示例**：
@@ -1168,16 +1172,23 @@ GET /api/ai-config/workers-ai/models?refresh=1
 - **测试连接**：发送测试消息验证可用性
 - 卡片展示上下文、最大输出、价格和元数据来源
 
+#### 🧩 功能模型（Feature 标签）
+
+为不同 AI 功能选择专用模型，选项来自已添加模型、Workers AI 目录与全局回退模型，并标注输入模态：
+
+| 功能       | 可选模型范围 | 说明                                       |
+| ---------- | ------------ | ------------------------------------------ |
+| 文件摘要   | chat 模型    | 推荐大参数模型；声明 `pdf` 模态可原生读 PDF |
+| 图片描述   | vision 模型  | 必须支持图片理解                           |
+| 图片标签   | vision 模型  | 与描述各调用一次                           |
+| OCR        | vision 模型  | 留空回退图片描述模型、默认视觉模型         |
+| 智能重命名 | chat 模型    | 推荐轻量快速模型                           |
+
 #### 🎯 索引与处理（Index 标签）
 
-为不同 AI 功能选择专用模型：
-
-| 功能       | 可选模型范围 | 说明                 |
-| ---------- | ------------ | -------------------- |
-| 文件摘要   | chat 模型    | 推荐使用大参数模型   |
-| 图片描述   | vision 模型  | 必须支持图片理解     |
-| 图片标签   | chat 模型    | 使用文本模型生成标签 |
-| 智能重命名 | chat 模型    | 推荐使用轻量快速模型 |
+- 「批量生成摘要 / 批量生成标签 / 一键索引」入口
+- 「重建全部摘要」：不筛选已有摘要，全部可抽取文件跳过缓存重新入队
+- 任务状态与处理总览
 
 #### 📊 向量库（Vectors 标签）
 
@@ -1300,7 +1311,8 @@ v2.3.0 AI 系统配置功能，支持细粒度的 AI 参数调整。
 **API**：
 
 ```http
-POST /api/ai/summarize/batch   # 启动任务
+POST /api/ai/summarize/batch   # 启动任务（跳过已有摘要）
+POST /api/ai/summarize/rebuild # 重建全部摘要（跳过 KV 缓存）
 GET  /api/ai/summarize/task    # 查询状态
 DELETE /api/ai/summarize/batch # 取消任务
 ```
@@ -1595,8 +1607,8 @@ DO 是消息事实源，这张表是审计镜像：历史统计、导出、DO �
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| document_text | text? | DOCX/PPTX/XLSX/PDF 抽取的正文，索引与摘要复用 |
-| extract_version | text? | 抽取器版本；升级后可据此重跑，避免重复消耗 |
+| document_text | text? | DOCX/PPTX/XLSX/PDF 抽取的正文（含按原位置插入的图片描述），索引与摘要复用 |
+| extract_version | text? | 抽取器版本（当前 `doc-extract-v2`）；不一致时索引、摘要与对话读取会自动重跑 |
 
 #### 消息 metadata 契约（前端 → DO → D1）
 

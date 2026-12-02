@@ -59,7 +59,7 @@ const FEATURE_ITEMS: Array<{
     icon: <FileText className="h-4 w-4" />,
     desc: '生成文件内容摘要',
     capability: 'chat',
-    defaultHint: '留空使用默认对话模型或当前激活模型',
+    defaultHint: '留空使用默认对话模型；支持 PDF 输入的模型会直接读取 PDF，否则使用抽取文本',
   },
   {
     key: 'rename',
@@ -95,6 +95,21 @@ const FEATURE_ITEMS: Array<{
   },
 ];
 
+const MODALITY_LABELS: Record<string, string> = {
+  text: '文本',
+  image: '图像',
+  audio: '音频',
+  video: '视频',
+  pdf: 'PDF',
+};
+
+function modalitySuffix(model: AiModel): string {
+  const labels = (model.inputModalities ?? [])
+    .map((item) => MODALITY_LABELS[item])
+    .filter((item): item is string => Boolean(item));
+  return labels.length > 0 ? ` · ${labels.join('/')}` : '';
+}
+
 function supportsCapability(
   model: { capabilities: string[]; inputModalities?: string[] },
   capability: 'chat' | 'vision'
@@ -123,7 +138,7 @@ function buildOptionGroups(
     )
     .map((model) => ({
       value: model.id,
-      label: `${model.name}${model.isActive ? ' ✓' : ''} · ${model.modelId}`,
+      label: `${model.name}${model.isActive ? ' ✓' : ''} · ${model.modelId}${modalitySuffix(model)}`,
     }));
   if (configured.length > 0) groups.push({ label: '已添加的模型', options: configured });
 

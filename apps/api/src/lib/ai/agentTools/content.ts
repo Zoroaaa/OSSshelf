@@ -31,8 +31,8 @@ import {
 import { readFileContent } from '../../../lib/fileContentHelper';
 import { buildFileTextForVector } from '../vectorIndex';
 import { AI_EXTRACT_DEFAULTS, getAiConfigNumber, getAiConfigString } from '../aiConfigService';
-import { extractDocumentText, isDocumentFile } from '../documentExtract';
-import { canGenerateSummary, isImageFile } from '../features';
+import { DOCUMENT_EXTRACT_VERSION, extractDocumentText, isDocumentFile } from '../documentExtract';
+import { canGenerateSummary, describeDocumentImage, isImageFile } from '../features';
 import { createTaskRecord, enqueueAiTasks } from '../aiTaskQueue';
 import { validateFileAccess, createSuccessResponse, createErrorResponse } from './agentToolUtils';
 import { getFilesByScope as serviceGetFilesByScope } from '../../../lib/fileService';
@@ -295,10 +295,13 @@ export const definitions: ToolDefinition[] = [
  */
 async function readDocumentText(
   env: Env,
-  file: typeof files.$inferSelect
+  file: typeof files.$inferSelect,
+  userId: string
 ): Promise<{ text: string; version?: string } | null> {
   if (!isDocumentFile(file.mimeType, file.name)) return null;
-  if (file.documentText) return { text: file.documentText };
+  if (file.documentText && file.extractVersion === DOCUMENT_EXTRACT_VERSION) {
+    return { text: file.documentText };
+  }
 
   const maxBytes = await getAiConfigNumber(env, 'ai.extract.max_file_bytes', AI_EXTRACT_DEFAULTS.maxFileBytes);
   if (file.size > maxBytes) return null;
@@ -307,7 +310,9 @@ async function readDocumentText(
     const buffer = await fetchFileBuffer(env, file);
     if (!buffer) return null;
     const maxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
-    const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars);
+    const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars, {
+      describeImage: (image) => describeDocumentImage(env, userId, image),
+    });
     if (!extracted) return null;
 
     await getDb(env.DB)
@@ -357,7 +362,7 @@ export class ContentTools {
     let readError: string | undefined;
 
     // 二进制文档必须使用抽取文本，否则会把 ZIP/PDF 字节当作 UTF-8 文本返回乱码
-    const document = await readDocumentText(env, file);
+    const document = await readDocumentText(env, file, userId);
     if (document) {
       vectorText = document.text;
       logger.info('ContentTool', '成功读取文档抽取文本', { fileId, chars: vectorText.length });

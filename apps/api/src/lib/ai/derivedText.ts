@@ -16,8 +16,8 @@ import {
   getAiConfigNumber,
   getAiConfigString,
 } from './aiConfigService';
-import { extractDocumentText, isDocumentFile } from './documentExtract';
-import { generateAudioTranscript, generateImageOcr } from './features';
+import { DOCUMENT_EXTRACT_VERSION, extractDocumentText, isDocumentFile } from './documentExtract';
+import { describeDocumentImage, generateAudioTranscript, generateImageOcr } from './features';
 import { fetchFileBuffer } from './utils';
 
 export async function ensureDerivedText(env: Env, fileId: string, userId?: string): Promise<void> {
@@ -36,13 +36,20 @@ export async function ensureDerivedText(env: Env, fileId: string, userId?: strin
     ]);
 
   // ── 文档正文 ──
-  if (extractEnabled && isDocumentFile(file.mimeType, file.name) && !file.documentText) {
+  const needsDocumentExtract =
+    isDocumentFile(file.mimeType, file.name) &&
+    (!file.documentText || file.extractVersion !== DOCUMENT_EXTRACT_VERSION);
+  if (extractEnabled && needsDocumentExtract) {
     if (file.size > maxExtractBytes) {
       logger.info('AI_DERIVED', 'Document too large for server extraction', { fileId, size: file.size });
     } else {
       try {
         const buffer = await fetchFileBuffer(env, file);
-        const extracted = buffer ? await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars) : null;
+        const extracted = buffer
+          ? await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars, {
+              describeImage: (image) => describeDocumentImage(env, userId || file.userId, image),
+            })
+          : null;
         if (extracted) {
           await db
             .update(files)

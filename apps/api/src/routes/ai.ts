@@ -53,7 +53,14 @@ app.use('/*', denyApiKeyAuth());
 
 // 仅入队的端点不消耗模型 token（由后台任务消费），只做请求级限流
 const aiEnqueueGuard = aiRateLimit({ estimatedTokens: 0 });
-for (const path of ['/index/all', '/index/rebuild', '/summarize/batch', '/tags/batch', '/process-selected']) {
+for (const path of [
+  '/index/all',
+  '/index/rebuild',
+  '/summarize/batch',
+  '/summarize/rebuild',
+  '/tags/batch',
+  '/process-selected',
+]) {
   app.use(path, aiEnqueueGuard);
 }
 
@@ -439,6 +446,72 @@ app.post('/summarize/batch', async (c) => {
       success: true,
       data: {
         message: `摘要生成任务已启动，共 ${editableFiles.length} 个文件`,
+        task,
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '启动任务失败';
+    await markTaskFailed(c.env, task.id, message);
+    throwAppError('INTERNAL_ERROR', message);
+  }
+});
+
+/**
+ * 重建全部摘要：不筛选 ai_summary，所有可抽取正文的文件重新生成。
+ * 走 AI_TASKS_QUEUE，并带 force 跳过 KV 摘要缓存。
+ */
+app.post('/summarize/rebuild', async (c) => {
+  const userId = c.get('userId')!;
+
+  if (!c.env.AI_TASKS_QUEUE) {
+    throwAppError('SERVICE_UNAVAILABLE', 'AI 任务队列未配置，请联系管理员');
+  }
+
+  await recoverStaleTasks(c.env, userId);
+
+  const existingTask = await getLatestTaskByUserType(c.env, userId, 'summarize');
+  if (existingTask && existingTask.status === 'running') {
+    throwAppError('CONFLICT', '已有摘要生成任务正在运行，请等待完成');
+  }
+
+  const db = getDb(c.env.DB);
+  const allFiles = await db
+    .select()
+    .from(files)
+    .where(and(eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, false)))
+    .all();
+
+  const targetFiles = allFiles.filter((f) => canGenerateSummary(f.mimeType, f.name));
+
+  if (targetFiles.length === 0) {
+    return c.json({
+      success: true,
+      data: {
+        message: '没有可重建摘要的文件',
+        task: { status: 'completed', total: 0, processed: 0, failed: 0 },
+      },
+    });
+  }
+
+  const task = await createTaskRecord(c.env, 'summary', userId, targetFiles.length);
+
+  try {
+    await enqueueAiTasks(
+      c.env,
+      'summary',
+      targetFiles.map((f) => f.id),
+      userId,
+      task.id,
+      undefined,
+      undefined,
+      undefined,
+      { force: true }
+    );
+
+    return c.json({
+      success: true,
+      data: {
+        message: `摘要重建任务已启动，共 ${targetFiles.length} 个文件`,
         task,
       },
     });
