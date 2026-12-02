@@ -7,14 +7,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Lock, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils';
-import type { AiModel, AiSystemConfigItem } from '@/services/api';
+import type { AiModel, AiSystemConfigItem, AiWorkersAiCatalogModel } from '@/services/api';
 
 interface SystemConfigPanelProps {
   systemConfigs: AiSystemConfigItem[];
   configLoading: boolean;
   models: AiModel[];
   visionModels: AiModel[];
-  modelCapabilityMap: Record<string, 'chat' | 'vision' | 'embedding'>;
+  workersAiModels?: AiWorkersAiCatalogModel[];
+  modelCapabilityMap: Record<string, 'chat' | 'vision' | 'embedding' | 'transcription' | 'rerank'>;
   onRefetch: () => void;
   onUpdate: (params: { key: string; value: unknown }) => void;
   onReset: (key: string) => void;
@@ -70,11 +71,67 @@ function isModified(config: AiSystemConfigItem): boolean {
   return getCurrentValue(config) !== config.defaultValue;
 }
 
+type DefaultModelCapability = 'chat' | 'vision' | 'embedding' | 'transcription' | 'rerank';
+
+function supportsDefaultCapability(model: AiModel, capability: DefaultModelCapability): boolean {
+  if (capability === 'embedding') return model.capabilities.includes('embedding');
+  if (capability === 'transcription') return model.capabilities.includes('speech_to_text');
+  if (capability === 'rerank') return model.capabilities.includes('rerank');
+  if (capability === 'vision') {
+    return model.capabilities.includes('vision') || (model.inputModalities ?? []).includes('image');
+  }
+  return model.capabilities.includes('chat') || model.capabilities.includes('completion');
+}
+
+function workerSupportsDefault(model: AiWorkersAiCatalogModel, capability: DefaultModelCapability): boolean {
+  if (capability === 'embedding') return model.capabilities.includes('embedding');
+  if (capability === 'transcription') return model.capabilities.includes('speech_to_text');
+  if (capability === 'rerank') return model.capabilities.includes('rerank');
+  if (capability === 'vision') return model.capabilities.includes('vision');
+  return model.capabilities.includes('chat');
+}
+
+function buildDefaultModelOptions(
+  capability: DefaultModelCapability,
+  models: AiModel[],
+  visionModels: AiModel[],
+  workersAiModels: AiWorkersAiCatalogModel[]
+): Array<{ value: string; label: string }> {
+  const byValue = new Map<string, { value: string; label: string }>();
+  const configured = (capability === 'vision' ? visionModels : models).filter(
+    (model) =>
+      supportsDefaultCapability(model, capability) ||
+      // 已添加模型的 capabilities 可能是旧数据，用实时目录同 modelId 的能力兜底
+      workersAiModels.some((worker) => worker.id === model.modelId && workerSupportsDefault(worker, capability))
+  );
+
+  for (const model of configured) {
+    byValue.set(model.modelId, { value: model.modelId, label: `${model.name} · ${model.modelId}` });
+  }
+
+  for (const model of workersAiModels) {
+    if (!workerSupportsDefault(model, capability) || byValue.has(model.id)) continue;
+    byValue.set(model.id, { value: model.id, label: `Workers AI · ${model.name}` });
+  }
+
+  return Array.from(byValue.values());
+}
+
+function parseFallbackModels(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string' && value.trim() !== '') : [];
+  } catch {
+    return [];
+  }
+}
+
 export function SystemConfigPanel({
   systemConfigs,
   configLoading,
   models,
   visionModels,
+  workersAiModels = [],
   modelCapabilityMap,
   onRefetch,
   onUpdate,
@@ -216,14 +273,10 @@ export function SystemConfigPanel({
       );
     }
 
-    if (config.key.startsWith('ai.default_model.')) {
-      const capability = modelCapabilityMap[config.key];
-      const options =
-        capability === 'vision'
-          ? visionModels
-          : capability === 'embedding'
-            ? models.filter((model) => model.capabilities.includes('embedding'))
-            : models.filter((model) => model.capabilities.includes('chat'));
+    const modelCapability = modelCapabilityMap[config.key];
+    if (modelCapability) {
+      const options = buildDefaultModelOptions(modelCapability, models, visionModels, workersAiModels);
+      const defaultLabel = config.defaultValue ? `${config.defaultValue}（默认）` : '留空（沿用当前会话模型）';
       return (
         <select
           value={value}
@@ -231,18 +284,132 @@ export function SystemConfigPanel({
           disabled={isUpdatePending}
           className="w-full sm:w-72 px-2 py-1.5 text-xs border rounded-lg bg-background"
         >
-          <option value={config.defaultValue}>{config.defaultValue}（默认）</option>
-          {value && value !== config.defaultValue && !options.some((model) => model.modelId === value) && (
+          <option value={config.defaultValue}>{defaultLabel}</option>
+          {value && value !== config.defaultValue && !options.some((option) => option.value === value) && (
             <option value={value}>{value}（当前）</option>
           )}
           {options
-            .filter((model) => model.modelId !== config.defaultValue)
-            .map((model) => (
-              <option key={model.id} value={model.modelId}>
-                {model.name} · {model.modelId}
+            .filter((option) => option.value !== config.defaultValue)
+            .map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
               </option>
             ))}
         </select>
+      );
+    }
+
+    // 全局回退模型：用有序列表替代原始 JSON 输入，值存 modelId 以便跨用户复用
+    if (config.key === 'ai.model.fallback_models') {
+      const current = parseFallbackModels(drafts[config.key] ?? getCurrentValue(config));
+      const configuredOptions = models
+        .filter((model, index, list) => list.findIndex((item) => item.modelId === model.modelId) === index)
+        .map((model) => ({ value: model.modelId, label: `${model.name} · ${model.modelId}` }));
+      const used = new Set(current);
+      const workerOptions = workersAiModels
+        .filter((model) => !used.has(model.id) && !models.some((item) => item.modelId === model.id))
+        .map((model) => ({ value: model.id, label: `Workers AI · ${model.name}` }));
+
+      const updateFallback = (next: string[]) => onUpdate({ key: config.key, value: next });
+      const labelFor = (id: string) => {
+        const configured = models.find((model) => model.id === id || model.modelId === id);
+        if (configured) return `${configured.name} · ${configured.modelId}`;
+        const worker = workersAiModels.find((model) => model.id === id);
+        return worker ? `Workers AI · ${worker.name}` : id;
+      };
+
+      return (
+        <div className="w-full sm:w-[28rem] space-y-2">
+          {current.length === 0 ? (
+            <p className="text-xs text-muted-foreground">未配置回退模型</p>
+          ) : (
+            <div className="space-y-1">
+              {current.map((id, index) => (
+                <div
+                  key={`${id}-${index}`}
+                  className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5"
+                >
+                  <span className="w-4 text-[11px] text-muted-foreground flex-shrink-0">{index + 1}</span>
+                  <span className="flex-1 min-w-0 truncate text-xs" title={labelFor(id)}>
+                    {labelFor(id)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isUpdatePending || index === 0}
+                    onClick={() => {
+                      const next = [...current];
+                      const previous = next[index - 1];
+                      const currentItem = next[index];
+                      if (previous === undefined || currentItem === undefined) return;
+                      next[index - 1] = currentItem;
+                      next[index] = previous;
+                      updateFallback(next);
+                    }}
+                    className="text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+                  >
+                    上移
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isUpdatePending || index === current.length - 1}
+                    onClick={() => {
+                      const next = [...current];
+                      const currentItem = next[index];
+                      const following = next[index + 1];
+                      if (currentItem === undefined || following === undefined) return;
+                      next[index] = following;
+                      next[index + 1] = currentItem;
+                      updateFallback(next);
+                    }}
+                    className="text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+                  >
+                    下移
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isUpdatePending}
+                    onClick={() => updateFallback(current.filter((_, itemIndex) => itemIndex !== index))}
+                    className="text-[11px] text-red-500 hover:text-red-600 disabled:opacity-40"
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <select
+            value=""
+            onChange={(event) => {
+              const next = event.target.value;
+              if (!next || current.includes(next)) return;
+              updateFallback([...current, next]);
+            }}
+            disabled={isUpdatePending}
+            className="w-full px-2 py-1.5 text-xs border rounded-lg bg-background"
+          >
+            <option value="">添加回退模型…</option>
+            {configuredOptions.length > 0 && (
+              <optgroup label="已添加模型">
+                {configuredOptions.map((option) => (
+                  <option key={`cfg-${option.value}`} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {workerOptions.length > 0 && (
+              <optgroup label="Workers AI 目录">
+                {workerOptions.map((option) => (
+                  <option key={`wa-${option.value}`} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <p className="text-[10px] text-muted-foreground">按顺序尝试，最多使用前 3 个；建议选择已添加模型或 Workers AI 模型。</p>
+        </div>
       );
     }
 
@@ -347,7 +514,7 @@ export function SystemConfigPanel({
         <div>
           <h2 className="text-lg sm:text-xl font-semibold">系统配置</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            以下配置对全部用户生效；功能级模型请在「索引与处理」中设置。
+            以下配置对全部用户生效；功能级模型请在「功能模型」中设置。
           </p>
         </div>
         <div className="flex items-center gap-2">

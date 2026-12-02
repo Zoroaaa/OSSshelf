@@ -13,6 +13,8 @@ export interface FeatureModelConfig {
   imageCaption?: string;
   imageTag?: string;
   rename?: string;
+  /** 图片 OCR 专用模型；留空时依次回退图片描述模型、默认视觉模型 */
+  ocr?: string;
 }
 
 const FEATURE_BY_CONFIG_KEY: Record<keyof FeatureModelConfig, string> = {
@@ -20,6 +22,7 @@ const FEATURE_BY_CONFIG_KEY: Record<keyof FeatureModelConfig, string> = {
   imageCaption: 'image_caption',
   imageTag: 'image_tag',
   rename: 'rename',
+  ocr: 'ocr',
 };
 
 const CONFIG_KEY_BY_FEATURE = Object.fromEntries(

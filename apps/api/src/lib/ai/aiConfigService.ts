@@ -1225,7 +1225,7 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.model.fallback_models',
     category: 'model',
     label: '回退模型列表',
-    description: 'JSON 字符串数组，按顺序尝试；空数组表示关闭回退',
+    description: '模型 modelId 数组，按顺序尝试；空数组表示关闭回退。设置页用模型选择器维护',
     valueType: 'json',
     defaultValue: JSON.stringify(AI_MODEL_DEFAULTS.fallbackModels),
     isEditable: true,

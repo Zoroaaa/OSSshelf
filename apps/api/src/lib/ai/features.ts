@@ -274,10 +274,12 @@ async function callVisionModel(
   defaultModelId: string,
   imageData: number[],
   prompt: string,
-  mimeType: string = 'image/jpeg'
+  mimeType: string = 'image/jpeg',
+  /** 依次取第一个已配置的功能模型；OCR 可回退到图片描述模型 */
+  featureKeys: Array<keyof FeatureModelConfig> = ['imageCaption']
 ): Promise<string> {
   const featureConfig = await getFeatureModelConfig(env, userId);
-  const visionModelId = featureConfig.imageCaption || defaultModelId;
+  const visionModelId = featureKeys.map((key) => featureConfig[key]).find(Boolean) || defaultModelId;
 
   try {
     const result = await completeText(
@@ -320,7 +322,7 @@ async function callVisionModelForTags(
   mimeType: string = 'image/jpeg'
 ): Promise<string[]> {
   const featureConfig = await getFeatureModelConfig(env, userId);
-  const visionModelId = featureConfig.imageTag || defaultModelId;
+  const visionModelId = featureConfig.imageTag || featureConfig.imageCaption || defaultModelId;
 
   try {
     const result = await completeText(
@@ -559,7 +561,8 @@ export async function generateImageOcr(
       defaultModels.imageCaption,
       Array.from(uint8Array),
       '请提取图片中的所有文字，按自然阅读顺序输出纯文本。不要描述图片，不要添加解释；没有文字则只输出空内容。',
-      file.mimeType || 'image/jpeg'
+      file.mimeType || 'image/jpeg',
+      ['ocr', 'imageCaption']
     );
     const text = raw.trim().slice(0, 20000);
     const now = new Date().toISOString();

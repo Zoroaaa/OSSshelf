@@ -11,7 +11,7 @@
  * - PC端 + 移动端响应式适配
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Cpu,
@@ -33,6 +33,7 @@ import {
   BarChart3,
   Trash2,
   PlayCircle,
+  Settings2,
 } from 'lucide-react';
 import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
@@ -41,6 +42,7 @@ import { confirmAction } from '@/components/ui/useConfirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import {
   CatalogSnapshotCard,
+  FeatureModelsTab,
   ModelCard,
   ModelRankingCard,
   ModelFormModal,
@@ -65,7 +67,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth';
 import { formatBytes } from '@/utils';
 
-type TabType = 'models' | 'providers' | 'index' | 'vectors' | 'memory' | 'usage' | 'advanced';
+type TabType = 'models' | 'providers' | 'features' | 'index' | 'vectors' | 'memory' | 'usage' | 'advanced';
 
 export function AISettings() {
   const { tab: urlTab } = useParams<{ tab?: string }>();
@@ -113,6 +115,7 @@ export function AISettings() {
     imageCaption: string | null;
     imageTag: string | null;
     rename: string | null;
+    ocr: string | null;
   } | null>(null);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
 
@@ -149,10 +152,16 @@ export function AISettings() {
     staleTime: 30000,
   });
 
-  const modelCapabilityMap: Record<string, 'chat' | 'vision' | 'embedding'> = {
+  const modelCapabilityMap: Record<
+    string,
+    'chat' | 'vision' | 'embedding' | 'transcription' | 'rerank'
+  > = {
     'ai.default_model.chat': 'chat',
     'ai.default_model.vision': 'vision',
     'ai.default_model.embedding': 'embedding',
+    'ai.default_model.transcription': 'transcription',
+    'ai.agent.compaction_model': 'chat',
+    'ai.rag.rerank_model': 'rerank',
   };
 
   const { data: status } = useQuery({
@@ -194,6 +203,18 @@ export function AISettings() {
     staleTime: 30000,
     enabled: isAdmin,
   });
+
+  // 全局回退模型由管理员维护；功能模型页把它作为额外可选来源展示
+  const fallbackModelIds = useMemo(() => {
+    const item = systemConfigs.find((config) => config.key === 'ai.model.fallback_models');
+    if (!item) return [];
+    try {
+      const parsed: unknown = JSON.parse(item.jsonValue ?? item.defaultValue ?? '[]');
+      return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [];
+    } catch {
+      return [];
+    }
+  }, [systemConfigs]);
 
   const createMutation = useMutation({
     mutationFn: (data: Parameters<typeof aiApi.config.createModel>[0]) => aiApi.config.createModel(data),
@@ -798,6 +819,7 @@ export function AISettings() {
   const tabs: { id: TabType; label: string; icon: typeof Cpu; badge?: number }[] = [
     { id: 'providers', label: '供应商', icon: Zap },
     { id: 'models', label: '模型', icon: Cpu, badge: models.length },
+    { id: 'features', label: '功能模型', icon: Settings2 },
     { id: 'index', label: '索引与处理', icon: Database },
     { id: 'vectors', label: '向量库', icon: Layers },
     { id: 'memory', label: '记忆管理', icon: MessageSquare },
@@ -1100,17 +1122,25 @@ export function AISettings() {
           </div>
         )}
 
+        {activeTab === 'features' && (
+          <FeatureModelsTab
+            isAIAvailable={!!isAIAvailable}
+            onSwitchToModels={() => setActiveTab('models')}
+            featureConfig={featureConfig}
+            models={models}
+            providersData={providersData}
+            configLoading={configLoading}
+            isSavingConfig={isSavingConfig}
+            onFeatureConfigChange={handleFeatureConfigChange}
+            fallbackModelIds={fallbackModelIds}
+          />
+        )}
+
         {activeTab === 'index' && (
           <IndexProcessingTab
             isAIAvailable={!!isAIAvailable}
             onSwitchToModels={() => setActiveTab('models')}
             stats={stats}
-            featureConfig={featureConfig}
-            models={models}
-            visionModels={visionModels}
-            providersData={providersData}
-            configLoading={configLoading}
-            isSavingConfig={isSavingConfig}
             queueConfigured={status?.queueConfigured ?? true}
             task={task}
             summarizeTask={summarizeTask}
@@ -1124,7 +1154,6 @@ export function AISettings() {
             onCancelIndex={() => handleCancelTask('index')}
             onCancelSummarize={() => handleCancelTask('summarize')}
             onCancelTags={() => handleCancelTask('tags')}
-            onFeatureConfigChange={handleFeatureConfigChange}
           />
         )}
 
@@ -1349,6 +1378,7 @@ export function AISettings() {
             configLoading={configLoading}
             models={models}
             visionModels={visionModels}
+            workersAiModels={workersAiModels}
             modelCapabilityMap={modelCapabilityMap}
             onRefetch={() => refetchSystemConfig()}
             onUpdate={(params) => updateSystemConfigMutation.mutate(params)}

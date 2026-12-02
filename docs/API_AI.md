@@ -270,7 +270,19 @@ Workers AI 模型目录。
 
 ## GET /feature-config / PUT /feature-config
 
-功能级模型（摘要 / 图片描述 / 图片标签 / 智能重命名）。
+功能级模型（摘要 / 图片描述 / 图片标签 / 智能重命名 / 图片 OCR）：
+
+```json
+{
+  "summary": "模型记录ID或 @cf/…",
+  "imageCaption": "模型记录ID或 @cf/…",
+  "imageTag": "模型记录ID或 @cf/…",
+  "rename": "模型记录ID或 @cf/…",
+  "ocr": "模型记录ID或 @cf/…"
+}
+```
+
+`ocr` 留空时依次回退图片描述模型、`ai.default_model.vision`；保存视觉类模型前会做一次真实图片探测。
 
 ## POST /test
 

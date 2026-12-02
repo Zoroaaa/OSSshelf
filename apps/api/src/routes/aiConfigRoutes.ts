@@ -847,6 +847,7 @@ app.get('/feature-config', async (c) => {
         imageCaption: config.imageCaption ?? null,
         imageTag: config.imageTag ?? null,
         rename: config.rename ?? null,
+        ocr: config.ocr ?? null,
       },
     });
   } catch (error) {
@@ -913,11 +914,12 @@ async function assertVisionModelUsable(env: Env, userId: string, modelId: string
 app.put('/feature-config', async (c) => {
   const userId = c.get('userId')!;
   const body = await c.req.json();
-  const { summary, imageCaption, imageTag, rename } = body as {
+  const { summary, imageCaption, imageTag, rename, ocr } = body as {
     summary?: string | null;
     imageCaption?: string | null;
     imageTag?: string | null;
     rename?: string | null;
+    ocr?: string | null;
   };
 
   if (summary) {
@@ -971,6 +973,23 @@ app.put('/feature-config', async (c) => {
     }
   }
 
+  if (ocr) {
+    if (ocr.startsWith('@cf/')) {
+      const result = await validateWorkersAiModel(c.env, ocr, 'vision');
+      if (!result.valid) {
+        throwAppError('VALIDATION_ERROR', result.error);
+      }
+    } else {
+      const m = await getModelById(c.env, userId, ocr);
+      if (!m) {
+        throwAppError('VALIDATION_ERROR', 'OCR 模型不存在');
+      }
+      if (!m.capabilities?.includes('vision')) {
+        throwAppError('VALIDATION_ERROR', '该模型不支持 vision 能力（OCR 需要图片输入）');
+      }
+    }
+  }
+
   if (rename) {
     if (rename.startsWith('@cf/')) {
       const result = await validateWorkersAiModel(c.env, rename, 'chat');
@@ -997,8 +1016,11 @@ app.put('/feature-config', async (c) => {
   if (imageTag && imageTag !== currentFeatureConfig.imageTag) {
     changedVisionModels.add(imageTag);
   }
+  if (ocr && ocr !== currentFeatureConfig.ocr) {
+    changedVisionModels.add(ocr);
+  }
   for (const modelId of changedVisionModels) {
-    await assertVisionModelUsable(c.env, userId, modelId, '图片描述/标签');
+    await assertVisionModelUsable(c.env, userId, modelId, '图片描述/标签/OCR');
   }
 
   const config = {
@@ -1006,6 +1028,7 @@ app.put('/feature-config', async (c) => {
     imageCaption: imageCaption || null,
     imageTag: imageTag || null,
     rename: rename || null,
+    ocr: ocr || null,
   };
 
   try {
@@ -1014,6 +1037,7 @@ app.put('/feature-config', async (c) => {
       imageCaption: config.imageCaption ?? undefined,
       imageTag: config.imageTag ?? undefined,
       rename: config.rename ?? undefined,
+      ocr: config.ocr ?? undefined,
     });
 
     logger.info('AI Config', 'Feature model config saved', { userId, config });

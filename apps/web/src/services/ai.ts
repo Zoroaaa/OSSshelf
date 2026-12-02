@@ -789,6 +789,7 @@ export const aiApi = {
           imageCaption: string | null;
           imageTag: string | null;
           rename: string | null;
+          ocr: string | null;
         }>
       >('/api/ai-config/feature-config'),
     saveFeatureConfig: (data: {
@@ -796,6 +797,7 @@ export const aiApi = {
       imageCaption?: string | null;
       imageTag?: string | null;
       rename?: string | null;
+      ocr?: string | null;
     }) => api.put<ApiResponse<{ message: string; config: any }>>('/api/ai-config/feature-config', data),
 
     // ── 系统配置 ──

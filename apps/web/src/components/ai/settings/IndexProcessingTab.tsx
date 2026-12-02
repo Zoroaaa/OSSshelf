@@ -4,21 +4,19 @@
  *
  * 功能:
  * - AI未配置警告提示
- * - 功能模型配置（摘要/图片描述/图片标签/智能重命名）
  * - 处理建议
  * - 统计卡片网格（使用 StatsCard）
  * - 一键索引区域（使用 TaskProgress）
+ *
+ * 功能模型配置已拆到独立的「功能模型」标签页（FeatureModelsTab）。
  */
 
 import {
   AlertCircle,
-  Settings2,
   Loader2,
   FileText,
   Image as ImageIcon,
   File,
-  Tags,
-  Type,
   Play,
   Database,
   BarChart3,
@@ -27,25 +25,12 @@ import {
 import { Button } from '@/components/ui/Button';
 import { StatsCard } from './StatsCard';
 import { TaskProgress } from './TaskProgress';
-import type { AIIndexTask, AISummarizeTask, AITagsTask, AIIndexStats, AiModel } from '@/services/api';
+import type { AIIndexTask, AISummarizeTask, AITagsTask, AIIndexStats } from '@/services/api';
 
 interface IndexProcessingTabProps {
   isAIAvailable: boolean;
   onSwitchToModels: () => void;
   stats: AIIndexStats | null;
-  featureConfig: {
-    summary: string | null;
-    imageCaption: string | null;
-    imageTag: string | null;
-    rename: string | null;
-  } | null;
-  models: AiModel[];
-  visionModels: AiModel[];
-  providersData?: {
-    workersAiModels: Array<{ id: string; name: string; capabilities: string[] }>;
-  };
-  configLoading: boolean;
-  isSavingConfig: boolean;
   task: AIIndexTask | null;
   summarizeTask: AISummarizeTask | null;
   tagsTask: AITagsTask | null;
@@ -59,19 +44,12 @@ interface IndexProcessingTabProps {
   onCancelSummarize: () => void;
   onCancelTags: () => void;
   onCancelIndex: () => void;
-  onFeatureConfigChange: (feature: string, value: string) => void;
 }
 
 export function IndexProcessingTab({
   isAIAvailable,
   onSwitchToModels,
   stats,
-  featureConfig,
-  models,
-  visionModels: _visionModels,
-  providersData,
-  configLoading,
-  isSavingConfig,
   task,
   summarizeTask,
   tagsTask,
@@ -85,7 +63,6 @@ export function IndexProcessingTab({
   onCancelSummarize,
   onCancelTags,
   onCancelIndex,
-  onFeatureConfigChange,
 }: IndexProcessingTabProps) {
   if (!isAIAvailable) {
     return (
@@ -108,37 +85,6 @@ export function IndexProcessingTab({
     );
   }
 
-  const FEATURE_ITEMS = [
-    {
-      key: 'summary' as const,
-      label: '文件摘要',
-      icon: <FileText className="h-4 w-4" />,
-      desc: '生成文件内容摘要',
-      capability: 'chat',
-    },
-    {
-      key: 'imageCaption' as const,
-      label: '图片描述',
-      icon: <ImageIcon className="h-4 w-4" />,
-      desc: '生成图片文字描述',
-      capability: 'vision',
-    },
-    {
-      key: 'imageTag' as const,
-      label: '图片标签',
-      icon: <Tags className="h-4 w-4" />,
-      desc: '识别图片内容标签',
-      capability: 'vision',
-    },
-    {
-      key: 'rename' as const,
-      label: '智能重命名',
-      icon: <Type className="h-4 w-4" />,
-      desc: '智能建议文件名',
-      capability: 'chat',
-    },
-  ];
-
   return (
     <div className="space-y-6">
       {!queueConfigured && (
@@ -153,59 +99,6 @@ export function IndexProcessingTab({
           </div>
         </div>
       )}
-      <section className="border rounded-lg p-4 sm:p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <Settings2 className="h-5 w-5 text-purple-500" />
-          <h2 className="text-lg sm:text-xl font-semibold">功能模型配置</h2>
-          {isSavingConfig && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-        </div>
-        <p className="text-sm text-muted-foreground mb-4">
-          为不同 AI 功能选择专用模型，留空则使用默认模型或当前激活模型
-        </p>
-
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {FEATURE_ITEMS.map((item) => (
-              <div key={item.key} className="border rounded-lg p-3 space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-primary">{item.icon}</span>
-                  <span className="font-medium text-sm">{item.label}</span>
-                </div>
-                <p className="text-xs text-muted-foreground">{item.desc}</p>
-                <select
-                  value={featureConfig?.[item.key] || '__default__'}
-                  onChange={(e) => onFeatureConfigChange(item.key, e.target.value)}
-                  disabled={configLoading}
-                  className="w-full px-2 py-1.5 border rounded bg-background text-sm"
-                >
-                  <option value="__default__">使用默认模型</option>
-                  <optgroup label="已添加的自定义模型">
-                    {models
-                      .filter((m) => m.capabilities?.includes(item.capability))
-                      .map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                          {m.isActive ? ' ✓' : ''}
-                        </option>
-                      ))}
-                  </optgroup>
-                  {providersData?.workersAiModels
-                    .filter((m) => m.capabilities.includes(item.capability))
-                    .map((m) => (
-                      <option key={`wa-${m.id}`} value={m.id}>
-                        Workers AI: {m.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-3 p-3 bg-muted/50 rounded-lg text-xs text-muted-foreground">
-            💡 提示：图片描述和图片标签都需要支持 vision 能力的模型（如 LLaVA、GPT-4 Vision 等）
-          </div>
-        </div>
-      </section>
 
       <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
         <p className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">💡 建议处理顺序</p>

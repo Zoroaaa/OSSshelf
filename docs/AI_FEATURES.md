@@ -92,6 +92,8 @@
 | **文档抽取** | DOCX/PPTX/XLSX（ZIP+XML）与 PDF 文本层 best-effort，正文写 `files.document_text`；索引、摘要与对话 `read_file_text` 自动复用；扫描版 PDF 仍需 OCR |
 | **自动 OCR / 转写** | `ai.ocr.auto_enabled`（默认关）、`ai.transcription.auto_enabled`（默认开，仅 Workers AI Whisper、≤25MB），结果并入检索文本；无 ffmpeg，故不做视频关键帧/视觉分析 |
 | **模型能力展示** | 输入模态补齐 `pdf`；元数据按输出模态派生能力，生图/语音模型不再误标为对话；未知能力与输入模态在模型卡片原样展示 |
+| **功能模型配置** | 独立「功能模型」标签页：摘要/图片描述/图片标签/OCR/智能重命名；OCR 可单独指定视觉模型，留空依次回退图片描述模型、默认视觉模型；下拉来源包含已添加模型、Workers AI 目录、全局回退模型 |
+| **全局回退模型** | 系统配置中的回退列表改为模型选择器，可增删排序；值存 `modelId` 以便跨用户按同名模型解析 |
 
 ---
 

@@ -3,6 +3,7 @@
  */
 
 export { CatalogSnapshotCard } from './CatalogSnapshotCard';
+export { FeatureModelsTab } from './FeatureModelsTab';
 export { ModelCard } from './ModelCard';
 export { ModelRankingCard } from './ModelRankingCard';
 export { TaskProgress } from './TaskProgress';
