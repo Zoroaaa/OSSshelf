@@ -32,7 +32,10 @@ const CATEGORY_LABELS: Record<string, string> = {
   rag: 'RAG 配置',
   ingest: '上传解析',
   retry: '重试与超时',
-  quota: '配额与限流',
+  limit: '全局用户限制',
+  probe: '批量测试',
+  ranking: '模型榜单',
+  extract: '文档抽取与多模态',
   ui: '前端交互',
   prompt: '提示词模板',
 };
@@ -47,7 +50,10 @@ const CATEGORY_ORDER = [
   'rag',
   'ingest',
   'retry',
-  'quota',
+  'limit',
+  'probe',
+  'ranking',
+  'extract',
   'ui',
   'prompt',
 ];

@@ -14,7 +14,14 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import type { Env } from '../../types/env';
 import { logger } from '@osshelf/shared';
-import { AI_REQUEST_DEFAULTS, AI_MODEL_DEFAULTS, getAiConfigNumber, getAiConfigString } from './aiConfigService';
+import {
+  AI_MODEL_DEFAULTS,
+  AI_REQUEST_DEFAULTS,
+  getAiConfigBoolean,
+  getAiConfigJson,
+  getAiConfigNumber,
+  getAiConfigString,
+} from './aiConfigService';
 import { decryptCredential, getEncryptionKey, isAesGcmFormat } from '../crypto';
 import { AiError, mapAiError } from './aiErrors';
 import { MODEL_ID_FORMAT_HINT, pickSupportedModelId } from './modelId';
@@ -162,6 +169,55 @@ export async function resolveModelRuntime(env: Env, userId: string, modelId?: st
   const config = await resolveNormalizedConfig(env, userId, modelId);
   const model = await createLanguageModel(env, config);
   return { model, config };
+}
+
+/**
+ * 回退模型列表：只读配置，去重、去空、排除主模型，最多 3 个。
+ * 放在 modelRuntime 内，保证 Agent 流式与后台 completeText 共用同一份策略。
+ */
+export async function resolveFallbackModelIds(env: Env, primaryModelId: string): Promise<string[]> {
+  const [enabled, raw] = await Promise.all([
+    getAiConfigBoolean(env, 'ai.model.fallback_enabled', AI_MODEL_DEFAULTS.fallbackEnabled),
+    getAiConfigJson<string[]>(env, 'ai.model.fallback_models', [...AI_MODEL_DEFAULTS.fallbackModels]),
+  ]);
+  if (!enabled || !Array.isArray(raw)) return [];
+
+  const seen = new Set<string>([primaryModelId]);
+  const result: string[] = [];
+  for (const id of raw) {
+    if (typeof id !== 'string') continue;
+    const trimmed = id.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= 3) break;
+  }
+  return result;
+}
+
+/**
+ * Agent 启动阶段回退：主模型配置无效/不可解析时尝试回退列表。
+ * 注意：流式开始后的网络中断不在本函数覆盖范围内（那需要重放整轮对话，风险更高）。
+ */
+export async function resolveModelRuntimeWithFallback(
+  env: Env,
+  userId: string,
+  modelId?: string
+): Promise<ResolvedModelRuntime> {
+  try {
+    return await resolveModelRuntime(env, userId, modelId);
+  } catch (error) {
+    const fallbackIds = await resolveFallbackModelIds(env, modelId ?? '');
+    for (const fallbackId of fallbackIds) {
+      try {
+        logger.warn(AI_LOG_MODULE, 'Primary model unavailable, trying fallback', { modelId, fallbackId });
+        return await resolveModelRuntime(env, userId, fallbackId);
+      } catch {
+        // 继续尝试下一个
+      }
+    }
+    throw error;
+  }
 }
 
 /**
@@ -504,16 +560,41 @@ export async function completeText(
   request: CompleteRequest,
   options: { modelId?: string; signal?: AbortSignal } = {}
 ): Promise<CompleteResult> {
-  const config = await resolveNormalizedConfig(env, userId, options.modelId);
-  const timeoutMs = hasImageContent(request.messages) ? await getVisionTimeoutMs(env) : undefined;
+  const primary = await resolveNormalizedConfig(env, userId, options.modelId);
+  const fallbackIds = await resolveFallbackModelIds(env, primary.modelId);
 
-  const model = await createLanguageModel(env, config);
-  return runCompletion(env, model, config, request, {
-    userId,
-    signal: options.signal,
-    record: true,
-    timeoutMs,
-  });
+  const configs: ModelConfig[] = [primary];
+  for (const fallbackId of fallbackIds) {
+    try {
+      configs.push(await resolveNormalizedConfig(env, userId, fallbackId));
+    } catch (error) {
+      logger.warn(AI_LOG_MODULE, 'Failed to resolve fallback model', { fallbackId, error: String(error) });
+    }
+  }
+
+  let lastError: unknown;
+  for (const config of configs) {
+    try {
+      const timeoutMs = hasImageContent(request.messages) ? await getVisionTimeoutMs(env) : undefined;
+      const model = await createLanguageModel(env, config);
+      return await runCompletion(env, model, config, request, {
+        userId,
+        signal: options.signal,
+        record: true,
+        timeoutMs,
+      });
+    } catch (error) {
+      lastError = error;
+      if (config === primary && fallbackIds.length > 0) {
+        logger.warn(AI_LOG_MODULE, 'Primary model call failed, trying fallback', {
+          modelId: config.modelId,
+          error: String(error),
+        });
+      }
+    }
+  }
+
+  throw lastError ?? new AiError('AI_UPSTREAM_ERROR', '没有可用的模型配置');
 }
 
 /**

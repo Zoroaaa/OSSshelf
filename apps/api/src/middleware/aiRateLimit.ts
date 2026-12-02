@@ -26,7 +26,8 @@ export function aiRateLimit(options: { estimatedTokens?: number } = {}): Middlew
     const userId = c.get('userId');
     if (!userId) return next();
 
-    const result = await reserveAiQuota(c.env, userId, { estimatedTokens: options.estimatedTokens });
+    const role = c.get('user')?.role === 'admin' ? 'admin' : 'user';
+    const result = await reserveAiQuota(c.env, userId, { estimatedTokens: options.estimatedTokens, role });
     if (!result.allowed || !result.reservation) {
       const decision = result.decision;
       const message = REASON_MESSAGE[decision.reason ?? 'rate_limit'] ?? 'AI 配额不足';

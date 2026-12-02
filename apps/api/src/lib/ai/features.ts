@@ -24,7 +24,8 @@ import { createTaskRecord } from './aiTaskQueue';
 import { invalidateAsset } from './assetInvalidation';
 import { completeText, transcribeAudio, type CompleteRequest } from './modelRuntime';
 import { decryptSecret } from '../s3client';
-import { getAiConfigString, getAiConfigBoolean, getAiConfigNumber } from './aiConfigService';
+import { AI_EXTRACT_DEFAULTS, getAiConfigString, getAiConfigBoolean, getAiConfigNumber } from './aiConfigService';
+import { extractDocumentText, isDocumentFile } from './documentExtract';
 import { uint8ArrayToBase64, fetchFileBuffer, buildVisionMessageContent, formatBytes } from './utils';
 import type { AiFeatureType } from './types';
 import type { TelegramBotConfig } from '../telegramClient';
@@ -180,7 +181,7 @@ function mapFeatureTypeToConfigKey(featureType: string): keyof FeatureModelConfi
 }
 
 export function canGenerateSummary(mimeType: string | null, fileName: string): boolean {
-  return isEditableFile(mimeType, fileName);
+  return isEditableFile(mimeType, fileName) || isDocumentFile(mimeType, fileName);
 }
 
 export function isImageFile(mimeType: string | null): boolean {
@@ -741,15 +742,35 @@ async function extractTextFromFile(env: Env, file: typeof files.$inferSelect): P
     return '';
   }
 
+  // 截断超长文本，避免大文件（如小说）token 爆炸导致超时
+  // 8000字符 ≈ 2000~3000 tokens，足够生成高质量摘要
+  const MAX_CHARS = 8000;
+
+  if (isDocumentFile(file.mimeType, file.name)) {
+    if (file.documentText) return file.documentText.slice(0, MAX_CHARS);
+    try {
+      const buffer = await fetchFileBuffer(env, file);
+      if (!buffer) return '';
+      const maxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
+      const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars);
+      if (!extracted) return '';
+      await getDb(env.DB)
+        .update(files)
+        .set({ documentText: extracted.text, extractVersion: extracted.version })
+        .where(eq(files.id, file.id));
+      return extracted.text.slice(0, MAX_CHARS);
+    } catch (error) {
+      logger.warn('AI', '文档正文抽取失败，降级为空', { fileId: file.id }, error);
+      return '';
+    }
+  }
+
   try {
     const content = await fetchFileBuffer(env, file);
     if (!content) return '';
 
     const decoder = new TextDecoder('utf-8');
     const text = decoder.decode(content);
-    // 截断超长文本，避免大文件（如小说）token 爆炸导致超时
-    // 8000字符 ≈ 2000~3000 tokens，足够生成高质量摘要
-    const MAX_CHARS = 8000;
     return text.length > MAX_CHARS ? text.slice(0, MAX_CHARS) : text;
   } catch (error) {
     logger.error('AI', '提取文件文本失败', { fileId: file.id }, error);

@@ -19,11 +19,13 @@ import {
   AI_TASK_DEFAULTS,
   AI_TOOL_CONDITIONAL_GROUPS_DEFAULT,
   AI_TOOL_DEFAULTS,
+  getAiConfigBoolean,
   getAiConfigJson,
   getAiConfigNumber,
   getAiConfigString,
 } from './aiConfigService';
 import { recordApprovalRequested, recordToolExecution, upsertPlan, type PlanStepInput } from './planRuntime';
+import { loadToolSemanticRelevance } from './toolRetriever';
 import { logger } from '@osshelf/shared';
 
 const DEFAULT_MAX_RESULT_BYTES = 16_384;
@@ -79,6 +81,53 @@ function normalizeParameters(parameters: unknown): Record<string, unknown> {
   return cloned;
 }
 
+/**
+ * 结果超限时保留结构：数组截断元素、对象截断长字符串，而不是回传一整段 JSON preview。
+ * 预览字符串会让模型丢失字段名，后续推理只能猜；结构化截断至少保留可继续处理的形状。
+ */
+function compactValue(value: unknown, budget: number): unknown {
+  if (budget <= 0) return '[truncated]';
+  if (typeof value === 'string') {
+    return value.length > budget ? `${value.slice(0, budget)}…` : value;
+  }
+  if (Array.isArray(value)) {
+    const output: unknown[] = [];
+    let remaining = budget;
+    for (const item of value) {
+      let size = 0;
+      try {
+        size = JSON.stringify(item)?.length ?? 0;
+      } catch {
+        size = 0;
+      }
+      if (size > remaining) break;
+      output.push(item);
+      remaining -= size;
+    }
+    return output;
+  }
+  if (value && typeof value === 'object') {
+    const output: Record<string, unknown> = {};
+    let remaining = budget;
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      let size = 0;
+      try {
+        size = JSON.stringify(item)?.length ?? 0;
+      } catch {
+        size = 0;
+      }
+      if (size > remaining) {
+        output[key] = typeof item === 'string' ? `${item.slice(0, Math.max(0, remaining))}…` : '[truncated]';
+        break;
+      }
+      output[key] = item;
+      remaining -= size;
+    }
+    return output;
+  }
+  return value;
+}
+
 function truncateResult(value: unknown, maxBytes: number): unknown {
   let serialized: string;
   try {
@@ -93,7 +142,7 @@ function truncateResult(value: unknown, maxBytes: number): unknown {
     truncated: true,
     originalBytes: serialized.length,
     note: `工具结果超过 ${maxBytes} 字节已截断，请缩小查询范围或分页读取`,
-    preview: serialized.slice(0, maxBytes),
+    data: compactValue(value, maxBytes),
   };
 }
 
@@ -138,7 +187,8 @@ async function loadConditionalGroups(env: Env): Promise<ConditionalGroupConfig> 
 function selectToolDefinitions(
   query: string,
   groupsConfig: ConditionalGroupConfig,
-  maxDefinitions: number
+  maxDefinitions: number,
+  semanticRelevance?: Map<string, number>
 ): ToolSelection {
   const queryText = query.slice(0, 500);
   const categoryTools = getToolsByCategory();
@@ -173,30 +223,36 @@ function selectToolDefinitions(
   // 超限时按「常驻 > 查询命中 > 只读核心 > 写操作 > 其他」排序：
   // 保证写工具不会被定义顺序挤掉（多步任务一旦缺写工具就无法完成），
   // 同时让与当前问题相关的工具优先进上下文。
-  // 中文没有空格，整句当 token 永远匹配不到工具描述；这里用「连续二字片段」做相关性打分，
-  // 例如"版本恢复"→ 版本/本恢/恢复，能命中 get_file_versions / restore_version 的描述。
-  const compactQuery = queryText.toLowerCase().replace(/\s+/g, '');
-  const relevanceTokens = new Set<string>();
-  for (let i = 0; i < compactQuery.length - 1 && relevanceTokens.size < 24; i++) {
-    const bigram = compactQuery.slice(i, i + 2);
-    if (/^[\u4e00-\u9fa5]{2}$/.test(bigram)) relevanceTokens.add(bigram);
-  }
-  for (const latin of queryText.toLowerCase().match(/[a-z0-9_-]{2,}/g) ?? []) {
-    if (relevanceTokens.size >= 32) break;
-    relevanceTokens.add(latin);
+  // 优先使用语义召回分数；向量服务不可用时回退到中文二元组关键词打分。
+  let relevance: Map<string, number>;
+  if (semanticRelevance && semanticRelevance.size > 0) {
+    relevance = semanticRelevance;
+  } else {
+    // 中文没有空格，整句当 token 永远匹配不到工具描述；这里用「连续二字片段」做相关性打分，
+    // 例如"版本恢复"→ 版本/本恢/恢复，能命中 get_file_versions / restore_version 的描述。
+    const compactQuery = queryText.toLowerCase().replace(/\s+/g, '');
+    const relevanceTokens = new Set<string>();
+    for (let i = 0; i < compactQuery.length - 1 && relevanceTokens.size < 24; i++) {
+      const bigram = compactQuery.slice(i, i + 2);
+      if (/^[\u4e00-\u9fa5]{2}$/.test(bigram)) relevanceTokens.add(bigram);
+    }
+    for (const latin of queryText.toLowerCase().match(/[a-z0-9_-]{2,}/g) ?? []) {
+      if (relevanceTokens.size >= 32) break;
+      relevanceTokens.add(latin);
+    }
+
+    relevance = new Map<string, number>();
+    for (const { definition } of candidates) {
+      const name = definition.function.name;
+      const haystack = `${name} ${definition.function.description}`.toLowerCase();
+      let hits = 0;
+      for (const token of relevanceTokens) if (haystack.includes(token)) hits++;
+      relevance.set(name, hits);
+    }
   }
 
   const isMatchedGroupMember = (name: string): boolean =>
     groupsConfig.groups.some((group) => includeGroups.has(group.key) && categoryTools[group.key]?.includes(name));
-
-  const relevance = new Map<string, number>();
-  for (const { definition } of candidates) {
-    const name = definition.function.name;
-    const haystack = `${name} ${definition.function.description}`.toLowerCase();
-    let hits = 0;
-    for (const token of relevanceTokens) if (haystack.includes(token)) hits++;
-    relevance.set(name, hits);
-  }
 
   const score = (definition: (typeof TOOL_DEFINITIONS)[number]): number => {
     const name = definition.function.name;
@@ -306,15 +362,49 @@ export async function buildAgentTools(
   const executor = new AgentToolExecutor(env, userId);
   const sessionId = options?.sessionId ?? '';
 
-  const [maxResultBytes, maxDefinitions, groupsConfig, approvalLevel, stepTimeoutMs] = await Promise.all([
+  const [
+    maxResultBytes,
+    maxDefinitions,
+    groupsConfig,
+    approvalLevel,
+    stepTimeoutMs,
+    selectionMode,
+    semanticTopK,
+    subagentEnabled,
+    subagentMaxSteps,
+    subagentAllowedTools,
+  ] = await Promise.all([
     getAiConfigNumber(env, 'ai.tool.max_result_bytes', DEFAULT_MAX_RESULT_BYTES),
     getAiConfigNumber(env, 'ai.tool.max_tool_definitions', AI_TOOL_DEFAULTS.maxToolDefinitions),
     loadConditionalGroups(env),
     getAiConfigString(env, 'ai.task.approval_required_level', AI_TASK_DEFAULTS.approvalRequiredLevel),
     getAiConfigNumber(env, 'ai.task.step_timeout_ms', AI_TASK_DEFAULTS.stepTimeoutMs),
+    getAiConfigString(env, 'ai.tool.selection_mode', AI_TOOL_DEFAULTS.selectionMode),
+    getAiConfigNumber(env, 'ai.tool.semantic_top_k', AI_TOOL_DEFAULTS.semanticTopK),
+    getAiConfigBoolean(env, 'ai.agent.subagent_enabled', AI_AGENT_DEFAULTS.subagentEnabled),
+    getAiConfigNumber(env, 'ai.agent.subagent_max_steps', AI_AGENT_DEFAULTS.subagentMaxSteps),
+    getAiConfigJson<string[]>(env, 'ai.agent.subagent_allowed_tools', [...AI_AGENT_DEFAULTS.subagentAllowedTools]),
   ]);
 
-  const selection = selectToolDefinitions(options?.query ?? '', groupsConfig, Math.max(5, maxDefinitions));
+  // all：不按分组过滤，但受 maxToolDefinitions 约束（默认已放宽到 100）
+  const effectiveGroups =
+    selectionMode === 'all' ? { groups: [], alwaysOnSystemTools: groupsConfig.alwaysOnSystemTools } : groupsConfig;
+  const effectiveMax =
+    selectionMode === 'all'
+      ? TOOL_DEFINITIONS.length
+      : Math.max(5, Math.min(AI_TOOL_DEFAULTS.maxToolDefinitions * 2, maxDefinitions + 20));
+
+  const semanticRelevance =
+    selectionMode === 'hybrid' && options?.query
+      ? await loadToolSemanticRelevance(env, options.query, Math.max(5, semanticTopK))
+      : null;
+
+  const selection = selectToolDefinitions(
+    options?.query ?? '',
+    effectiveGroups,
+    effectiveMax,
+    semanticRelevance ?? undefined
+  );
   const tools: ToolSet = {};
 
   for (const definition of selection.definitions) {
@@ -367,6 +457,39 @@ export async function buildAgentTools(
           logger.error('AgentTool', 'Tool execute threw', { toolName: name, userId, sessionId }, error);
           return wrapUntrusted({ error: `${name} 执行失败: ${message.slice(0, 300)}`, toolName: name });
         }
+      },
+    });
+  }
+
+  // 只读子代理：把"先调研再执行"拆出去，避免主上下文被大量检索结果污染。
+  // 只暴露只读工具，写操作永远留在主 Agent + 审批链路。
+  if (subagentEnabled && sessionId) {
+    const allowedTools = Array.isArray(subagentAllowedTools)
+      ? subagentAllowedTools.filter((name): name is string => typeof name === 'string')
+      : [];
+    tools.run_subagent = tool({
+      description:
+        '把只读调研子任务交给子代理执行。适合"先查清楚再决定怎么做"的场景；子代理只能搜索/读取文件，不能写入。返回子代理的调研结论。',
+      inputSchema: jsonSchema({
+        type: 'object',
+        properties: {
+          task: { type: 'string', description: '清晰的调研任务，包含要回答的问题与范围' },
+          allowed_tools: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选，限定子代理可用的只读工具名；默认使用系统配置',
+          },
+        },
+        required: ['task'],
+        additionalProperties: false,
+      }),
+      execute: async (input: unknown) => {
+        const { runReadOnlySubagent } = await import('./subagent');
+        const args = (input ?? {}) as { task?: unknown; allowed_tools?: unknown };
+        return runReadOnlySubagent(env, userId, args, {
+          maxSteps: Math.max(1, Math.floor(subagentMaxSteps)),
+          allowedTools,
+        });
       },
     });
   }

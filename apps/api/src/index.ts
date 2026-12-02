@@ -52,6 +52,7 @@ import { createDocsRoutes } from './routes/docs';
 import { errorHandler, installErrorHandler, onAppError } from './middleware/error';
 import { runAllCleanupTasks } from './lib/cleanup';
 import { processAiTaskMessage, checkAndCompleteTask } from './lib/ai/aiTaskQueue';
+import { executeModelProbeMessage } from './lib/ai/probeService';
 import type { Env, AiTaskMessage } from './types/env';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -265,6 +266,17 @@ export default {
 
     for (const message of batch.messages) {
       try {
+        // 批量探测不是文件任务，不参与 ai_tasks 的进度汇总
+        if (message.body.type === 'model_probe') {
+          const probeResult = await executeModelProbeMessage(env, message.body);
+          if (probeResult.success) {
+            message.ack();
+          } else {
+            message.retry();
+          }
+          continue;
+        }
+
         const result = await processAiTaskMessage(message.body, env);
 
         if (result.success) {

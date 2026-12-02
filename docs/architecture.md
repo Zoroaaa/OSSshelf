@@ -826,6 +826,46 @@ CREATE UNIQUE INDEX idx_ai_ingest_assets_file ON ai_ingest_assets(file_id);
 
 要点：`ai_task_*` 是任务事实源，DO 回收/断线/审批挂起后按 step 状态续跑；`files_fts_v2` 与 070 的旧 `files_fts`（列名 `id`）并存，旧表只作熔断降级回退。
 
+#### AI 探测与文档抽取（2026-12-02 新增）
+
+```sql
+-- 模型批量可用性/延迟探测（迁移 131）：只记录连通性、TTFT、延迟、成功率，不做质量评分
+CREATE TABLE ai_model_probe_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    repeats INTEGER NOT NULL DEFAULT 2,
+    model_count INTEGER NOT NULL DEFAULT 0,
+    completed_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE TABLE ai_model_probe_results (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    model_row_id TEXT NOT NULL,
+    model_key TEXT NOT NULL,
+    model_name TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    repeat_index INTEGER NOT NULL DEFAULT 0,
+    ok INTEGER NOT NULL DEFAULT 0,
+    latency_ms INTEGER,
+    ttft_ms INTEGER,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    error_code TEXT,
+    error_message TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- 文档正文抽取（迁移 132）：docx/pptx/xlsx/pdf 文本层，索引与摘要复用
+ALTER TABLE files ADD COLUMN document_text TEXT;
+ALTER TABLE files ADD COLUMN extract_version TEXT;
+```
+
+旧 `ai.quota.*` / `ai.rate.*` 已由迁移 131 删除，统一为 `ai.limit.*`（只对非管理员生效，管理员豁免）。
+
 #### 团队相关 (v3.0.0 新增)
 
 ```sql

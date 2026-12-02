@@ -12,6 +12,7 @@ import { getDb, aiTasks, aiTaskItems, files } from '../../db';
 import { eq, and, sql, ne } from 'drizzle-orm';
 import { logger } from '@osshelf/shared';
 import { indexFileVector, buildFileTextForVector } from './vectorIndex';
+import { ensureDerivedText } from './derivedText';
 import { generateFileSummary, generateImageTags } from './features';
 import { invalidateAsset } from './assetInvalidation';
 import { moveFile, softDeleteFile, renameFile } from '../fileService';
@@ -250,6 +251,8 @@ async function handleIndexTask(env: Env, message: AiTaskMessage): Promise<{ succ
   const { fileId, userId, taskId } = message;
 
   try {
+    // 先把文档正文/OCR/转写补齐，再构建检索文本；失败不阻断索引。
+    await ensureDerivedText(env, fileId, userId);
     const text = await buildFileTextForVector(env, fileId);
     if (!text || text.trim().length === 0) {
       return { success: false, error: '文件内容为空' };

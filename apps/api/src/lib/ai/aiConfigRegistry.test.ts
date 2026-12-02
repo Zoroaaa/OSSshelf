@@ -20,6 +20,9 @@ const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.
 
 /** 匹配 getAiConfig / getAiConfigNumber / getAiConfigJson<T>(env, 'key', …) */
 const READ_PATTERN = /getAiConfig\w*(?:<[^(]*>)?\(\s*[^,]+,\s*['"]([^'"]+)['"]/gs;
+/** 批量读取：getAiConfigValues(env, ['a', 'b']) —— 每个数组项都算读取点 */
+const BULK_READ_PATTERN = /getAiConfigValues\(\s*[^,]+,\s*\[([\s\S]*?)\]/g;
+const QUOTED_KEY_PATTERN = /['"]([^'"]+)['"]/g;
 
 function collectTsFiles(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -45,6 +48,15 @@ function collectReadPoints(): Map<string, string[]> {
       const list = points.get(key) ?? [];
       list.push(path.relative(srcRoot, file));
       points.set(key, list);
+    }
+    for (const match of content.matchAll(BULK_READ_PATTERN)) {
+      for (const keyMatch of (match[1] ?? '').matchAll(QUOTED_KEY_PATTERN)) {
+        const key = keyMatch[1];
+        if (!key) continue;
+        const list = points.get(key) ?? [];
+        list.push(path.relative(srcRoot, file));
+        points.set(key, list);
+      }
     }
   }
   return points;

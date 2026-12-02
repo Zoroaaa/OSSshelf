@@ -9,7 +9,7 @@
  */
 
 import { getDb, aiConfig } from '../../db';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type { Env } from '../../types/env';
 import { logger } from '@osshelf/shared';
 import { AI_CONFIG_LOG_MODULE } from './constants';
@@ -53,9 +53,9 @@ export type AiConfigValue = string | number | boolean | object | null;
  */
 export const AI_REQUEST_DEFAULTS = {
   maxRetries: 3,
-  timeoutMs: 30_000,
+  timeoutMs: 60_000,
   /** 图片理解请求（含流式）独立超时：截图/大图通常比纯文本慢一个数量级 */
-  visionTimeoutMs: 120_000,
+  visionTimeoutMs: 180_000,
 } as const;
 
 /**
@@ -63,12 +63,20 @@ export const AI_REQUEST_DEFAULTS = {
  * 规则：业务代码只允许引用这里的常量，不得再写字面量（aiConfigRegistry.test.ts 静态守卫）。
  */
 export const AI_AGENT_DEFAULTS = {
-  maxSteps: 20,
-  maxContextTokens: 100_000,
+  maxSteps: 50,
+  maxContextTokens: 200_000,
+  /**
+   * 模型未声明 contextWindow 时的回退窗口。
+   * 实际预算 = min(maxContextTokens, contextWindow ?? fallback) × (1 - reserveRatio)，
+   * 避免 128k 模型被 200k 预算撑爆，也避免 1M 模型浪费容量。
+   */
+  fallbackContextTokens: 128_000,
+  /** 为输出/工具调用预留的上下文比例 */
+  contextReserveRatio: 0.2,
   /** 历史消息可占用的上下文比例 */
   contextHistoryRatio: 0.7,
   minKeepMessages: 2,
-  maxContextFiles: 5,
+  maxContextFiles: 10,
   memoryExtractInterval: 4,
   maxPersistedMessages: 200,
   streamStallTimeoutMs: 120_000,
@@ -84,6 +92,27 @@ export const AI_AGENT_DEFAULTS = {
   tokenCharsPerToken: 4,
   /** token 估算系数：CJK 字符每字约多少 token */
   cjkTokensPerChar: 0.67,
+  /** 历史超预算时先摘要压缩，而不是直接丢弃（Claude Code / OpenHands 的上下文压缩思路） */
+  compactionEnabled: true,
+  /** 压缩摘要的目标 token 数（用于限制摘要长度） */
+  compactionMaxTokens: 1_200,
+  /** 压缩模型；空字符串表示沿用当前会话模型 */
+  compactionModel: '',
+  /** 只读子代理：把"先调研再执行"拆成独立步数预算 */
+  subagentEnabled: true,
+  subagentMaxSteps: 8,
+  subagentAllowedTools: [
+    'search_files',
+    'list_files',
+    'read_file_text',
+    'get_file_details',
+    'get_file_content',
+    'get_file_versions',
+    'search_content',
+    'ask_knowledge_base',
+  ],
+  /** 记忆提取异步执行，不阻塞回复 */
+  memoryExtractAsync: true,
 } as const;
 
 export const AI_RAG_DEFAULTS = {
@@ -115,15 +144,60 @@ export const AI_INGEST_DEFAULTS = {
   maxAttempts: 3,
 } as const;
 
-export const AI_TOOL_DEFAULTS = {  /**
-   * 条件注入后实际候选约 70 个；40 会因定义顺序把写工具挤掉（多步任务直接不可用），
-   * 60 只裁掉最不相关的尾部工具，仍显著低于全量近百个。
+export const AI_TOOL_DEFAULTS = {
+  /**
+   * 条件注入后实际候选约 70 个；40 会因定义顺序把写工具挤掉（多步任务直接不可用）。
+   * 全量工具约 113 个，100 只裁掉最不相关的尾部；语义选择上线后按 Top-K 再收敛。
    */
-  maxToolDefinitions: 60,
+  maxToolDefinitions: 100,
+  /** 工具选择：regex=仅关键词分组；hybrid=语义召回 + 关键词分组；all=不筛选 */
+  selectionMode: 'hybrid' as 'regex' | 'hybrid' | 'all',
+  /** 语义召回进入候选的工具数量 */
+  semanticTopK: 30,
+} as const;
+
+/**
+ * 全局用户限制：只对非管理员生效，管理员默认豁免。
+ * 0 表示不限制；enabled=false 时所有用户都不限制（保留给单租户/自用部署）。
+ */
+export const AI_LIMIT_DEFAULTS = {
+  enabled: true,
+  adminExempt: true,
+  dailyTokens: 2_000_000,
+  dailyRequests: 1_000,
+  requestsPerMinute: 60,
+  estimatedTokensPerRequest: 1_000,
+} as const;
+
+/** 批量可用性/延迟探测：不做质量评分，只记录连通性、TTFT、延迟、成功率 */
+export const AI_PROBE_DEFAULTS = {
+  repeats: 2,
+  maxModelsPerRun: 20,
+  timeoutMs: 30_000,
+} as const;
+
+/** 外部免费榜单快照：离线导入，运行时只读，不抓取 */
+export const AI_RANKING_DEFAULTS = {
+  enabled: true,
+  source: 'lmarena',
+} as const;
+
+/** 文档抽取 / OCR / 转写：默认只对索引任务做一次，避免重复消耗 */
+export const AI_EXTRACT_DEFAULTS = {
+  enabled: true,
+  maxChars: 200_000,
+  maxFileBytes: 30 * 1024 * 1024,
+  ocrAutoEnabled: false,
+  transcriptionAutoEnabled: true,
+  transcriptionProvider: 'workers-ai',
 } as const;
 
 export const AI_MODEL_DEFAULTS = {
   anthropicThinkingBudget: 1024,
+  /** 主模型失败（限流/超时/配置错误）时是否尝试回退模型 */
+  fallbackEnabled: true,
+  /** 回退模型 ID 列表，按顺序尝试；空数组表示关闭 */
+  fallbackModels: [] as string[],
 } as const;
 
 export const AI_UI_DEFAULTS = {
@@ -170,14 +244,25 @@ export const SYSTEM_CONFIG_UI_META: Record<string, AiConfigUiMeta> = {
   'ai.agent.max_steps': { min: 1, max: 100, step: 1, unit: '步' },
   'ai.agent.max_context_tokens': {
     min: 10_000,
-    max: 400_000,
+    max: 2_000_000,
     step: 1_000,
     unit: 'tokens',
   },
+  'ai.agent.fallback_context_tokens': {
+    min: 8_000,
+    max: 2_000_000,
+    step: 1_000,
+    unit: 'tokens',
+  },
+  'ai.agent.context_reserve_ratio': { min: 0, max: 0.5, step: 0.01 },
   'ai.agent.context_history_ratio': { min: 0.1, max: 1, step: 0.05 },
   'ai.agent.min_keep_messages': { min: 0, max: 50, step: 1, unit: '条', advanced: true },
-  'ai.agent.max_context_files': { min: 1, max: 20, step: 1, unit: '个' },
+  'ai.agent.max_context_files': { min: 1, max: 50, step: 1, unit: '个' },
   'ai.agent.memory_extract_interval': { min: 1, max: 50, step: 1, unit: '轮', advanced: true },
+  'ai.agent.compaction_max_tokens': { min: 200, max: 8_000, step: 100, unit: 'tokens', advanced: true },
+  'ai.agent.compaction_model': { advanced: true },
+  'ai.agent.subagent_max_steps': { min: 1, max: 30, step: 1, unit: '步', advanced: true },
+  'ai.agent.subagent_allowed_tools': { multiline: true, rows: 6, advanced: true },
   'ai.agent.max_persisted_messages': { min: 20, max: 2_000, step: 10, unit: '条', advanced: true },
   'ai.agent.stream_stall_timeout_ms': { min: 30_000, max: 600_000, step: 1_000, unit: 'ms', advanced: true },
   'ai.agent.ticket_ttl_ms': { min: 60_000, max: 3_600_000, step: 60_000, unit: 'ms', advanced: true },
@@ -209,7 +294,16 @@ export const SYSTEM_CONFIG_UI_META: Record<string, AiConfigUiMeta> = {
     ],
   },
   'ai.tool.conditional_groups': { multiline: true, rows: 8, advanced: true },
-  'ai.tool.max_tool_definitions': { min: 5, max: 120, step: 1, unit: '个' },
+  'ai.tool.max_tool_definitions': { min: 5, max: 130, step: 1, unit: '个' },
+  'ai.tool.selection_mode': {
+    options: [
+      { label: '语义 + 关键词（推荐）', value: 'hybrid' },
+      { label: '仅关键词', value: 'regex' },
+      { label: '不筛选', value: 'all' },
+    ],
+  },
+  'ai.tool.semantic_top_k': { min: 5, max: 100, step: 1, unit: '个', advanced: true },
+  'ai.model.fallback_models': { multiline: true, rows: 4, advanced: true },
   'ai.model.anthropic_thinking_budget': { min: 512, max: 8_192, step: 256, unit: 'tokens', advanced: true },
   'ai.ui.connect_timeout_ms': { min: 3_000, max: 60_000, step: 1_000, unit: 'ms', advanced: true },
   'ai.ui.identity_wait_ms': { min: 3_000, max: 60_000, step: 1_000, unit: 'ms', advanced: true },
@@ -218,16 +312,25 @@ export const SYSTEM_CONFIG_UI_META: Record<string, AiConfigUiMeta> = {
   'ai.ui.capability_tags': { multiline: true, rows: 4 },
   'ai.tool.max_image_size_bytes': { min: 0, max: 52_428_800, step: 1_024, unit: 'bytes' },
   'ai.transcription.max_file_size_bytes': { min: 1_048_576, max: 104_857_600, step: 1_048_576, unit: 'bytes' },
-  'ai.tool.text_chunk_size': { min: 100, max: 10_000, step: 100, unit: '字符' },
-  'ai.tool.max_result_bytes': { min: 1_024, max: 1_048_576, step: 1_024, unit: 'bytes' },
+  'ai.tool.text_chunk_size': { min: 100, max: 20_000, step: 100, unit: '字符' },
+  'ai.tool.max_result_bytes': { min: 1_024, max: 2_097_152, step: 1_024, unit: 'bytes' },
   'ai.rag.rerank_enabled': { advanced: false },
   'ai.request.max_retries': { min: 0, max: 10, step: 1, unit: '次', advanced: true },
-  'ai.request.timeout_ms': { min: 5_000, max: 120_000, step: 1_000, unit: 'ms' },
-  'ai.request.vision_timeout_ms': { min: 5_000, max: 300_000, step: 1_000, unit: 'ms' },
-  'ai.quota.daily_tokens': { min: 0, max: 100_000_000, step: 1_000, unit: 'tokens' },
-  'ai.quota.daily_requests': { min: 0, max: 100_000, step: 1, unit: '次' },
-  'ai.quota.estimated_tokens_per_request': { min: 0, max: 200_000, step: 100, unit: 'tokens', advanced: true },
-  'ai.rate.requests_per_minute': { min: 0, max: 10_000, step: 1, unit: '次/分' },
+  'ai.request.timeout_ms': { min: 5_000, max: 300_000, step: 1_000, unit: 'ms' },
+  'ai.request.vision_timeout_ms': { min: 5_000, max: 600_000, step: 1_000, unit: 'ms' },
+  'ai.limit.non_admin.daily_tokens': { min: 0, max: 100_000_000, step: 10_000, unit: 'tokens' },
+  'ai.limit.non_admin.daily_requests': { min: 0, max: 100_000, step: 10, unit: '次' },
+  'ai.limit.non_admin.requests_per_minute': { min: 0, max: 10_000, step: 1, unit: '次/分' },
+  'ai.limit.estimated_tokens_per_request': { min: 0, max: 200_000, step: 100, unit: 'tokens', advanced: true },
+  'ai.probe.repeats': { min: 1, max: 10, step: 1, unit: '次' },
+  'ai.probe.max_models_per_run': { min: 1, max: 100, step: 1, unit: '个' },
+  'ai.probe.timeout_ms': { min: 5_000, max: 180_000, step: 1_000, unit: 'ms' },
+  'ai.ranking.source': { advanced: true },
+  'ai.extract.max_chars': { min: 1_000, max: 2_000_000, step: 1_000, unit: '字符' },
+  'ai.extract.max_file_bytes': { min: 1_048_576, max: 104_857_600, step: 1_048_576, unit: 'bytes' },
+  'ai.transcription.provider': {
+    options: [{ label: 'Cloudflare Workers AI', value: 'workers-ai' }],
+  },
   'ai.summary.prompt.default': { multiline: true, rows: 6 },
   'ai.summary.prompt.code': { multiline: true, rows: 6 },
   'ai.summary.prompt.markdown': { multiline: true, rows: 6 },
@@ -382,9 +485,9 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.agent.max_steps',
     category: 'agent',
     label: 'Agent 最大推理步数',
-    description: '单轮对话中模型可执行的最大推理/工具步数',
+    description: '单轮对话中模型可执行的最大推理/工具步数；多步整理/审计任务建议 30-50',
     valueType: 'number',
-    defaultValue: '20',
+    defaultValue: String(AI_AGENT_DEFAULTS.maxSteps),
     isEditable: true,
     sortOrder: 18,
   },
@@ -392,9 +495,9 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.agent.max_context_tokens',
     category: 'agent',
     label: '最大上下文Token数',
-    description: 'Agent对话历史的最大Token预算，超出时裁剪最早的消息',
+    description: '上下文预算上限；实际值 = min(该值, 模型 contextWindow 或回退窗口) × (1 - 预留比例)',
     valueType: 'number',
-    defaultValue: '100000',
+    defaultValue: String(AI_AGENT_DEFAULTS.maxContextTokens),
     isEditable: true,
     sortOrder: 17,
   },
@@ -404,7 +507,7 @@ const DEFAULT_CONFIGS: Array<{
     label: '图片最大大小(字节)',
     description: '允许AI分析的图片最大字节数（超过则跳过分析）',
     valueType: 'number',
-    defaultValue: '5242880',
+    defaultValue: '10485760',
     isEditable: true,
     sortOrder: 21,
   },
@@ -422,9 +525,9 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.tool.text_chunk_size',
     category: 'tool',
     label: '文本分段大小',
-    description: '读取文件内容时每段的字符数',
+    description: '读取文件内容时每段的字符数；默认 4000，减少大文件的分段调用次数',
     valueType: 'number',
-    defaultValue: '1500',
+    defaultValue: '4000',
     isEditable: true,
     sortOrder: 22,
   },
@@ -432,9 +535,9 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.tool.max_result_bytes',
     category: 'tool',
     label: '工具结果最大字节数',
-    description: '单次工具结果注入模型上下文前的截断阈值',
+    description: '单次工具结果注入模型上下文前的压缩阈值（保留结构，不再只回传预览字符串）',
     valueType: 'number',
-    defaultValue: '16384',
+    defaultValue: '65536',
     isEditable: true,
     sortOrder: 23,
   },
@@ -442,9 +545,9 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.rag.rerank_enabled',
     category: 'rag',
     label: '启用检索重排',
-    description: '混合检索后是否使用 bge-reranker 对候选结果重排',
+    description: '混合检索后是否使用 bge-reranker 对候选结果重排；默认开启，失败自动回退融合排序',
     valueType: 'boolean',
-    defaultValue: 'false',
+    defaultValue: 'true',
     isEditable: true,
     sortOrder: 29,
   },
@@ -455,7 +558,7 @@ const DEFAULT_CONFIGS: Array<{
     description: '模型请求失败后的重试次数（不含首次请求）',
     valueType: 'number',
     defaultValue: String(AI_REQUEST_DEFAULTS.maxRetries),
-    isEditable: false,
+    isEditable: true,
     sortOrder: 30,
   },
   {
@@ -472,41 +575,181 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.request.vision_timeout_ms',
     category: 'retry',
     label: '视觉请求超时时间(ms)',
-    description: '图片理解请求（含流式输出）的超时时间；截图/大图较慢，默认 120 秒',
+    description: '图片理解请求（含流式输出）的超时时间；截图/大图较慢，默认 180 秒',
     valueType: 'number',
     defaultValue: String(AI_REQUEST_DEFAULTS.visionTimeoutMs),
     isEditable: true,
     sortOrder: 31,
   },
   {
-    key: 'ai.quota.daily_tokens',
-    category: 'quota',
-    label: '每日 Token 配额',
-    description: '单用户每日 input+output token 上限（<=0 表示不限制）',
-    valueType: 'number',
-    defaultValue: '200000',
+    key: 'ai.limit.enabled',
+    category: 'limit',
+    label: '启用全局用户限制',
+    description: '关闭后所有用户都不受限（单租户/自用部署）；开启时只限制非管理员',
+    valueType: 'boolean',
+    defaultValue: String(AI_LIMIT_DEFAULTS.enabled),
     isEditable: true,
     sortOrder: 33,
   },
   {
-    key: 'ai.quota.daily_requests',
-    category: 'quota',
-    label: '每日请求配额',
-    description: '单用户每日 AI 请求次数上限（<=0 表示不限制）',
-    valueType: 'number',
-    defaultValue: '200',
+    key: 'ai.limit.admin_exempt',
+    category: 'limit',
+    label: '管理员豁免',
+    description: '开启后管理员不受日 token/日请求/每分钟请求限制',
+    valueType: 'boolean',
+    defaultValue: String(AI_LIMIT_DEFAULTS.adminExempt),
     isEditable: true,
     sortOrder: 34,
   },
   {
-    key: 'ai.rate.requests_per_minute',
-    category: 'quota',
-    label: '每分钟请求上限',
-    description: '单用户每分钟 AI 请求次数上限（<=0 表示不限制）',
+    key: 'ai.limit.non_admin.daily_tokens',
+    category: 'limit',
+    label: '非管理员每日 Token 上限',
+    description: '单用户每日 input+output token 上限（<=0 表示不限制）；默认 200 万，约够 20-40 轮长对话',
     valueType: 'number',
-    defaultValue: '20',
+    defaultValue: String(AI_LIMIT_DEFAULTS.dailyTokens),
     isEditable: true,
     sortOrder: 35,
+  },
+  {
+    key: 'ai.limit.non_admin.daily_requests',
+    category: 'limit',
+    label: '非管理员每日请求上限',
+    description: '单用户每日 AI 请求次数上限（<=0 表示不限制）；批量任务/建议/测试都会计数',
+    valueType: 'number',
+    defaultValue: String(AI_LIMIT_DEFAULTS.dailyRequests),
+    isEditable: true,
+    sortOrder: 36,
+  },
+  {
+    key: 'ai.limit.non_admin.requests_per_minute',
+    category: 'limit',
+    label: '非管理员每分钟请求上限',
+    description: '单用户每分钟 AI 请求次数上限（<=0 表示不限制）；防循环/滥用，不限制长任务',
+    valueType: 'number',
+    defaultValue: String(AI_LIMIT_DEFAULTS.requestsPerMinute),
+    isEditable: true,
+    sortOrder: 37,
+  },
+  {
+    key: 'ai.limit.estimated_tokens_per_request',
+    category: 'limit',
+    label: '单次请求估算 Token',
+    description: '无明确输入时用于配额预扣的保守估算值；真实用量以模型返回为准',
+    valueType: 'number',
+    defaultValue: String(AI_LIMIT_DEFAULTS.estimatedTokensPerRequest),
+    isEditable: true,
+    sortOrder: 38,
+  },
+  {
+    key: 'ai.probe.repeats',
+    category: 'probe',
+    label: '批量测试重复次数',
+    description: '每个模型重复探测次数；至少 2 次才能给出 p50/p95 延迟',
+    valueType: 'number',
+    defaultValue: String(AI_PROBE_DEFAULTS.repeats),
+    isEditable: true,
+    sortOrder: 39,
+  },
+  {
+    key: 'ai.probe.max_models_per_run',
+    category: 'probe',
+    label: '单次批量测试模型上限',
+    description: '一次批量测试最多选择的模型数量，避免误选全部模型产生大量调用',
+    valueType: 'number',
+    defaultValue: String(AI_PROBE_DEFAULTS.maxModelsPerRun),
+    isEditable: true,
+    sortOrder: 39,
+  },
+  {
+    key: 'ai.probe.timeout_ms',
+    category: 'probe',
+    label: '单次探测超时(ms)',
+    description: '单个模型单次探测的超时时间；超时计为失败并记录错误码',
+    valueType: 'number',
+    defaultValue: String(AI_PROBE_DEFAULTS.timeoutMs),
+    isEditable: true,
+    sortOrder: 39,
+  },
+  {
+    key: 'ai.ranking.enabled',
+    category: 'ranking',
+    label: '启用外部榜单',
+    description: '是否在模型页展示离线导入的外部榜单排名；不涉及运行时抓取',
+    valueType: 'boolean',
+    defaultValue: String(AI_RANKING_DEFAULTS.enabled),
+    isEditable: true,
+    sortOrder: 39,
+  },
+  {
+    key: 'ai.ranking.source',
+    category: 'ranking',
+    label: '榜单来源标识',
+    description: '离线快照的来源标识（如 lmarena），仅用于展示与匹配',
+    valueType: 'string',
+    defaultValue: AI_RANKING_DEFAULTS.source,
+    isEditable: true,
+    sortOrder: 39,
+  },
+  {
+    key: 'ai.extract.enabled',
+    category: 'extract',
+    label: '启用文档文本抽取',
+    description: '索引时从 PDF/DOCX/PPTX/XLSX 抽取正文，参与摘要、标签与检索',
+    valueType: 'boolean',
+    defaultValue: String(AI_EXTRACT_DEFAULTS.enabled),
+    isEditable: true,
+    sortOrder: 40,
+  },
+  {
+    key: 'ai.extract.max_chars',
+    category: 'extract',
+    label: '单文件抽取字符上限',
+    description: '抽取正文的最大字符数，超出截断，避免大文件撑爆上下文',
+    valueType: 'number',
+    defaultValue: String(AI_EXTRACT_DEFAULTS.maxChars),
+    isEditable: true,
+    sortOrder: 40,
+  },
+  {
+    key: 'ai.extract.max_file_bytes',
+    category: 'extract',
+    label: '文档抽取大小上限(字节)',
+    description: '超过该大小的文档跳过服务端抽取；可在上传端用浏览器抽取兜底',
+    valueType: 'number',
+    defaultValue: String(AI_EXTRACT_DEFAULTS.maxFileBytes),
+    isEditable: true,
+    sortOrder: 40,
+  },
+  {
+    key: 'ai.ocr.auto_enabled',
+    category: 'extract',
+    label: '自动 OCR 图片',
+    description: '索引图片时自动 OCR；默认关闭，避免对所有图片产生视觉调用成本',
+    valueType: 'boolean',
+    defaultValue: String(AI_EXTRACT_DEFAULTS.ocrAutoEnabled),
+    isEditable: true,
+    sortOrder: 40,
+  },
+  {
+    key: 'ai.transcription.auto_enabled',
+    category: 'extract',
+    label: '自动转写音视频',
+    description: '索引音频/视频时自动转写（仅支持 Workers AI Whisper 大小限制内的文件）',
+    valueType: 'boolean',
+    defaultValue: String(AI_EXTRACT_DEFAULTS.transcriptionAutoEnabled),
+    isEditable: true,
+    sortOrder: 40,
+  },
+  {
+    key: 'ai.transcription.provider',
+    category: 'extract',
+    label: '转写供应商',
+    description: '当前内置仅 workers-ai；其他值会被拒绝，留作外部 STT 适配器扩展点',
+    valueType: 'string',
+    defaultValue: AI_EXTRACT_DEFAULTS.transcriptionProvider,
+    isEditable: true,
+    sortOrder: 40,
   },
   {
     key: 'ai.summary.prompt.default',
@@ -579,12 +822,102 @@ const DEFAULT_CONFIGS: Array<{
     sortOrder: 25,
   },
   {
+    key: 'ai.agent.fallback_context_tokens',
+    category: 'agent',
+    label: '模型上下文回退窗口',
+    description: '模型未声明 contextWindow 时使用的窗口；实际预算取它与最大上下文预算的较小值',
+    valueType: 'number',
+    defaultValue: String(AI_AGENT_DEFAULTS.fallbackContextTokens),
+    isEditable: true,
+    sortOrder: 25,
+  },
+  {
+    key: 'ai.agent.context_reserve_ratio',
+    category: 'agent',
+    label: '上下文输出预留比例',
+    description: '从模型窗口中预留给输出与工具调用的比例（0-0.5）；默认 0.2',
+    valueType: 'number',
+    defaultValue: String(AI_AGENT_DEFAULTS.contextReserveRatio),
+    isEditable: true,
+    sortOrder: 25,
+  },
+  {
     key: 'ai.agent.memory_extract_interval',
     category: 'agent',
     label: '记忆提取间隔',
     description: '每 N 轮对话触发一次跨会话记忆提取（0 或负数按 1 处理）',
     valueType: 'number',
     defaultValue: String(AI_AGENT_DEFAULTS.memoryExtractInterval),
+    isEditable: true,
+    sortOrder: 26,
+  },
+  {
+    key: 'ai.agent.compaction_enabled',
+    category: 'agent',
+    label: '启用历史压缩',
+    description: '历史超预算时先把旧消息摘要成要点，再保留最近消息；关闭则直接裁剪',
+    valueType: 'boolean',
+    defaultValue: String(AI_AGENT_DEFAULTS.compactionEnabled),
+    isEditable: true,
+    sortOrder: 26,
+  },
+  {
+    key: 'ai.agent.compaction_max_tokens',
+    category: 'agent',
+    label: '历史摘要目标 Token',
+    description: '压缩摘要的目标长度；过大占用预算，过小丢失细节',
+    valueType: 'number',
+    defaultValue: String(AI_AGENT_DEFAULTS.compactionMaxTokens),
+    isEditable: true,
+    sortOrder: 26,
+  },
+  {
+    key: 'ai.agent.compaction_model',
+    category: 'agent',
+    label: '历史压缩模型',
+    description: '留空表示沿用当前会话模型；建议配一个便宜且稳定的模型',
+    valueType: 'string',
+    defaultValue: AI_AGENT_DEFAULTS.compactionModel,
+    isEditable: true,
+    sortOrder: 26,
+  },
+  {
+    key: 'ai.agent.subagent_enabled',
+    category: 'agent',
+    label: '启用只读子代理',
+    description: '允许主 Agent 把调研类子任务交给只读子代理，独立步数预算，减少主上下文污染',
+    valueType: 'boolean',
+    defaultValue: String(AI_AGENT_DEFAULTS.subagentEnabled),
+    isEditable: true,
+    sortOrder: 26,
+  },
+  {
+    key: 'ai.agent.subagent_max_steps',
+    category: 'agent',
+    label: '子代理最大步数',
+    description: '只读子代理单次任务的最大推理/工具步数',
+    valueType: 'number',
+    defaultValue: String(AI_AGENT_DEFAULTS.subagentMaxSteps),
+    isEditable: true,
+    sortOrder: 26,
+  },
+  {
+    key: 'ai.agent.subagent_allowed_tools',
+    category: 'agent',
+    label: '子代理允许工具',
+    description: 'JSON 字符串数组；只允许只读工具，写操作绝不进入子代理',
+    valueType: 'json',
+    defaultValue: JSON.stringify(AI_AGENT_DEFAULTS.subagentAllowedTools),
+    isEditable: true,
+    sortOrder: 26,
+  },
+  {
+    key: 'ai.agent.memory_extract_async',
+    category: 'agent',
+    label: '记忆提取异步化',
+    description: '开启后用 waitUntil 在回复结束后提取记忆，避免阻塞本轮响应',
+    valueType: 'boolean',
+    defaultValue: String(AI_AGENT_DEFAULTS.memoryExtractAsync),
     isEditable: true,
     sortOrder: 26,
   },
@@ -859,6 +1192,46 @@ const DEFAULT_CONFIGS: Array<{
     sortOrder: 85,
   },
   {
+    key: 'ai.tool.selection_mode',
+    category: 'tool',
+    label: '工具选择模式',
+    description: 'hybrid=语义召回+关键词分组（推荐）；regex=仅关键词分组；all=不筛选',
+    valueType: 'string',
+    defaultValue: AI_TOOL_DEFAULTS.selectionMode,
+    isEditable: true,
+    sortOrder: 85,
+  },
+  {
+    key: 'ai.tool.semantic_top_k',
+    category: 'tool',
+    label: '语义召回工具数',
+    description: '语义工具选择进入候选的数量；过小会漏工具，过大增加 prompt',
+    valueType: 'number',
+    defaultValue: String(AI_TOOL_DEFAULTS.semanticTopK),
+    isEditable: true,
+    sortOrder: 85,
+  },
+  {
+    key: 'ai.model.fallback_enabled',
+    category: 'model',
+    label: '启用模型回退',
+    description: '主模型限流/超时/配置错误时，按回退列表尝试下一个模型',
+    valueType: 'boolean',
+    defaultValue: String(AI_MODEL_DEFAULTS.fallbackEnabled),
+    isEditable: true,
+    sortOrder: 86,
+  },
+  {
+    key: 'ai.model.fallback_models',
+    category: 'model',
+    label: '回退模型列表',
+    description: 'JSON 字符串数组，按顺序尝试；空数组表示关闭回退',
+    valueType: 'json',
+    defaultValue: JSON.stringify(AI_MODEL_DEFAULTS.fallbackModels),
+    isEditable: true,
+    sortOrder: 86,
+  },
+  {
     key: 'ai.model.anthropic_thinking_budget',
     category: 'model',
     label: 'Anthropic 思考预算',
@@ -919,16 +1292,6 @@ const DEFAULT_CONFIGS: Array<{
     sortOrder: 94,
   },
   {
-    key: 'ai.quota.estimated_tokens_per_request',
-    category: 'quota',
-    label: '请求预估 Token',
-    description: '无法精确预估输入时的默认预扣 token 数，用于配额原子预扣',
-    valueType: 'number',
-    defaultValue: '1000',
-    isEditable: true,
-    sortOrder: 38,
-  },
-  {
     key: 'ai.feature.auto_process_enabled',
     category: 'feature',
     label: '启用自动处理',
@@ -978,27 +1341,29 @@ export async function initializeAiConfig(env: Env): Promise<void> {
 
   // 多 isolate 可能同时初始化（部署后首批请求、并发管理页），key 唯一约束会让后来的插入冲突，
   // 冲突只代表别的 isolate 已写入，忽略即可，否则整个 /system-config 会 500。
-  for (const config of missingConfigs) {
-    const now = new Date().toISOString();
+  const now = new Date().toISOString();
+  const rows = missingConfigs.map((config) => ({
+    id: crypto.randomUUID(),
+    ...config,
+    stringValue: config.valueType === 'string' ? config.defaultValue : null,
+    numberValue: config.valueType === 'number' ? parseFloat(config.defaultValue) : null,
+    booleanValue: config.valueType === 'boolean' ? config.defaultValue === 'true' : false,
+    jsonValue: config.valueType === 'json' ? config.defaultValue : null,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  // D1 绑定参数上限约 100；ai_config 约 17 列，按 5 行一批，避免 70+ 条逐条 INSERT 拖慢首批请求。
+  const CONFIG_INSERT_BATCH = 5;
+  for (let index = 0; index < rows.length; index += CONFIG_INSERT_BATCH) {
     await db
       .insert(aiConfig)
-      .values({
-        id: crypto.randomUUID(),
-        ...config,
-        stringValue: config.valueType === 'string' ? config.defaultValue : null,
-        numberValue: config.valueType === 'number' ? parseFloat(config.defaultValue) : null,
-        booleanValue: config.valueType === 'boolean' ? config.defaultValue === 'true' : false,
-        jsonValue: config.valueType === 'json' ? config.defaultValue : null,
-        createdAt: now,
-        updatedAt: now,
-      })
+      .values(rows.slice(index, index + CONFIG_INSERT_BATCH))
       .onConflictDoNothing();
   }
 
   if (obsoleteKeys.length > 0) {
-    for (const key of obsoleteKeys) {
-      await db.delete(aiConfig).where(eq(aiConfig.key, key));
-    }
+    await db.delete(aiConfig).where(inArray(aiConfig.key, obsoleteKeys));
     logger.info(AI_CONFIG_LOG_MODULE, `已清理 ${obsoleteKeys.length} 条历史配置`, { keys: obsoleteKeys });
   }
 
@@ -1037,23 +1402,33 @@ async function loadAllConfigs(env: Env): Promise<Map<string, AiConfigItem>> {
   }
 
   const db = getDb(env.DB);
-  let configs = await db.select().from(aiConfig).orderBy(aiConfig.sortOrder).all();
+  const configs = await db.select().from(aiConfig).orderBy(aiConfig.sortOrder).all();
 
-  // 注册表新增 key 后，生产库在下一次 /system-config 之前不会有这些行。
-  // 这里做一次惰性补齐：缺项即初始化，避免读取方长期拿默认值并刷「未找到配置项」告警。
-  const existingKeys = new Set(configs.map((row) => row.key));
-  if (AI_CONFIG_KEYS.some((key) => !existingKeys.has(key))) {
-    try {
-      await initializeAiConfig(env);
-      configs = await db.select().from(aiConfig).orderBy(aiConfig.sortOrder).all();
-    } catch (error) {
-      logger.warn(AI_CONFIG_LOG_MODULE, 'Lazy config initialization failed, using fallbacks', {
-        error: String(error),
-      });
-    }
-  }
-
+  // 读取路径不再写库：缺项用注册表默认值合成，避免首批请求触发 70+ 条 INSERT。
+  // 管理页（getAllAiConfigs）会显式初始化，保证「可编辑」的配置行真实存在。
   const cache = new Map(configs.map((c) => [c.key, c as AiConfigItem]));
+  const nowIso = new Date().toISOString();
+  for (const config of DEFAULT_CONFIGS) {
+    if (cache.has(config.key)) continue;
+    cache.set(config.key, {
+      id: `default:${config.key}`,
+      key: config.key,
+      category: config.category,
+      label: config.label,
+      description: config.description ?? null,
+      valueType: config.valueType,
+      stringValue: config.valueType === 'string' ? config.defaultValue : null,
+      numberValue: config.valueType === 'number' ? parseFloat(config.defaultValue) : null,
+      booleanValue: config.valueType === 'boolean' ? config.defaultValue === 'true' : false,
+      jsonValue: config.valueType === 'json' ? config.defaultValue : null,
+      defaultValue: config.defaultValue,
+      isSystem: false,
+      isEditable: config.isEditable,
+      sortOrder: config.sortOrder,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
 
   const entry: CacheEntry = { cache, timestamp: now, version, versionCheckedAt: now };
   envCacheMap.set(env, entry);
@@ -1071,15 +1446,7 @@ function clearCache(env: Env): void {
   envCacheMap.delete(env);
 }
 
-export async function getAiConfig(env: Env, key: string): Promise<AiConfigValue> {
-  const configs = await loadAllConfigs(env);
-  const config = configs.get(key);
-
-  if (!config) {
-    logger.warn(AI_CONFIG_LOG_MODULE, `未找到配置项: ${key}`);
-    return null;
-  }
-
+function readConfigValue(config: AiConfigItem): AiConfigValue {
   switch (config.valueType) {
     case 'string':
       return config.stringValue ?? config.defaultValue;
@@ -1091,12 +1458,46 @@ export async function getAiConfig(env: Env, key: string): Promise<AiConfigValue>
       try {
         return config.jsonValue ? JSON.parse(config.jsonValue) : JSON.parse(config.defaultValue);
       } catch (error) {
-        logger.error(AI_CONFIG_LOG_MODULE, `JSON解析失败: ${key}`, { error: String(error) });
+        logger.error(AI_CONFIG_LOG_MODULE, `JSON解析失败: ${config.key}`, { error: String(error) });
         return null;
       }
     default:
       return config.stringValue ?? config.defaultValue;
   }
+}
+
+export async function getAiConfig(env: Env, key: string): Promise<AiConfigValue> {
+  const configs = await loadAllConfigs(env);
+  const config = configs.get(key);
+
+  if (!config) {
+    logger.warn(AI_CONFIG_LOG_MODULE, `未找到配置项: ${key}`);
+    return null;
+  }
+
+  return readConfigValue(config);
+}
+
+/**
+ * 一次读取多个配置：配额/限流路径每轮要读 6 个 key，
+ * 逐个 getAiConfig 会重复 select 整表；这里复用同一份缓存。
+ */
+export async function getAiConfigValues(
+  env: Env,
+  keys: string[]
+): Promise<Record<string, AiConfigValue>> {
+  const configs = await loadAllConfigs(env);
+  const values: Record<string, AiConfigValue> = {};
+  for (const key of keys) {
+    const config = configs.get(key);
+    if (!config) {
+      logger.warn(AI_CONFIG_LOG_MODULE, `未找到配置项: ${key}`);
+      values[key] = null;
+      continue;
+    }
+    values[key] = readConfigValue(config);
+  }
+  return values;
 }
 
 export async function getAiConfigString(env: Env, key: string, fallback?: string): Promise<string> {
@@ -1122,6 +1523,8 @@ export async function getAiConfigJson<T>(env: Env, key: string, fallback: T): Pr
 }
 
 export async function getAllAiConfigs(env: Env): Promise<AiConfigItem[]> {
+  // 管理页需要真实行才能编辑；读取路径已不再隐式写库。
+  await initializeAiConfig(env);
   const configs = await loadAllConfigs(env);
   return Array.from(configs.values()).map((config) => ({
     ...config,

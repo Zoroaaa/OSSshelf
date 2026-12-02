@@ -13,7 +13,7 @@
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Agent 运行时** | 会话消息改由 `@cloudflare/ai-chat` 的 `AIChatAgent`（Durable Object）承载，支持断线续传、多端同步、审批后同轮继续                                                                         |
 | **模型调用层**   | 新增 `lib/ai/modelRuntime.ts`，统一走 AI SDK provider（Workers AI / OpenAI 兼容 / Anthropic），Agent 与后台功能共用同一解析与调用入口；Workers AI 视觉统一走 chat messages + `image_url`，不按模型 ID 分支 |
-| **真实用量**     | 每次调用写入 `ai_usage_events`，新增日配额与分钟限流（`ai.quota.*`、`ai.rate.*`）                                                                                                         |
+| **真实用量**     | 每次调用写入 `ai_usage_events`；配额与限流已合并为全局用户限制 `ai.limit.*`（见 2026-12-02 增量）                                                                                          |
 | **检索**         | 分块正文落 `file_chunks`，新增 FTS5 关键词召回、可选 rerank、`search_content` 工具                                                                                                        |
 | **队列**         | 移除 KV 并发锁，改由 Queue `max_concurrency`；`ai_task_items` 提供逐文件幂等与真续跑；`agent_batch` 走 fileService                                                                        |
 | **配置**         | 功能级模型配置从 KV 迁入 `ai_feature_config`（首次读取自动迁移）                                                                                                                          |
@@ -63,6 +63,34 @@
 | L3 | 检索片段 | `ai.rag.context_top_k` |
 | L4 | 历史消息 | `ai.agent.context_history_ratio`、`ai.agent.min_keep_messages` |
 | L5 | 工具结果 | `ai.tool.max_result_bytes` |
+
+实际总量还会被模型能力约束：
+
+```text
+预算 = min(ai.agent.max_context_tokens, model.contextWindow ?? ai.agent.fallback_context_tokens)
+       × (1 - ai.agent.context_reserve_ratio)
+```
+
+模型未声明 `contextWindow` 时回落 `ai.agent.fallback_context_tokens`（默认 128k），避免 128k 模型被 200k 预算撑爆。
+
+---
+
+## 2026-12-02 增量：配额放宽、智能度、批量探测与文档抽取
+
+| 变化 | 说明 |
+| --- | --- |
+| **全局用户限制** | 迁移 131 把旧 `ai.quota.*` / `ai.rate.*` 合并为 `ai.limit.*`，只对非管理员生效；`ai.limit.enabled=false` 全员不限，`ai.limit.admin_exempt=true` 时管理员直接放行且不写计数器。日 token / 日请求在 `reserveAiQuota` 生效，每分钟请求在 `aiRateLimit` 中间件生效 |
+| **默认值放宽** | max_steps 20→50、上下文 100k→200k、引用文件 5→10、工具定义 60→100、文本分块 1500→4000、工具结果 16KB→64KB、图片 5MB→10MB、请求超时 30s→60s、视觉 120s→180s、rerank 默认开启 |
+| **上下文链路** | 模型解析前置，`contextWindow` 参与预算计算；未配置时回落 128k，输出预留 `ai.agent.context_reserve_ratio`（默认 0.2） |
+| **语义工具选择** | `ai.tool.selection_mode=hybrid` 先向量召回 `ai.tool.semantic_top_k` 个工具，再叠加关键词分组；embedding 不可用时自动回退纯关键词 |
+| **历史压缩** | 超预算先摘要再丢弃：`ai.agent.compaction_enabled` / `compaction_max_tokens` / `compaction_model`；摘要失败静默回退为直接截断 |
+| **只读子代理** | `run_subagent` 把「先调研再执行」拆成独立步数预算（`ai.agent.subagent_max_steps` / `subagent_allowed_tools`），只允许只读工具 |
+| **模型回退** | `ai.model.fallback_enabled` + `ai.model.fallback_models`，主模型限流/超时/配置错误时按序回退；用量按实际成功模型记账 |
+| **记忆异步** | `ai.agent.memory_extract_async=true` 时记忆提取走 `ctx.waitUntil`，不阻塞回复 |
+| **批量探测** | `POST /api/ai-config/models/probe-batch` 只测可用性与延迟（连通性、TTFT、p50/p95、成功率），不做质量评分；结果写 `ai_model_probe_runs` / `ai_model_probe_results`，队列消息类型 `model_probe` |
+| **外部榜单** | 只接免费源离线快照（`ai.ranking.enabled` / `ai.ranking.source`），默认空数据不伪造分数；`apps/api/scripts/sync-model-rankings.mjs` 导入 LMArena 公开数据，运行时只读匹配 |
+| **文档抽取** | DOCX/PPTX/XLSX（ZIP+XML）与 PDF 文本层 best-effort，正文写 `files.document_text`；索引与摘要自动复用；扫描版 PDF 仍需 OCR |
+| **自动 OCR / 转写** | `ai.ocr.auto_enabled`（默认关）、`ai.transcription.auto_enabled`（默认开，仅 Workers AI Whisper、≤25MB），结果并入检索文本；无 ffmpeg，故不做视频关键帧/视觉分析 |
 
 ---
 
@@ -1555,6 +1583,17 @@ DO 是消息事实源，这张表是审计镜像：历史统计、导出、DO �
 | aborted        | integer  | 是否中断（0/1）                        |
 | mentioned_files | text?   | 用户引用文件 JSON：`[{id,name}]`；旧数据可能是 `["id"]` |
 | created_at     | text     | 创建时间                               |
+
+#### ai_model_probe_runs / ai_model_probe_results（模型批量探测，迁移 131）
+
+`ai_model_probe_runs` 记录一次批量探测的主人、模型范围、状态与时间；`ai_model_probe_results` 每模型每轮一条，记录成功/失败、TTFT、总延迟、错误。只做可用性与延迟，不做质量评分；结果由 `probeService.aggregateProbeResults` 聚合为成功率与 p50/p95。
+
+#### files 新增字段（迁移 132）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| document_text | text? | DOCX/PPTX/XLSX/PDF 抽取的正文，索引与摘要复用 |
+| extract_version | text? | 抽取器版本；升级后可据此重跑，避免重复消耗 |
 
 #### 消息 metadata 契约（前端 → DO → D1）
 

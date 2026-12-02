@@ -11,10 +11,13 @@
 import type { Context } from 'hono';
 
 export interface AiTaskMessage {
-  type: 'index' | 'summary' | 'tags' | 'agent_batch';
+  type: 'index' | 'summary' | 'tags' | 'agent_batch' | 'model_probe';
   fileId: string;
   userId: string;
   taskId: string;
+  /** model_probe：批量可用性/延迟探测的 run 与模型行 */
+  runId?: string;
+  modelRowId?: string;
   retryCount?: number;
   /** tags/summary 完成后是否自动触发向量索引（上传自动处理时使用） */
   triggerIndexOnComplete?: boolean;

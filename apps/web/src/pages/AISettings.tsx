@@ -32,6 +32,7 @@ import {
   ChevronDown,
   BarChart3,
   Trash2,
+  PlayCircle,
 } from 'lucide-react';
 import { AppDialog } from '@/components/ui/AppDialog';
 import { Button } from '@/components/ui/Button';
@@ -49,6 +50,7 @@ import {
   VectorsTable,
   SystemConfigPanel,
 } from '@/components/ai/settings';
+import { ModelProbeDialog } from '@/components/ai/settings/ModelProbeDialog';
 import { UsageTab } from '@/components/ai/settings/UsageTab';
 import {
   aiApi,
@@ -94,6 +96,7 @@ export function AISettings() {
   const [showWorkersAiCatalog, setShowWorkersAiCatalog] = useState(false);
   const [editingModel, setEditingModel] = useState<AiModel | null>(null);
   const [expandedModelId, setExpandedModelId] = useState<string | null>(null);
+  const [probeOpen, setProbeOpen] = useState(false);
 
   const [task, setTask] = useState<AIIndexTask | null>(null);
   const [summarizeTask, setSummarizeTask] = useState<AISummarizeTask | null>(null);
@@ -128,6 +131,16 @@ export function AISettings() {
     queryFn: () => aiApi.config.getModels().then((r) => r.data.data ?? []),
     staleTime: 30000,
   });
+
+  // 外部榜单快照是构建产物；这里只读展示，不触发任何抓取。
+  const { data: modelRankings } = useQuery({
+    queryKey: ['ai-model-rankings'],
+    queryFn: () => aiApi.config.getModelRankings().then((r) => r.data.data),
+    staleTime: 5 * 60 * 1000,
+  });
+  const rankingByModel = new Map(
+    (modelRankings?.matches ?? []).map((item) => [item.modelRowId, item.ranking])
+  );
 
   const { data: visionModels = [] } = useQuery({
     queryKey: ['ai-models', 'vision'],
@@ -898,6 +911,15 @@ export function AISettings() {
                   <Sliders className="h-4 w-4" />
                   供应商连接
                 </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setProbeOpen(true)}
+                  disabled={models.length === 0}
+                  className="gap-2 flex-1 sm:flex-initial"
+                >
+                  <PlayCircle className="h-4 w-4" />
+                  批量测试
+                </Button>
                 <Button onClick={() => setShowAddModal(true)} className="gap-2 flex-1 sm:flex-initial">
                   <Plus className="h-4 w-4" />
                   添加模型
@@ -1023,6 +1045,7 @@ export function AISettings() {
                               onActivate={() => activateMutation.mutate(model.id)}
                               isActivating={activateMutation.isPending}
                               onTest={(modelId) => testModelMutation.mutate({ modelId })}
+                              ranking={rankingByModel.get(model.id) ?? null}
                               testResult={testResult}
                               isTesting={
                                 testModelMutation.isPending && testModelMutation.variables?.modelId === model.id
@@ -1346,6 +1369,8 @@ export function AISettings() {
           isLoading={createMutation.isPending || updateMutation.isPending}
         />
       )}
+
+      <ModelProbeDialog open={probeOpen} onClose={() => setProbeOpen(false)} models={models} />
 
       {showConfirmDialog && (
         <AppDialog

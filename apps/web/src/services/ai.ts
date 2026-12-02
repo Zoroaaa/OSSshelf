@@ -428,6 +428,54 @@ export interface AiModel {
   sortOrder?: number;
 }
 
+/** 批量可用性/延迟探测（不做质量评分） */
+export interface AiProbeRunSummary {
+  id: string;
+  status: string;
+  repeats: number;
+  modelCount: number;
+  completedCount: number;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface AiProbeModelAggregate {
+  modelRowId: string;
+  modelKey: string;
+  modelName: string;
+  provider: string;
+  total: number;
+  okCount: number;
+  successRate: number;
+  latencyP50: number | null;
+  latencyP95: number | null;
+  ttftP50: number | null;
+  ttftP95: number | null;
+  avgInputTokens: number;
+  avgOutputTokens: number;
+  lastError: string | null;
+}
+
+export interface AiProbeRunDetail {
+  run: AiProbeRunSummary;
+  models: AiProbeModelAggregate[];
+}
+
+export interface AiModelRankingEntry {
+  modelKey: string;
+  displayName?: string;
+  score: number;
+  rank?: number;
+  votes?: number;
+}
+
+export interface AiModelRankingMatch {
+  modelRowId: string;
+  modelId: string;
+  modelName: string;
+  ranking: AiModelRankingEntry;
+}
+
 /** 创建 AI 模型参数 */
 export interface CreateAiModelParams {
   name?: string;
@@ -682,6 +730,22 @@ export const aiApi = {
     getCatalogStatus: () => api.get<ApiResponse<AiCatalogStatus>>('/api/ai-config/catalog-status'),
     syncCatalog: () => api.post<ApiResponse<AiCatalogStatus>>('/api/ai-config/catalog-sync'),
     resetCatalog: () => api.delete<ApiResponse<AiCatalogStatus>>('/api/ai-config/catalog-snapshot'),
+    probeBatch: (data: { modelIds: string[]; repeats?: number }) =>
+      api.post<ApiResponse<AiProbeRunSummary>>('/api/ai-config/models/probe-batch', data, {
+        timeout: AI_LONG_REQUEST_TIMEOUT_MS,
+      }),
+    getProbeRun: (runId: string) =>
+      api.get<ApiResponse<AiProbeRunDetail>>(`/api/ai-config/models/probe-runs/${runId}`),
+    getModelRankings: () =>
+      api.get<
+        ApiResponse<{
+          enabled: boolean;
+          source: string;
+          asOf: string | null;
+          entryCount: number;
+          matches: AiModelRankingMatch[];
+        }>
+      >('/api/ai-config/models/rankings'),
     testModel: (data: { modelId?: string; providerId?: string }) =>
       api.post<ApiResponse<{ valid: boolean; response?: string; model?: string; latencyMs?: number; error?: string }>>(
         '/api/ai-config/test',

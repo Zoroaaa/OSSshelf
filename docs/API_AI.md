@@ -298,6 +298,24 @@ Workers AI 模型目录。
 
 重置为默认值。
 
+## POST /models/probe-batch
+
+批量探测模型可用性与延迟（不做质量评分）。
+
+```json
+{ "modelIds": ["模型记录ID"], "repeats": 2 }
+```
+
+`modelIds` 最多 `ai.probe.max_models_per_run` 个；`repeats` 受 `ai.probe.repeats` 约束。返回 `{ runId }`，实际执行走 `AI_TASKS_QUEUE`（`type: 'model_probe'`），文本模型测 TTFT，视觉模型只测总延迟。
+
+## GET /models/probe-runs/:runId
+
+返回探测状态与聚合结果：每模型成功率、TTFT p50/p95、总延迟 p50/p95、错误信息。只能查询本人创建的批次。
+
+## GET /models/rankings
+
+返回外部免费榜单快照的匹配结果（默认空快照，不伪造分数）。模型匹配保守精确，避免 `gpt-4o` 错配 `gpt-4o-mini`；关闭 `ai.ranking.enabled` 时返回空。
+
 ---
 
 # 索引、摘要与标签（/api/ai）

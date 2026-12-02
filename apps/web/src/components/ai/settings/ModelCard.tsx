@@ -30,6 +30,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { useEffect, useRef, useState } from 'react';
 import type { AiModel } from '@/services/api';
+import type { AiModelRankingEntry } from '@/services/ai';
 
 interface ModelCardProps {
   model: AiModel;
@@ -48,6 +49,8 @@ interface ModelCardProps {
     error?: string;
   } | null;
   isTesting?: boolean;
+  /** 外部免费榜单快照中的匹配项；没有导入数据时为 null */
+  ranking?: AiModelRankingEntry | null;
 }
 
 const CAPABILITY_CONFIG: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
@@ -108,6 +111,7 @@ export function ModelCard({
   onTest,
   testResult,
   isTesting,
+  ranking,
 }: ModelCardProps) {
   const currentTestResult = testResult?.modelId === model.id ? testResult : null;
   const [showMenu, setShowMenu] = useState(false);
@@ -169,6 +173,14 @@ export function ModelCard({
               {model.isReadonly && (
                 <span className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] flex-shrink-0">
                   只读
+                </span>
+              )}
+              {ranking && (
+                <span
+                  className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300 text-[10px] flex-shrink-0"
+                  title={`外部榜单参考分 ${ranking.score}${ranking.votes ? ` · ${ranking.votes} 票` : ''}`}
+                >
+                  榜单 {ranking.rank ? `#${ranking.rank}` : Math.round(ranking.score)}
                 </span>
               )}
             </div>

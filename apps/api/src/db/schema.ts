@@ -115,6 +115,9 @@ export const files = sqliteTable(
     // N-5：OCR / 音视频转写文本，buildFileTextForVector 会拼进检索文本
     ocrText: text('ocr_text'),
     transcriptText: text('transcript_text'),
+    /** PDF/DOCX/PPTX/XLSX 抽取的正文；extractVersion 用于模型/抽取器升级后重跑 */
+    documentText: text('document_text'),
+    extractVersion: text('extract_version'),
     aiTags: text('ai_tags'),
     aiTagsAt: text('ai_tags_at'),
     vectorIndexedAt: text('vector_indexed_at'),
@@ -943,6 +946,55 @@ export const aiQuotaCounters = sqliteTable(
   (table) => ({
     pk: primaryKey({ columns: [table.userId, table.windowKey] }),
     updatedIdx: index('idx_ai_quota_counters_updated_at').on(table.updatedAt),
+  })
+);
+
+/**
+ * 模型批量探测 run：只记录可用性/延迟，不做质量评分。
+ * 一个 run 覆盖多个模型；每个模型由队列消息独立执行，结果逐条落 result 表。
+ */
+export const aiModelProbeRuns = sqliteTable(
+  'ai_model_probe_runs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    status: text('status').notNull().default('pending'), // pending | running | completed | partial | failed
+    repeats: integer('repeats').notNull().default(2),
+    modelCount: integer('model_count').notNull().default(0),
+    completedCount: integer('completed_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    finishedAt: text('finished_at'),
+  },
+  (table) => ({
+    userCreatedIdx: index('idx_ai_model_probe_runs_user').on(table.userId, table.createdAt),
+  })
+);
+
+/**
+ * 单次探测结果（每个模型 × 每次重复一行）。
+ * ttft_ms 仅文本流式可测；视觉模型只记录总延迟。
+ */
+export const aiModelProbeResults = sqliteTable(
+  'ai_model_probe_results',
+  {
+    id: text('id').primaryKey(),
+    runId: text('run_id').notNull(),
+    modelRowId: text('model_row_id').notNull(),
+    modelKey: text('model_key').notNull(),
+    modelName: text('model_name').notNull().default(''),
+    provider: text('provider').notNull().default(''),
+    repeatIndex: integer('repeat_index').notNull().default(0),
+    ok: integer('ok', { mode: 'boolean' }).notNull().default(false),
+    latencyMs: integer('latency_ms'),
+    ttftMs: integer('ttft_ms'),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => ({
+    runModelIdx: index('idx_ai_model_probe_results_run').on(table.runId, table.modelRowId),
   })
 );
 

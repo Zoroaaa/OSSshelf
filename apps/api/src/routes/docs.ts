@@ -236,6 +236,9 @@ const routeMetadata: Record<string, RouteMeta> = {
   'post /ai-config/providers': { summary: '创建供应商连接', tags: ['AI'] },
   'post /ai-config/providers/:providerId/discover': { summary: '拉取供应商模型列表', tags: ['AI'] },
   'get  /ai-config/system-config': { summary: '获取系统配置', tags: ['AI'] },
+  'post /ai-config/models/probe-batch': { summary: '批量探测模型可用性与延迟（TTFT/p50/p95）', tags: ['AI'] },
+  'get  /ai-config/models/probe-runs/:runId': { summary: '查询批量探测进度与聚合结果', tags: ['AI'] },
+  'get  /ai-config/models/rankings': { summary: '查询外部免费榜单快照匹配结果', tags: ['AI'] },
 
   // ── AI Chat ────────────────────────────────────────
   'get  /ai-chat/sessions': { summary: '获取对话列表', tags: ['AI'] },

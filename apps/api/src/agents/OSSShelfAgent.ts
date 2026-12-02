@@ -22,13 +22,14 @@ import type { Connection, ConnectionContext } from 'agents';
 import type { Env } from '../types/env';
 import { getVerifiedIdentity } from './auth';
 import { getDb, aiChatMessages, aiChatSessions, files } from '../db';
-import { resolveModelRuntime, buildProviderOptions } from '../lib/ai/modelRuntime';
+import { resolveModelRuntimeWithFallback, buildProviderOptions } from '../lib/ai/modelRuntime';
 import { buildAgentTools } from '../lib/ai/toolAdapter';
 import {
   AI_AGENT_DEFAULTS,
   AI_MODEL_DEFAULTS,
   AI_UI_DEFAULTS,
   AI_REQUEST_DEFAULTS,
+  getAiConfigBoolean,
   getAiConfigNumber,
 } from '../lib/ai/aiConfigService';
 import { AGENT_SYSTEM_PROMPT } from '../lib/ai/prompts/agentSystem';
@@ -41,8 +42,8 @@ import {
   estimateMessageTokens,
   limitSection,
   loadContextBudget,
-  trimMessagesByBudget,
 } from '../lib/ai/contextBuilder';
+import { compactDroppedMessages, splitMessagesByBudget } from '../lib/ai/historyCompaction';
 import { buildTaskContext } from '../lib/ai/planRuntime';
 import { logger } from '@osshelf/shared';
 
@@ -425,32 +426,6 @@ export class OSSShelfAgent extends AIChatAgent<Env, OSSshelfAgentState> {
       );
     }
 
-    // 预算先加载：配额预扣、system 截断与历史裁剪必须用同一套估算系数
-    const budget = await loadContextBudget(this.env);
-
-    const estimatedInput =
-      estimateTokens(AGENT_SYSTEM_PROMPT, budget.tokenEstimate) +
-      this.messages.reduce((sum, message) => sum + estimateMessageTokens(message, budget.tokenEstimate), 0);
-    const quota = await reserveAiQuota(this.env, userId, { estimatedTokens: estimatedInput });
-    if (!quota.allowed || !quota.reservation) {
-      const decision = quota.decision;
-      const message = QUOTA_REASON_MESSAGE[decision.reason ?? 'rate_limit'] ?? 'AI 配额不足';
-      return new Response(
-        JSON.stringify({
-          error: message,
-          code: decision.reason === 'rate_limit' ? 'AI_RATE_LIMIT' : 'AI_QUOTA_EXCEEDED',
-          quota: {
-            usedTokens: decision.usedTokens,
-            tokenLimit: decision.tokenLimit,
-            usedRequests: decision.usedRequests,
-            requestLimit: decision.requestLimit,
-          },
-        }),
-        { status: 429, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-    this.pendingQuota = quota.reservation;
-
     try {
       const requestedModelId =
         typeof options?.body?.modelId === 'string' ? (options.body.modelId as string) : undefined;
@@ -458,19 +433,50 @@ export class OSSShelfAgent extends AIChatAgent<Env, OSSshelfAgentState> {
       // 不说明容易把已有结论当新问题重新问一遍
       const previousModelId = this.state.modelId;
 
+      // 先解析模型：上下文预算必须按模型真实窗口折算，不能先按 200k 预算预扣。
+      const { model, config } = await resolveModelRuntimeWithFallback(
+        this.env,
+        userId,
+        requestedModelId ?? this.state.modelId
+      );
+
+      // 单一预算源：总量来自 ai.agent.max_context_tokens，实际值再被模型窗口与输出预留收敛。
+      const budget = await loadContextBudget(this.env, { modelContextWindow: config.contextWindow });
+
+      const estimatedInput =
+        estimateTokens(AGENT_SYSTEM_PROMPT, budget.tokenEstimate) +
+        this.messages.reduce((sum, message) => sum + estimateMessageTokens(message, budget.tokenEstimate), 0);
+      const quota = await reserveAiQuota(this.env, userId, { estimatedTokens: estimatedInput });
+      if (!quota.allowed || !quota.reservation) {
+        const decision = quota.decision;
+        const message = QUOTA_REASON_MESSAGE[decision.reason ?? 'rate_limit'] ?? 'AI 配额不足';
+        return new Response(
+          JSON.stringify({
+            error: message,
+            code: decision.reason === 'rate_limit' ? 'AI_RATE_LIMIT' : 'AI_QUOTA_EXCEEDED',
+            quota: {
+              usedTokens: decision.usedTokens,
+              tokenLimit: decision.tokenLimit,
+              usedRequests: decision.usedRequests,
+              requestLimit: decision.requestLimit,
+            },
+          }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      this.pendingQuota = quota.reservation;
+
       if (requestedModelId && requestedModelId !== this.state.modelId) {
         this.setState({ ...this.state, modelId: requestedModelId });
       }
 
-      // 单一预算源：总量来自 ai.agent.max_context_tokens，各层比例来自注册表
       const [maxSteps, maxRetries, thinkingBudget] = await Promise.all([
         getAiConfigNumber(this.env, 'ai.agent.max_steps', AI_AGENT_DEFAULTS.maxSteps),
         getAiConfigNumber(this.env, 'ai.request.max_retries', AI_REQUEST_DEFAULTS.maxRetries),
         getAiConfigNumber(this.env, 'ai.model.anthropic_thinking_budget', AI_MODEL_DEFAULTS.anthropicThinkingBudget),
       ]);
 
-      const [{ model, config }, tools, contextSection, memorySection, taskSection] = await Promise.all([
-        resolveModelRuntime(this.env, userId, requestedModelId ?? this.state.modelId),
+      const [tools, contextSection, memorySection, taskSection] = await Promise.all([
         buildAgentTools(this.env, userId, { query: lastUserQuery, sessionId }),
         this.buildContextSection(options, budget.maxContextFiles),
         this.buildMemorySection(lastUserQuery),
@@ -482,23 +488,26 @@ export class OSSShelfAgent extends AIChatAgent<Env, OSSshelfAgentState> {
         previousModelId && config.id !== previousModelId
           ? `## 模型切换\n本会话此前由另一个模型回复，本轮已切换到「${config.name}」。请延续已有对话上下文与结论继续，不要要求用户重复背景。`
           : '';
+
+      // 先按 token 预算拆分历史：被丢弃的旧消息先摘要压缩，再决定 system 内容
+      const { kept: prunedUiMessages, dropped } = splitMessagesByBudget(
+        this.messages,
+        allocation.historyTokens,
+        budget.minKeepMessages,
+        budget.tokenEstimate
+      );
+      const compactionSection = await compactDroppedMessages(this.env, userId, dropped, budget);
+
       const system = [
         AGENT_SYSTEM_PROMPT,
         modelSwitchSection,
+        compactionSection,
         limitSection(taskSection, allocation.taskStateTokens, budget.tokenEstimate),
         limitSection(contextSection, allocation.assetTokens, budget.tokenEstimate),
         memorySection,
       ]
         .filter(Boolean)
         .join('\n\n');
-
-      // 先按 token 预算裁剪 UIMessage 历史，再转成 ModelMessage 并做 tool/reasoning 剪枝
-      const prunedUiMessages = trimMessagesByBudget(
-        this.messages,
-        allocation.historyTokens,
-        budget.minKeepMessages,
-        budget.tokenEstimate
-      );
       const messages = pruneMessages({
         messages: await convertToModelMessages(prunedUiMessages),
         reasoning: 'before-last-message',
@@ -803,7 +812,18 @@ export class OSSShelfAgent extends AIChatAgent<Env, OSSshelfAgentState> {
     this.pendingUsage = null;
     this.pendingQuota = null;
 
-    await this.maybeExtractMemories(assistantMessage);
+    // 记忆提取是额外一次模型调用，异步化后不占用本轮响应时间；
+    // 关闭时保持旧行为，便于排查 waitUntil 相关环境问题。
+    const asyncMemory = await getAiConfigBoolean(
+      this.env,
+      'ai.agent.memory_extract_async',
+      AI_AGENT_DEFAULTS.memoryExtractAsync
+    );
+    if (asyncMemory) {
+      this.ctx.waitUntil(this.maybeExtractMemories(assistantMessage));
+    } else {
+      await this.maybeExtractMemories(assistantMessage);
+    }
   }
 
   /** 记忆提取节流：每 N 轮对话触发一次额外推理 */

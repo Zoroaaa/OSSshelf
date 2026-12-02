@@ -14,6 +14,7 @@ import { getDb, files, fileNotes, fileChunks } from '../../db';
 import { eq, and, inArray, isNull } from 'drizzle-orm';
 import { logger } from '@osshelf/shared';
 import { readFileContent } from '../fileContentHelper';
+import { isDocumentFile } from './documentExtract';
 import { VECTOR_LOG_MODULE } from './constants';
 import { resolveEmbeddingProvider } from './modelRuntime';
 import { AI_RAG_DEFAULTS, getAiConfigBoolean, getAiConfigNumber, getAiConfigString } from './aiConfigService';
@@ -522,15 +523,19 @@ export async function buildFileTextForVector(env: Env, fileId: string): Promise<
   let actualContent = '';
   try {
     const maxSourceChars = await getAiConfigNumber(env, 'ai.rag.max_source_chars', AI_RAG_DEFAULTS.maxSourceChars);
-    const readResult = await readFileContent(env, file);
-    if (readResult.success && readResult.content) {
-      actualContent = readResult.content.slice(0, Math.max(1_000, maxSourceChars));
+    // 二进制文档不按 UTF-8 解码（会得到乱码）；只使用抽取后的 document_text。
+    if (!isDocumentFile(file.mimeType, file.name)) {
+      const readResult = await readFileContent(env, file);
+      if (readResult.success && readResult.content) {
+        actualContent = readResult.content.slice(0, Math.max(1_000, maxSourceChars));
+      }
     }
   } catch (error) {
     logger.warn(VECTOR_LOG_MODULE, '实际内容读取失败，将降级', { fileId, fileName: file.name }, error);
   }
 
   const aiSummaryText = file.aiSummary || '';
+  const documentText = file.documentText || '';
   const ocrText = file.ocrText || '';
   const transcriptText = file.transcriptText || '';
 
@@ -554,8 +559,8 @@ export async function buildFileTextForVector(env: Env, fileId: string): Promise<
   const metaParts = [file.name, file.description || ''].filter(Boolean);
 
   let bodyParts: string[];
-  if (actualContent) {
-    bodyParts = [actualContent, ocrText, transcriptText, aiSummaryText, tagsText];
+  if (actualContent || documentText) {
+    bodyParts = [actualContent, documentText, ocrText, transcriptText, aiSummaryText, tagsText];
   } else if (ocrText || transcriptText || aiSummaryText || tagsText) {
     bodyParts = [ocrText, transcriptText, aiSummaryText, tagsText];
   } else {

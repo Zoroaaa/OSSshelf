@@ -65,6 +65,8 @@ import {
   resolveModelMetadataAsync,
   syncCatalogSnapshot,
 } from '../lib/ai/catalog/runtimeCatalog';
+import { createProbeRun, getProbeRun } from '../lib/ai/probeService';
+import { findModelRanking, loadModelRankings } from '../lib/ai/catalog/modelRankings';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('/*', authMiddleware);
@@ -1292,6 +1294,63 @@ app.post('/system-config/:key/reset', requireAdmin(), async (c) => {
     logger.error('AI Config', 'Failed to reset system config', { key, error: String(error) });
     throwAppError('INTERNAL_ERROR', '重置配置失败');
   }
+});
+
+// ── 模型批量可用性/延迟探测 ────────────────────────────────────────────────
+
+const probeBatchSchema = z.object({
+  modelIds: z.array(z.string().min(1)).min(1).max(100),
+  repeats: z.number().int().min(1).max(10).optional(),
+});
+
+app.post('/models/probe-batch', aiRateLimit({ estimatedTokens: 0 }), async (c) => {
+  const userId = c.get('userId')!;
+  const parsed = await parseBody(c, probeBatchSchema);
+  if (!parsed.success) {
+    const firstError = parsed.error.issues[0];
+    throwAppError('VALIDATION_ERROR', `${firstError.path.join('.') || 'unknown'}: ${firstError.message}`);
+  }
+
+  try {
+    const run = await createProbeRun(c.env, userId, parsed.data.modelIds, parsed.data.repeats);
+    return c.json({ success: true, data: run });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.error('AI Probe', 'Failed to create probe run', { userId }, error);
+    throwAppError('VALIDATION_ERROR', error instanceof Error ? error.message : '创建批量测试失败');
+  }
+});
+
+app.get('/models/probe-runs/:runId', async (c) => {
+  const userId = c.get('userId')!;
+  const runId = c.req.param('runId');
+  const detail = await getProbeRun(c.env, userId, runId);
+  if (!detail) throwAppError('NOT_FOUND', '批量测试记录不存在');
+  return c.json({ success: true, data: detail });
+});
+
+app.get('/models/rankings', async (c) => {
+  const userId = c.get('userId')!;
+  const [view, models] = await Promise.all([loadModelRankings(c.env), getAllModels(c.env, userId)]);
+  const matches = models
+    .map((model) => ({
+      modelRowId: model.id,
+      modelId: model.modelId,
+      modelName: model.name,
+      ranking: findModelRanking(view.entries, model.modelId, model.name),
+    }))
+    .filter((item) => item.ranking);
+
+  return c.json({
+    success: true,
+    data: {
+      enabled: view.enabled,
+      source: view.source,
+      asOf: view.asOf,
+      entryCount: view.entries.length,
+      matches,
+    },
+  });
 });
 
 export default app;

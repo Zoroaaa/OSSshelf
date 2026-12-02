@@ -9,10 +9,10 @@
  */
 
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
-import { getDb, aiUsageEvents } from '../../db';
+import { getDb, aiUsageEvents, users } from '../../db';
 import type { Env } from '../../types/env';
 import { logger } from '@osshelf/shared';
-import { getAiConfigNumber } from './aiConfigService';
+import { AI_LIMIT_DEFAULTS, getAiConfigValues } from './aiConfigService';
 
 export interface UsageEventInput {
   userId: string;
@@ -143,9 +143,7 @@ export interface QuotaDecision {
   minuteLimit: number;
 }
 
-const DEFAULT_DAILY_TOKENS = 200_000;
-const DEFAULT_DAILY_REQUESTS = 200;
-const DEFAULT_ESTIMATED_TOKENS = 1_000;
+export type AiUserRole = 'admin' | 'user';
 
 interface QuotaLimits {
   tokenLimit: number;
@@ -159,14 +157,83 @@ interface CounterRow {
   tokens: number;
 }
 
-async function getQuotaLimits(env: Env): Promise<QuotaLimits> {
-  const [tokenLimit, requestLimit, minuteLimit, estimatedTokens] = await Promise.all([
-    getAiConfigNumber(env, 'ai.quota.daily_tokens', DEFAULT_DAILY_TOKENS),
-    getAiConfigNumber(env, 'ai.quota.daily_requests', DEFAULT_DAILY_REQUESTS),
-    getAiConfigNumber(env, 'ai.rate.requests_per_minute', 20),
-    getAiConfigNumber(env, 'ai.quota.estimated_tokens_per_request', DEFAULT_ESTIMATED_TOKENS),
+const roleCache = new Map<string, { role: AiUserRole; expiresAt: number }>();
+const ROLE_CACHE_TTL_MS = 60_000;
+
+/** 管理员判定用于全局用户限制豁免；缓存 60s，避免每次工具轮次都打 D1。 */
+export async function resolveAiUserRole(env: Env, userId: string): Promise<AiUserRole> {
+  const cached = roleCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) return cached.role;
+
+  try {
+    const row = await getDb(env.DB).select({ role: users.role }).from(users).where(eq(users.id, userId)).get();
+    const role: AiUserRole = row?.role === 'admin' ? 'admin' : 'user';
+    roleCache.set(userId, { role, expiresAt: Date.now() + ROLE_CACHE_TTL_MS });
+    return role;
+  } catch (error) {
+    logger.warn('AI_USAGE', 'Failed to resolve user role, defaulting to user', { userId }, error);
+    return 'user';
+  }
+}
+
+/** 纯函数：便于单测覆盖「管理员豁免 / 总开关关闭」两种分支。 */
+export function resolveEffectiveLimits(input: {
+  enabled: boolean;
+  adminExempt: boolean;
+  role: AiUserRole;
+  tokenLimit: number;
+  requestLimit: number;
+  minuteLimit: number;
+  estimatedTokens: number;
+}): QuotaLimits {
+  const exempt = !input.enabled || (input.role === 'admin' && input.adminExempt);
+  if (exempt) {
+    return { tokenLimit: 0, requestLimit: 0, minuteLimit: 0, estimatedTokens: input.estimatedTokens };
+  }
+  return {
+    tokenLimit: input.tokenLimit,
+    requestLimit: input.requestLimit,
+    minuteLimit: input.minuteLimit,
+    estimatedTokens: input.estimatedTokens,
+  };
+}
+
+async function getQuotaLimits(env: Env, role: AiUserRole): Promise<QuotaLimits> {
+  const values = await getAiConfigValues(env, [
+    'ai.limit.enabled',
+    'ai.limit.admin_exempt',
+    'ai.limit.non_admin.daily_tokens',
+    'ai.limit.non_admin.daily_requests',
+    'ai.limit.non_admin.requests_per_minute',
+    'ai.limit.estimated_tokens_per_request',
   ]);
-  return { tokenLimit, requestLimit, minuteLimit, estimatedTokens };
+
+  const enabled = typeof values['ai.limit.enabled'] === 'boolean' ? values['ai.limit.enabled'] : AI_LIMIT_DEFAULTS.enabled;
+  const adminExempt =
+    typeof values['ai.limit.admin_exempt'] === 'boolean'
+      ? values['ai.limit.admin_exempt']
+      : AI_LIMIT_DEFAULTS.adminExempt;
+  const numberOr = (key: string, fallback: number): number => {
+    const value = values[key];
+    return typeof value === 'number' ? value : fallback;
+  };
+
+  return resolveEffectiveLimits({
+    enabled,
+    adminExempt,
+    role,
+    tokenLimit: numberOr('ai.limit.non_admin.daily_tokens', AI_LIMIT_DEFAULTS.dailyTokens),
+    requestLimit: numberOr('ai.limit.non_admin.daily_requests', AI_LIMIT_DEFAULTS.dailyRequests),
+    minuteLimit: numberOr('ai.limit.non_admin.requests_per_minute', AI_LIMIT_DEFAULTS.requestsPerMinute),
+    estimatedTokens: numberOr(
+      'ai.limit.estimated_tokens_per_request',
+      AI_LIMIT_DEFAULTS.estimatedTokensPerRequest
+    ),
+  });
+}
+
+function isUnlimited(limits: QuotaLimits): boolean {
+  return limits.tokenLimit <= 0 && limits.requestLimit <= 0 && limits.minuteLimit <= 0;
 }
 
 /**
@@ -276,14 +343,37 @@ export interface QuotaReserveResult {
 export async function reserveAiQuota(
   env: Env,
   userId: string,
-  options: { estimatedTokens?: number; countRequest?: boolean } = {}
+  options: { estimatedTokens?: number; countRequest?: boolean; role?: AiUserRole } = {}
 ): Promise<QuotaReserveResult> {
-  const limits = await getQuotaLimits(env);
+  const role = options.role ?? (await resolveAiUserRole(env, userId));
+  const limits = await getQuotaLimits(env, role);
   const estimatedTokens = Math.max(0, Math.floor(options.estimatedTokens ?? limits.estimatedTokens));
   const countRequest = options.countRequest !== false;
   const deltaRequests = countRequest ? 1 : 0;
   const dayKey = startOfUtcDayKey();
   const minuteKey = startOfUtcMinuteKey();
+
+  // 管理员豁免 / 总开关关闭：直接放行，不写计数器，避免高频空写。
+  if (isUnlimited(limits)) {
+    const decision: QuotaDecision = {
+      allowed: true,
+      usedTokens: 0,
+      tokenLimit: 0,
+      usedRequests: 0,
+      requestLimit: 0,
+      minuteRequests: 0,
+      minuteLimit: 0,
+    };
+    return {
+      allowed: true,
+      decision,
+      reservation: {
+        decision,
+        settle: async () => {},
+        release: async () => {},
+      },
+    };
+  }
 
   const minuteRow = await bumpCounter(env, userId, minuteKey, deltaRequests, 0, {
     maxRequests: countRequest ? limits.minuteLimit : 0,
@@ -371,8 +461,22 @@ export async function reserveAiQuota(
 }
 
 /** 配额状态查询（只读，不占用配额） */
-export async function getQuotaStatus(env: Env, userId: string): Promise<QuotaDecision> {
-  const limits = await getQuotaLimits(env);
+export async function getQuotaStatus(env: Env, userId: string, role?: AiUserRole): Promise<QuotaDecision> {
+  const resolvedRole = role ?? (await resolveAiUserRole(env, userId));
+  const limits = await getQuotaLimits(env, resolvedRole);
+
+  if (isUnlimited(limits)) {
+    return {
+      allowed: true,
+      usedTokens: 0,
+      tokenLimit: 0,
+      usedRequests: 0,
+      requestLimit: 0,
+      minuteRequests: 0,
+      minuteLimit: 0,
+    };
+  }
+
   const [day, minute] = await Promise.all([
     readCounter(env, userId, startOfUtcDayKey()),
     readCounter(env, userId, startOfUtcMinuteKey()),
