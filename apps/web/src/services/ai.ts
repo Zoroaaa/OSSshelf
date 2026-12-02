@@ -476,6 +476,22 @@ export interface AiModelRankingMatch {
   ranking: AiModelRankingEntry;
 }
 
+/** 外部榜单快照状态（runtime = 已通过设置页导入；bundled = 内置空快照） */
+export interface AiModelRankingStatus {
+  enabled: boolean;
+  origin: 'runtime' | 'bundled';
+  source: string;
+  asOf: string | null;
+  fetchedAt: string | null;
+  entryCount: number;
+}
+
+export interface AiModelRankingImportPayload {
+  entries: unknown[];
+  source?: string;
+  asOf?: string;
+}
+
 /** 创建 AI 模型参数 */
 export interface CreateAiModelParams {
   name?: string;
@@ -740,12 +756,24 @@ export const aiApi = {
       api.get<
         ApiResponse<{
           enabled: boolean;
+          origin: 'runtime' | 'bundled';
           source: string;
           asOf: string | null;
+          fetchedAt: string | null;
           entryCount: number;
           matches: AiModelRankingMatch[];
         }>
       >('/api/ai-config/models/rankings'),
+    getModelRankingStatus: () =>
+      api.get<ApiResponse<AiModelRankingStatus>>('/api/ai-config/models/rankings/status'),
+    importModelRankings: (payload: AiModelRankingImportPayload) =>
+      api.post<ApiResponse<AiModelRankingStatus>>('/api/ai-config/models/rankings/import', payload),
+    fetchModelRankings: (payload: { url: string; source?: string; asOf?: string }) =>
+      api.post<ApiResponse<AiModelRankingStatus>>('/api/ai-config/models/rankings/fetch', payload, {
+        timeout: AI_LONG_REQUEST_TIMEOUT_MS,
+      }),
+    resetModelRankings: () =>
+      api.delete<ApiResponse<AiModelRankingStatus>>('/api/ai-config/models/rankings/snapshot'),
     testModel: (data: { modelId?: string; providerId?: string }) =>
       api.post<ApiResponse<{ valid: boolean; response?: string; model?: string; latencyMs?: number; error?: string }>>(
         '/api/ai-config/test',

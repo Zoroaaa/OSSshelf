@@ -66,7 +66,14 @@ import {
   syncCatalogSnapshot,
 } from '../lib/ai/catalog/runtimeCatalog';
 import { createProbeRun, getProbeRun } from '../lib/ai/probeService';
-import { findModelRanking, loadModelRankings } from '../lib/ai/catalog/modelRankings';
+import {
+  findModelRanking,
+  getModelRankingStatus,
+  importModelRankingSnapshot,
+  loadModelRankings,
+  resetModelRankingSnapshot,
+  syncModelRankingSnapshotFromUrl,
+} from '../lib/ai/catalog/modelRankings';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('/*', authMiddleware);
@@ -76,7 +83,22 @@ app.use('/*', denyApiKeyAuth());
 app.use('/test', aiRateLimit());
 
 const protocolSchema = z.enum(['openai_compatible', 'anthropic']);
-const capabilitySchema = z.enum(['chat', 'completion', 'embedding', 'vision', 'function_calling']);
+const capabilitySchema = z.enum([
+  'chat',
+  'completion',
+  'embedding',
+  'vision',
+  'function_calling',
+  'image_generation',
+  'text_to_speech',
+  'speech_to_text',
+  'translation',
+  'rerank',
+  'summarization',
+  'classification',
+  'image_analysis',
+  'video_generation',
+]);
 
 const thinkingFields = {
   supportsThinking: z.boolean().optional(),
@@ -1329,6 +1351,86 @@ app.get('/models/probe-runs/:runId', async (c) => {
   return c.json({ success: true, data: detail });
 });
 
+// ── 外部榜单：前端导入 / URL 拉取 / 恢复内置 ─────────────────────────────
+
+const rankingImportSchema = z.object({
+  entries: z.array(z.unknown()).min(1).max(5000),
+  source: z.string().max(100).optional(),
+  asOf: z.string().max(40).optional(),
+});
+
+const rankingFetchSchema = z.object({
+  url: z.string().min(1).max(2000),
+  source: z.string().max(100).optional(),
+  asOf: z.string().max(40).optional(),
+});
+
+app.get('/models/rankings/status', async (c) => {
+  return c.json({ success: true, data: await getModelRankingStatus(c.env) });
+});
+
+app.post('/models/rankings/import', requireAdmin(), async (c) => {
+  const parsed = await parseBody(c, rankingImportSchema);
+  if (!parsed.success) {
+    const firstError = parsed.error.issues[0];
+    throwAppError('VALIDATION_ERROR', `${firstError.path.join('.') || 'unknown'}: ${firstError.message}`);
+  }
+
+  try {
+    const status = await importModelRankingSnapshot(c.env, {
+      payload: parsed.data.entries,
+      source: parsed.data.source,
+      asOf: parsed.data.asOf,
+    });
+    logger.info('AI Config', 'Model rankings imported', {
+      source: status.source,
+      entryCount: status.entryCount,
+    });
+    return c.json({ success: true, data: status });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.error('AI Config', 'Failed to import model rankings', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throwAppError('INTERNAL_ERROR', '导入外部榜单失败');
+  }
+});
+
+app.post('/models/rankings/fetch', requireAdmin(), async (c) => {
+  const parsed = await parseBody(c, rankingFetchSchema);
+  if (!parsed.success) {
+    const firstError = parsed.error.issues[0];
+    throwAppError('VALIDATION_ERROR', `${firstError.path.join('.') || 'unknown'}: ${firstError.message}`);
+  }
+
+  try {
+    const status = await syncModelRankingSnapshotFromUrl(c.env, parsed.data);
+    logger.info('AI Config', 'Model rankings fetched from URL', {
+      url: parsed.data.url,
+      entryCount: status.entryCount,
+    });
+    return c.json({ success: true, data: status });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.error('AI Config', 'Failed to fetch model rankings', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throwAppError('AI_UPSTREAM_ERROR', '拉取外部榜单失败');
+  }
+});
+
+app.delete('/models/rankings/snapshot', requireAdmin(), async (c) => {
+  try {
+    return c.json({ success: true, data: await resetModelRankingSnapshot(c.env) });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.error('AI Config', 'Failed to reset model rankings', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throwAppError('INTERNAL_ERROR', '恢复内置榜单失败');
+  }
+});
+
 app.get('/models/rankings', async (c) => {
   const userId = c.get('userId')!;
   const [view, models] = await Promise.all([loadModelRankings(c.env), getAllModels(c.env, userId)]);
@@ -1345,8 +1447,10 @@ app.get('/models/rankings', async (c) => {
     success: true,
     data: {
       enabled: view.enabled,
+      origin: view.origin,
       source: view.source,
       asOf: view.asOf,
+      fetchedAt: view.fetchedAt,
       entryCount: view.entries.length,
       matches,
     },

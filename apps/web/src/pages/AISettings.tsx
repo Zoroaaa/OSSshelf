@@ -42,6 +42,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import {
   CatalogSnapshotCard,
   ModelCard,
+  ModelRankingCard,
   ModelFormModal,
   ProviderCatalogPanel,
   ProviderConnectionModal,
@@ -603,6 +604,13 @@ export function AISettings() {
 
   const quickActivateMutation = useMutation({
     mutationFn: async (workersAiModel: AiWorkersAiCatalogModel) => {
+      // 运行时只接入了对话/视觉/向量；生图、语音等模型可浏览但不能激活成对话模型
+      const runtimeCapabilities = workersAiModel.capabilities.filter((capability) =>
+        ['chat', 'vision', 'embedding'].includes(capability)
+      );
+      if (runtimeCapabilities.length === 0) {
+        throw new Error('该模型类型尚未接入运行时，仅支持目录浏览');
+      }
       const existingModel = models.find((m) => m.provider === 'workers_ai' && m.modelId === workersAiModel.id);
       if (existingModel) {
         await aiApi.config.activateModel(existingModel.id);
@@ -613,7 +621,7 @@ export function AISettings() {
           provider: 'workers_ai',
           modelId: workersAiModel.id,
           isActive: true,
-          capabilities: workersAiModel.capabilities.length > 0 ? workersAiModel.capabilities : ['chat'],
+          capabilities: runtimeCapabilities,
         });
         return { action: 'created', modelId: createResult.data.data?.id };
       }
@@ -900,6 +908,7 @@ export function AISettings() {
       <div className="py-2">
         {activeTab === 'models' && (
           <div className="space-y-4">
+            <ModelRankingCard canManage={isAdmin} />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h2 className="text-lg sm:text-xl font-semibold">已配置的模型</h2>
               <div className="flex gap-2">

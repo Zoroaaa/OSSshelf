@@ -7,7 +7,22 @@
 
 export type ModelProvider = 'workers_ai' | 'openai_compatible' | 'anthropic';
 
-export type ModelCapability = 'chat' | 'completion' | 'embedding' | 'vision' | 'function_calling';
+export type ModelCapability =
+  | 'chat'
+  | 'completion'
+  | 'embedding'
+  | 'vision'
+  | 'function_calling'
+  // 以下能力仅用于元数据展示与筛选，运行时不消费（生图/语音/翻译等）
+  | 'image_generation'
+  | 'text_to_speech'
+  | 'speech_to_text'
+  | 'translation'
+  | 'rerank'
+  | 'summarization'
+  | 'classification'
+  | 'image_analysis'
+  | 'video_generation';
 
 export type ThinkingParamFormat = 'object' | 'boolean' | 'string' | '';
 

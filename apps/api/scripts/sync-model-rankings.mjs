@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * sync-model-rankings.mjs
- * 离线导入外部免费榜单快照（默认 LMArena），生成 modelRankings.generated.ts。
+ * 离线生成内置外部榜单快照（默认 LMArena），写入 modelRankings.generated.ts。
  *
- * 不在 Worker 运行时抓取，也不接付费 API。管理员手动导出/下载榜单 JSON 后执行：
+ * 运行时以设置页导入的 D1 快照优先，本脚本只用于更新代码内置兜底。管理员执行：
  *   node apps/api/scripts/sync-model-rankings.mjs --input ./lmarena.json --source lmarena --as-of 2026-12-01
  *
  * 支持的输入形状（任选其一）：

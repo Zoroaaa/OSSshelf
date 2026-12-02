@@ -176,7 +176,7 @@ export const AI_PROBE_DEFAULTS = {
   timeoutMs: 30_000,
 } as const;
 
-/** 外部免费榜单快照：离线导入，运行时只读，不抓取 */
+/** 外部免费榜单快照：管理员导入/URL 拉取后写 D1，模型页只读匹配 */
 export const AI_RANKING_DEFAULTS = {
   enabled: true,
   source: 'lmarena',
@@ -675,7 +675,7 @@ const DEFAULT_CONFIGS: Array<{
     key: 'ai.ranking.enabled',
     category: 'ranking',
     label: '启用外部榜单',
-    description: '是否在模型页展示离线导入的外部榜单排名；不涉及运行时抓取',
+    description: '是否在模型页展示外部榜单排名；榜单由管理员在设置页导入或按 URL 拉取',
     valueType: 'boolean',
     defaultValue: String(AI_RANKING_DEFAULTS.enabled),
     isEditable: true,

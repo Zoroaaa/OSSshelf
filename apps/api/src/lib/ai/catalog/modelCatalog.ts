@@ -61,10 +61,22 @@ function isEmbeddingModel(modelId: string): boolean {
 interface CapabilityHints {
   hasImage?: boolean;
   hasTools?: boolean;
+  outputModalities?: string[];
 }
 
 function deriveCapabilities(modelId: string, hints: CapabilityHints = {}): ModelCapability[] {
   if (isEmbeddingModel(modelId)) return ['embedding'];
+
+  // 输出不是文本的模型（生图/语音/视频）不能被标成对话模型，否则会被误选为聊天模型
+  const output = hints.outputModalities ?? [];
+  const hasTextOutput = output.length === 0 || output.includes('text');
+  if (!hasTextOutput) {
+    const capabilities: ModelCapability[] = [];
+    if (output.includes('image')) capabilities.push('image_generation');
+    if (output.includes('audio')) capabilities.push('text_to_speech');
+    if (output.includes('video')) capabilities.push('video_generation');
+    return capabilities;
+  }
 
   const capabilities: ModelCapability[] = ['chat', 'completion'];
   if (hints.hasImage) capabilities.push('vision');
@@ -89,6 +101,7 @@ export function metadataFromProviderMeta(
     capabilities: deriveCapabilities(modelId, {
       hasImage: meta.attachment === true || (meta.modalities?.input ?? []).includes('image'),
       hasTools: meta.toolCall === true,
+      outputModalities: meta.modalities?.output,
     }),
     pricing: meta.cost
       ? {
@@ -141,9 +154,16 @@ export function metadataFromProviderResponse(
         }
       : undefined;
 
+  const output = Array.isArray(raw.output_modalities)
+    ? (raw.output_modalities as string[])
+    : Array.isArray((raw.architecture as { output_modalities?: unknown } | undefined)?.output_modalities)
+      ? ((raw.architecture as { output_modalities: string[] }).output_modalities)
+      : undefined;
+
   const capabilities = deriveCapabilities(modelId, {
     hasImage: raw.attachment === true || input.includes('image'),
     hasTools: raw.tool_call === true || raw.supported_tools === true,
+    outputModalities: output,
   });
 
   return {

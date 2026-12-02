@@ -3,7 +3,7 @@
  * 外部免费榜单快照（由 scripts/sync-model-rankings.mjs 生成，勿手工编辑）。
  *
  * 默认空快照：没有导入数据时 UI 不展示排名，不伪造分数。
- * 只允许离线导入；运行时绝不抓取外部榜单。
+ * 内置快照用于兜底；运行时可由管理员在设置页导入或按 URL 拉取。
  */
 
 export interface ModelRankingEntry {

@@ -34,7 +34,23 @@ const CAPABILITY_LABELS: Record<string, string> = {
   embedding: '向量',
   function_calling: '工具调用',
   completion: '补全',
+  image_generation: '生图',
+  text_to_speech: '语音合成',
+  speech_to_text: '语音识别',
+  translation: '翻译',
+  rerank: '重排',
+  summarization: '摘要',
+  classification: '分类',
+  image_analysis: '图像分析',
+  video_generation: '视频生成',
 };
+
+/** 运行时已接入的能力；其余模型只做目录展示，避免把生图/语音模型激活成对话模型 */
+const RUNTIME_CAPABILITIES = new Set(['chat', 'vision', 'embedding']);
+
+function isRuntimeUsable(model: AiWorkersAiCatalogModel): boolean {
+  return model.capabilities.some((capability) => RUNTIME_CAPABILITIES.has(capability));
+}
 
 function propertyLabel(key: string): string {
   return PROPERTY_LABELS[key] ?? key;
@@ -49,9 +65,15 @@ interface ProviderWorkersAiSectionProps {
   };
 }
 
+type StatusFilter = 'all' | 'stable' | 'beta' | 'deprecated';
+
 export function ProviderWorkersAiSection({ models, status, quickActivateMutation }: ProviderWorkersAiSectionProps) {
   const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
+  const [taskFilter, setTaskFilter] = useState('all');
+  const [capabilityFilter, setCapabilityFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [usableOnly, setUsableOnly] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const catalogQuery = useQuery({
@@ -61,17 +83,52 @@ export function ProviderWorkersAiSection({ models, status, quickActivateMutation
   });
 
   const catalog = catalogQuery.data;
+  const allModels = useMemo(() => catalog?.models ?? [], [catalog?.models]);
+
+  const taskOptions = useMemo(
+    () =>
+      Array.from(new Set(allModels.map((model) => model.task).filter((task) => task && task !== '内置兜底清单'))).sort(
+        (a, b) => a.localeCompare(b)
+      ),
+    [allModels]
+  );
+
+  const capabilityOptions = useMemo(
+    () => Array.from(new Set(allModels.flatMap((model) => model.capabilities))).sort((a, b) => a.localeCompare(b)),
+    [allModels]
+  );
+
+  const hasActiveFilters =
+    Boolean(query.trim()) || taskFilter !== 'all' || capabilityFilter !== 'all' || statusFilter !== 'all' || usableOnly;
+
   const filteredModels = useMemo(() => {
-    const list = catalog?.models ?? [];
+    let list = allModels;
     const keyword = query.trim().toLowerCase();
-    if (!keyword) return list;
-    return list.filter(
-      (model) =>
-        model.id.toLowerCase().includes(keyword) ||
-        model.name.toLowerCase().includes(keyword) ||
-        model.description.toLowerCase().includes(keyword)
-    );
-  }, [catalog?.models, query]);
+    if (keyword) {
+      list = list.filter(
+        (model) =>
+          model.id.toLowerCase().includes(keyword) ||
+          model.name.toLowerCase().includes(keyword) ||
+          model.description.toLowerCase().includes(keyword) ||
+          model.task.toLowerCase().includes(keyword)
+      );
+    }
+    if (taskFilter !== 'all') list = list.filter((model) => model.task === taskFilter);
+    if (capabilityFilter !== 'all') list = list.filter((model) => model.capabilities.includes(capabilityFilter));
+    if (statusFilter === 'stable') list = list.filter((model) => !model.beta && !model.deprecated);
+    if (statusFilter === 'beta') list = list.filter((model) => model.beta && !model.deprecated);
+    if (statusFilter === 'deprecated') list = list.filter((model) => model.deprecated);
+    if (usableOnly) list = list.filter(isRuntimeUsable);
+    return list;
+  }, [allModels, query, taskFilter, capabilityFilter, statusFilter, usableOnly]);
+
+  const resetFilters = () => {
+    setQuery('');
+    setTaskFilter('all');
+    setCapabilityFilter('all');
+    setStatusFilter('all');
+    setUsableOnly(false);
+  };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -118,9 +175,10 @@ export function ProviderWorkersAiSection({ models, status, quickActivateMutation
         </div>
 
         <p className="text-sm text-muted-foreground mt-2">
-          模型目录来自 Cloudflare 官方 API（完整分页），仅列出对话 / 视觉 / 向量模型，生图、语音、转写等已过滤，
-          不可调用的 UUID 模型 ID 也会被过滤。卡片展示模型参数（上下文/最大输出等）与官方返回的价格字段；
-          未返回价格字段时按 Workers AI 统一计费：$0.011 / 1,000 Neurons，每日 10,000 Neurons 免费额度。
+          模型目录来自 Cloudflare 官方 API（完整分页），对话、视觉、向量、生图、语音、翻译等全部保留，
+          仅过滤不可调用的 UUID 模型 ID。当前运行时只接入对话 / 视觉 / 向量模型，其余模型可浏览和筛选，
+          但不能快速启用。卡片展示模型参数（上下文/最大输出等）与官方返回的价格字段；未返回价格字段时按
+          Workers AI 统一计费：$0.011 / 1,000 Neurons，每日 10,000 Neurons 免费额度。
         </p>
 
         {catalog?.source === 'fallback' && (
@@ -144,23 +202,90 @@ export function ProviderWorkersAiSection({ models, status, quickActivateMutation
           </div>
         )}
 
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5">
-          <Search className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索模型名称 / ID / 描述"
-            className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="text-xs text-muted-foreground hover:text-foreground"
+        <div className="mt-4 space-y-2">
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5">
+            <Search className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索模型名称 / ID / 描述 / 任务"
+              className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                清除
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="按任务类型筛选"
+              value={taskFilter}
+              onChange={(event) => setTaskFilter(event.target.value)}
+              className="h-8 rounded-md border border-border bg-card px-2 text-xs text-foreground"
             >
-              清除
-            </button>
-          )}
+              <option value="all">全部任务</option>
+              {taskOptions.map((task) => (
+                <option key={task} value={task}>
+                  {task}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="按能力筛选"
+              value={capabilityFilter}
+              onChange={(event) => setCapabilityFilter(event.target.value)}
+              className="h-8 rounded-md border border-border bg-card px-2 text-xs text-foreground"
+            >
+              <option value="all">全部能力</option>
+              {capabilityOptions.map((capability) => (
+                <option key={capability} value={capability}>
+                  {CAPABILITY_LABELS[capability] ?? capability}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="按状态筛选"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+              className="h-8 rounded-md border border-border bg-card px-2 text-xs text-foreground"
+            >
+              <option value="all">全部状态</option>
+              <option value="stable">仅稳定版</option>
+              <option value="beta">仅测试版</option>
+              <option value="deprecated">仅已弃用</option>
+            </select>
+
+            <label className="flex h-8 items-center gap-1.5 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={usableOnly}
+                onChange={(event) => setUsableOnly(event.target.checked)}
+                className="h-3.5 w-3.5"
+              />
+              仅可启用
+            </label>
+
+            <span className="ml-auto text-xs text-muted-foreground">
+              显示 {filteredModels.length} / {allModels.length}
+            </span>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                重置筛选
+              </button>
+            )}
+          </div>
         </div>
 
         {catalogQuery.isLoading ? (
@@ -179,6 +304,7 @@ export function ProviderWorkersAiSection({ models, status, quickActivateMutation
               const isAdded = models.some((item) => item.provider === 'workers_ai' && item.modelId === model.id);
               const isActive = status?.activeModel?.modelId === model.id;
               const isPending = quickActivateMutation.isPending;
+              const runtimeUsable = isRuntimeUsable(model);
 
               return (
                 <div
@@ -228,11 +354,15 @@ export function ProviderWorkersAiSection({ models, status, quickActivateMutation
                       )}
                     </div>
                     <div className="flex flex-wrap gap-1 flex-shrink-0">
-                      {model.capabilities.map((cap) => (
-                        <span key={cap} className="px-2 py-0.5 bg-accent text-accent-foreground text-xs rounded-full">
-                          {CAPABILITY_LABELS[cap] ?? cap}
-                        </span>
-                      ))}
+                      {model.capabilities.length > 0 ? (
+                        model.capabilities.map((cap) => (
+                          <span key={cap} className="px-2 py-0.5 bg-accent text-accent-foreground text-xs rounded-full">
+                            {CAPABILITY_LABELS[cap] ?? cap}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="px-2 py-0.5 bg-muted text-muted-foreground text-xs rounded-full">未分类</span>
+                      )}
                     </div>
                   </div>
 
@@ -241,7 +371,8 @@ export function ProviderWorkersAiSection({ models, status, quickActivateMutation
                       size="sm"
                       variant={isActive ? 'default' : 'outline'}
                       className="w-full"
-                      disabled={isPending}
+                      disabled={isPending || !runtimeUsable}
+                      title={!runtimeUsable ? '当前运行时只接入对话 / 视觉 / 向量模型' : undefined}
                       onClick={() => quickActivateMutation.mutate(model)}
                     >
                       {isPending ? (
@@ -254,6 +385,8 @@ export function ProviderWorkersAiSection({ models, status, quickActivateMutation
                           <CheckCircle className="h-3 w-3 mr-1" />
                           当前使用中
                         </>
+                      ) : !runtimeUsable ? (
+                        '运行时不支持'
                       ) : isAdded ? (
                         <>
                           <Play className="h-3 w-3 mr-1" />

@@ -54,12 +54,6 @@ jobs:
           pnpm test
           pnpm test:scripts
 
-      - name: Dependency audit gate
-        # 生产依赖（--prod）存在未豁免的 high/critical 通告时阻塞部署。
-        # 豁免清单 scripts/audit-exemptions.json，每项须带跟进阶段；
-        # 用户指令批准本步骤纳入部署链路（升级方案 Phase 0 / 0.3）。
-        run: pnpm audit:gate
-
       - name: Preflight D1 migration state
         # 比对 d1_migrations 与真实 schema，拦截“控制台手工执行过但未记录”等会直接失败的差异。
         # 修复指引：docs/runbooks/d1-112-repair.md

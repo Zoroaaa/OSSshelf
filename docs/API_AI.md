@@ -260,7 +260,7 @@ Workers AI 模型目录。
 
 - 配置 `CF_ACCOUNT_ID` + `CF_API_TOKEN`（Worker 运行时变量）时为 `live`，缓存 6 小时，`refresh=1` 强制刷新。
 - 分页按 `result_info` 读取，`per_page=50`、最多 20 页，并按模型 ID 去重，避免服务端裁剪 `per_page` 导致截断。
-- 只保留对话 / 视觉 / 向量三类模型（task 匹配 Text Generation、Text Embeddings、Image-to-Text）；生图、语音、转写、重排等不列出。Cloudflare 默认不返回已弃用模型（`include_deprecated=false`），实验/Beta 模型会保留。
+- 全量保留官方目录中的可调用模型：对话 / 视觉 / 向量 / 生图 / 语音 / 翻译 / 重排等都会返回，`capabilities` 只做展示与筛选；当前运行时只消费 `chat` / `vision` / `embedding`，其余模型不能快速启用。Cloudflare 默认不返回已弃用模型（`include_deprecated=false`），实验/Beta 模型会保留。
 - 只接受 `@cf/<author>/<model>`、`<author>/<model>`、`dynamic/<route>` 三种可调用 ID；UUID 等内部 ID 会被过滤，避免启用后运行时报错。
 - 未配置或同步失败时为 `fallback`（内置兜底清单）；`configured/error/missing` 用于前端提示，`missing` 明确列出未注入的变量名。
 
@@ -314,7 +314,49 @@ Workers AI 模型目录。
 
 ## GET /models/rankings
 
-返回外部免费榜单快照的匹配结果（默认空快照，不伪造分数）。模型匹配保守精确，避免 `gpt-4o` 错配 `gpt-4o-mini`；关闭 `ai.ranking.enabled` 时返回空。
+返回外部免费榜单快照的匹配结果。运行时优先读取 D1 中管理员导入的榜单，表不存在或未导入时回退内置空快照，不伪造分数。模型匹配保守精确，避免 `gpt-4o` 错配 `gpt-4o-mini`；关闭 `ai.ranking.enabled` 时 `entries` 为空。
+
+```json
+{
+  "enabled": true,
+  "origin": "runtime | bundled",
+  "source": "lmarena",
+  "asOf": "2026-12-01",
+  "fetchedAt": "ISO 时间或 null",
+  "entryCount": 120,
+  "matches": [{ "modelRowId": "…", "modelId": "gpt-4o", "modelName": "GPT-4o", "ranking": { "modelKey": "gpt-4o", "score": 1300, "rank": 1 } }]
+}
+```
+
+## GET /models/rankings/status
+
+返回榜单快照状态：`enabled / origin / source / asOf / fetchedAt / entryCount`。`origin=runtime` 表示已通过设置页导入。
+
+## POST /models/rankings/import
+
+管理员接口。导入前端解析后的榜单数组：
+
+```json
+{
+  "entries": [{ "model": "gpt-4o", "score": 1300, "rank": 1 }],
+  "source": "lmarena",
+  "asOf": "2026-12-01"
+}
+```
+
+支持 `model / model_key / modelKey`、`score / elo / rating`、`display_name / displayName`、`votes`；最多 5000 条，按分数降序重排名次，重复 modelKey 保留最高分。
+
+## POST /models/rankings/fetch
+
+管理员接口。由服务端拉取一个 https JSON 地址后导入，最多等待 30 秒、文件不超过 5MB：
+
+```json
+{ "url": "https://example.com/leaderboard.json", "source": "lmarena", "asOf": "2026-12-01" }
+```
+
+## DELETE /models/rankings/snapshot
+
+管理员接口。删除运行时榜单，恢复内置空快照。
 
 ---
 

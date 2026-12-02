@@ -26,6 +26,19 @@ describe('modelCatalog', () => {
     }
   });
 
+  it('does not label image-output models as chat', () => {
+    const provider = MODELS_DEV_SNAPSHOT.providers.nvidia;
+    const modelId = Object.keys(provider.models).find((id) => {
+      const output = provider.models[id].modalities?.output ?? [];
+      return output.includes('image') && !output.includes('text');
+    });
+
+    if (!modelId) throw new Error('快照中缺少仅输出图片的模型样本');
+    const meta = resolveModelMetadata('nvidia', modelId, ['text']);
+    expect(meta.capabilities).toContain('image_generation');
+    expect(meta.capabilities).not.toContain('chat');
+  });
+
   it('falls back to manual metadata for unknown models', () => {
     const meta = resolveModelMetadata('unknown-provider', 'unknown-model', ['text']);
     expect(meta.source).toBe('manual');

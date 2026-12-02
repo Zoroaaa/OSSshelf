@@ -151,7 +151,9 @@ export function isPreviewableMimeType(mimeType: string | null | undefined, fileN
     return true;
   }
 
-  return false;
+  // 浏览器/上传链路常把 Office、Markdown 等识别成 application/octet-stream；
+  // MIME 不在白名单时继续用扩展名兜底，否则预览接口会直接 400。
+  return fileName ? getPreviewTypeByExtension(fileName) !== null : false;
 }
 
 /**

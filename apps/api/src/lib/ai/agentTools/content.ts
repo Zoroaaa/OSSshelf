@@ -30,7 +30,8 @@ import {
 } from '../utils';
 import { readFileContent } from '../../../lib/fileContentHelper';
 import { buildFileTextForVector } from '../vectorIndex';
-import { getAiConfigNumber, getAiConfigString } from '../aiConfigService';
+import { AI_EXTRACT_DEFAULTS, getAiConfigNumber, getAiConfigString } from '../aiConfigService';
+import { extractDocumentText, isDocumentFile } from '../documentExtract';
 import { canGenerateSummary, isImageFile } from '../features';
 import { createTaskRecord, enqueueAiTasks } from '../aiTaskQueue';
 import { validateFileAccess, createSuccessResponse, createErrorResponse } from './agentToolUtils';
@@ -54,7 +55,7 @@ export const definitions: ToolDefinition[] = [
 ⚠️ 智能提示：
 • 图片/视频文件请用 analyze_image 代替
 • 大文件会自动分块返回，可指定 sectionIndex 读取特定段落
-• 支持 txt/md/csv/json/xml/yaml/code 等多种格式`,
+• 支持 txt/md/csv/json/xml/yaml/code，以及 PDF / DOCX / PPTX / XLSX（服务端已自动抽取正文）`,
       parameters: {
         type: 'object',
         properties: {
@@ -287,6 +288,40 @@ export const definitions: ToolDefinition[] = [
   },
 ];
 
+/**
+ * 读取二进制文档（PDF/DOCX/PPTX/XLSX）的正文。
+ * 不能走 readFileContent：它按 UTF-8 解码原始字节，只会得到乱码。
+ * 优先使用已落库的 document_text，没有再现场抽取并回写。
+ */
+async function readDocumentText(
+  env: Env,
+  file: typeof files.$inferSelect
+): Promise<{ text: string; version?: string } | null> {
+  if (!isDocumentFile(file.mimeType, file.name)) return null;
+  if (file.documentText) return { text: file.documentText };
+
+  const maxBytes = await getAiConfigNumber(env, 'ai.extract.max_file_bytes', AI_EXTRACT_DEFAULTS.maxFileBytes);
+  if (file.size > maxBytes) return null;
+
+  try {
+    const buffer = await fetchFileBuffer(env, file);
+    if (!buffer) return null;
+    const maxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
+    const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars);
+    if (!extracted) return null;
+
+    await getDb(env.DB)
+      .update(files)
+      .set({ documentText: extracted.text, extractVersion: extracted.version })
+      .where(eq(files.id, file.id));
+
+    return extracted;
+  } catch (error) {
+    logger.warn('ContentTool', '文档正文抽取失败，回退到摘要', { fileId: file.id }, error);
+    return null;
+  }
+}
+
 export class ContentTools {
   static async executeReadFileText(env: Env, userId: string, args: Record<string, unknown>) {
     const fileId = args.fileId as string;
@@ -318,19 +353,34 @@ export class ContentTools {
       );
     }
 
-    // 使用公共的文件内容读取模块（支持多存储后端）
-    const readResult = await readFileContent(env, file as any, userId);
+    let vectorText = '';
+    let readError: string | undefined;
 
-    let vectorText: string;
+    // 二进制文档必须使用抽取文本，否则会把 ZIP/PDF 字节当作 UTF-8 文本返回乱码
+    const document = await readDocumentText(env, file);
+    if (document) {
+      vectorText = document.text;
+      logger.info('ContentTool', '成功读取文档抽取文本', { fileId, chars: vectorText.length });
+    } else if (!isDocumentFile(file.mimeType, file.name)) {
+      // 使用公共的文件内容读取模块（支持多存储后端）
+      const readResult = await readFileContent(env, file as any, userId);
+      if (readResult.success && readResult.content && readResult.content.trim().length >= 30) {
+        vectorText = readResult.content;
+        logger.info('ContentTool', '成功读取文件内容', { fileId, source: readResult.source });
+      } else {
+        readError = readResult.error || undefined;
+      }
+    } else {
+      readError = '文档正文抽取失败或文件过大';
+    }
 
-    if (readResult.success && readResult.content && readResult.content.trim().length >= 30) {
-      vectorText = readResult.content;
-      logger.info('ContentTool', '成功读取文件内容', { fileId, source: readResult.source });
-    } else if (file.aiSummary) {
+    if (!vectorText && file.aiSummary) {
       // 降级：使用数据库中的AI摘要
       vectorText = `${file.name}\n${file.aiSummary}`;
       logger.info('ContentTool', '降级使用AI摘要', { fileId });
-    } else {
+    }
+
+    if (!vectorText) {
       return createSuccessResponse({
         fileId,
         fileName: file.name,
@@ -338,7 +388,7 @@ export class ContentTools {
         aiSummary: null,
         sections: [],
         note: '该文件尚无可提取的文本内容（可能未建立索引，或为二进制文件）。',
-        error: readResult.error || '无法读取文件内容',
+        error: readError || '无法读取文件内容',
       });
     }
 

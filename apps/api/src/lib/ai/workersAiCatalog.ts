@@ -50,10 +50,23 @@ const PER_PAGE = 50;
 
 const cache = new Map<string, { data: WorkersAiCatalog; timestamp: number }>();
 
+/**
+ * 任务 → 能力映射。Cloudflare 的 task 文案经常调整（Text Generation / Chat / Instruct 等），
+ * 这里只做展示分组；未知任务也要保留，不能因为没有命中规则就把模型丢掉。
+ */
 const CAPABILITY_RULES: Array<{ pattern: RegExp; capability: string }> = [
-  { pattern: /text generation|text-to-text|chat|completion/i, capability: 'chat' },
-  { pattern: /text embeddings|embeddings/i, capability: 'embedding' },
-  { pattern: /image-to-text|image understanding|vision/i, capability: 'vision' },
+  { pattern: /text generation|text-to-text|chat|completion|instruct/i, capability: 'chat' },
+  { pattern: /text embeddings|embeddings|feature extraction|sentence similarity/i, capability: 'embedding' },
+  { pattern: /image-to-text|image understanding|vision|visual question/i, capability: 'vision' },
+  { pattern: /text-to-image|image generation|image-to-image/i, capability: 'image_generation' },
+  { pattern: /text-to-speech|speech synthesis|\btts\b/i, capability: 'text_to_speech' },
+  { pattern: /speech-to-text|automatic speech recognition|\basr\b|transcri/i, capability: 'speech_to_text' },
+  { pattern: /translation/i, capability: 'translation' },
+  { pattern: /rerank/i, capability: 'rerank' },
+  { pattern: /summar/i, capability: 'summarization' },
+  { pattern: /classification/i, capability: 'classification' },
+  { pattern: /object detection|segmentation|image classification/i, capability: 'image_analysis' },
+  { pattern: /text-to-video|image-to-video|video generation/i, capability: 'video_generation' },
 ];
 
 function deriveCapabilities(task: string, id: string, properties: WorkersAiCatalogProperty[]): string[] {
@@ -102,9 +115,8 @@ function mapLiveModel(raw: unknown): WorkersAiCatalogModel | null {
     : [];
   const capabilities = deriveCapabilities(task, id, properties);
 
-  // 本应用只消费对话 / 视觉 / 向量三类模型，其余（生图、语音等）不列出
-  if (capabilities.length === 0) return null;
-
+  // 全量保留：生图、语音、翻译等模型也进入目录用于浏览和筛选，
+  // 是否可“快速启用”由前端按运行时支持的能力判断，绝不能在这里过滤掉。
   const priceProperty = properties.find((property) => /price|pricing|cost/i.test(property.key));
   const betaProperty = properties.find((property) => property.key === 'beta');
 

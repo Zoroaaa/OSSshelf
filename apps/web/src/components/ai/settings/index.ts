@@ -4,6 +4,7 @@
 
 export { CatalogSnapshotCard } from './CatalogSnapshotCard';
 export { ModelCard } from './ModelCard';
+export { ModelRankingCard } from './ModelRankingCard';
 export { TaskProgress } from './TaskProgress';
 export { StatsCard } from './StatsCard';
 export { ModelFormModal } from './ModelFormModal';

@@ -139,6 +139,8 @@ export type {
   AiConfigStatus,
   AiCatalogStatus,
   AiCatalogProvider,
+  AiModelRankingStatus,
+  AiModelRankingImportPayload,
   AiChatSession,
 } from './ai';
 

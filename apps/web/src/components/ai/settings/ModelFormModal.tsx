@@ -35,6 +35,17 @@ const CAPABILITIES: Array<{ value: string; label: string; desc: string }> = [
   { value: 'embedding', label: '向量', desc: '文本向量化' },
 ];
 
+/** models.dev 的输入模态包含 pdf，不能只列 text/image/audio/video */
+const INPUT_MODALITIES: Array<{ value: string; label: string }> = [
+  { value: 'text', label: '文本' },
+  { value: 'image', label: '图像' },
+  { value: 'audio', label: '音频' },
+  { value: 'video', label: '视频' },
+  { value: 'pdf', label: 'PDF' },
+];
+
+const RUNTIME_CAPABILITIES = new Set(['chat', 'vision', 'embedding']);
+
 function formatContext(value?: number): string | null {
   if (!value) return null;
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -84,6 +95,17 @@ export function ModelFormModal({
   const [modelIdError, setModelIdError] = useState('');
 
   const isWorkersAi = !providerId;
+
+  // 只把运行时真正支持的模型放进下拉；当前编辑的模型即使不在支持列表也保留，避免编辑时丢失
+  const selectableWorkersAiModels = useMemo(
+    () =>
+      workersAiModels.filter(
+        (item) =>
+          item.id === modelId ||
+          (item.capabilities.length > 0 && item.capabilities.some((capability) => RUNTIME_CAPABILITIES.has(capability)))
+      ),
+    [workersAiModels, modelId]
+  );
 
   useEffect(() => {
     if (!providerId) {
@@ -258,7 +280,7 @@ export function ModelFormModal({
                   {modelId && modelId !== '__manual__' && !workersAiModels.some((item) => item.id === modelId) && (
                     <option value={modelId}>{modelId}（当前）</option>
                   )}
-                  {workersAiModels.map((item) => (
+                  {selectableWorkersAiModels.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name} ({item.id})
                     </option>
@@ -335,6 +357,11 @@ export function ModelFormModal({
                       输出 ${selectedMetadata.pricing.output.toFixed(2)}/M
                     </span>
                   )}
+                  {selectedMetadata.inputModalities.length > 0 && (
+                    <span className="px-1.5 py-0.5 bg-background rounded">
+                      输入 {selectedMetadata.inputModalities.join(' / ')}
+                    </span>
+                  )}
                 </div>
                 <p className="text-muted-foreground">元数据来源：{selectedMetadata.source}</p>
               </div>
@@ -365,6 +392,13 @@ export function ModelFormModal({
                 )
               )}
             </div>
+            {capabilities.some((item) => !CAPABILITIES.some((capability) => capability.value === item)) && (
+              <p className="text-xs text-muted-foreground">
+                其他元数据能力：
+                {capabilities.filter((item) => !CAPABILITIES.some((capability) => capability.value === item)).join(', ')}
+                （仅展示，运行时不消费）
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">
               向量嵌入固定使用 Workers AI，以匹配现有 Vectorize 索引维度。
             </p>
@@ -514,22 +548,29 @@ export function ModelFormModal({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium mb-1">输入模态</label>
-                  <div className="flex gap-2">
-                    {['text', 'image', 'audio', 'video'].map((modality) => (
-                      <label key={modality} className="flex items-center gap-1.5 text-xs">
+                  <div className="flex flex-wrap gap-3">
+                    {INPUT_MODALITIES.map((modality) => (
+                      <label key={modality.value} className="flex items-center gap-1.5 text-xs">
                         <input
                           type="checkbox"
-                          checked={inputModalities.includes(modality)}
+                          checked={inputModalities.includes(modality.value)}
                           onChange={() =>
                             setInputModalities((prev) =>
-                              prev.includes(modality) ? prev.filter((item) => item !== modality) : [...prev, modality]
+                              prev.includes(modality.value)
+                                ? prev.filter((item) => item !== modality.value)
+                                : [...prev, modality.value]
                             )
                           }
                         />
-                        {modality}
+                        {modality.label}
                       </label>
                     ))}
                   </div>
+                  {inputModalities.some((item) => !INPUT_MODALITIES.some((modality) => modality.value === item)) && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      其他模态：{inputModalities.filter((item) => !INPUT_MODALITIES.some((m) => m.value === item)).join(', ')}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

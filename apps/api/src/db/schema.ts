@@ -867,8 +867,10 @@ export const aiConfig = sqliteTable(
 );
 
 /**
- * models.dev 运行时快照：单行 JSON，优先于代码内置快照。
- * 由前端「拉取 models.dev 快照」触发，写入 D1；表缺失时自动回退内置快照。
+ * 运行时快照表：按 id 存多份 JSON，优先于代码内置快照。
+ * - models_dev：前端「拉取 models.dev 快照」写入；
+ * - model_rankings：设置页导入/URL 拉取的外部榜单写入。
+ * 表缺失时自动回退内置快照。
  */
 export const aiCatalogSnapshot = sqliteTable('ai_catalog_snapshot', {
   id: text('id').primaryKey(),

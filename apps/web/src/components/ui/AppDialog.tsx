@@ -75,8 +75,8 @@ export function AppDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-overlay bg-black/50 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
         <Dialog.Content
-          aria-labelledby={title ? titleId : undefined}
-          aria-describedby={description ? descId : undefined}
+          aria-labelledby={titleId}
+          aria-describedby={descId}
           className={cn(
             'fixed left-1/2 top-1/2 z-overlay -translate-x-1/2 -translate-y-1/2',
             'w-[calc(100%-2rem)] rounded-xl border bg-card text-card-foreground shadow-overlay',
@@ -86,19 +86,19 @@ export function AppDialog({
             className
           )}
         >
-          {(title || showClose) && (
+          {(title || description || showClose) && (
             <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
               <div className="min-w-0">
-                {title && (
-                  <Dialog.Title id={titleId} className="text-base font-semibold">
-                    {title}
-                  </Dialog.Title>
-                )}
-                {description && (
-                  <Dialog.Description id={descId} className="mt-1 text-sm text-muted-foreground">
-                    {description}
-                  </Dialog.Description>
-                )}
+                {/* Radix 要求 DialogContent 内必须存在 Title；不可见时用 sr-only 兜底，避免控制台告警 */}
+                <Dialog.Title id={titleId} className={title ? 'text-base font-semibold' : 'sr-only'}>
+                  {title ?? '对话框'}
+                </Dialog.Title>
+                <Dialog.Description
+                  id={descId}
+                  className={description ? 'mt-1 text-sm text-muted-foreground' : 'sr-only'}
+                >
+                  {description ?? ''}
+                </Dialog.Description>
               </div>
               {showClose && (
                 // 显式调用 onClose：Dialog.Close 会走 onOpenChange，被 dismissible={false} 拦截，
@@ -113,6 +113,15 @@ export function AppDialog({
                 </button>
               )}
             </div>
+          )}
+          {/* 无标题、无描述且隐藏关闭按钮时，仍需渲染 Radix 语义节点 */}
+          {!(title || description || showClose) && (
+            <>
+              <Dialog.Title id={titleId} className="sr-only">
+                对话框
+              </Dialog.Title>
+              <Dialog.Description id={descId} className="sr-only" />
+            </>
           )}
           <div className="max-h-[70vh] overflow-y-auto px-5 py-4">{children}</div>
           {footer && <div className="flex justify-end gap-2 border-t px-5 py-4">{footer}</div>}

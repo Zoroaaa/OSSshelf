@@ -53,6 +53,27 @@ interface ModelCardProps {
   ranking?: AiModelRankingEntry | null;
 }
 
+const MODALITY_LABELS: Record<string, string> = {
+  text: '文本',
+  image: '图像',
+  audio: '音频',
+  video: '视频',
+  pdf: 'PDF',
+};
+
+/** 元数据里出现、但运行时未消费的能力：只做标签展示，不提供行为 */
+const EXTRA_CAPABILITY_LABELS: Record<string, string> = {
+  image_generation: '生图',
+  text_to_speech: '语音合成',
+  speech_to_text: '语音识别',
+  translation: '翻译',
+  rerank: '重排',
+  summarization: '摘要',
+  classification: '分类',
+  image_analysis: '图像分析',
+  video_generation: '视频生成',
+};
+
 const CAPABILITY_CONFIG: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
   chat: {
     label: '对话',
@@ -236,20 +257,25 @@ export function ModelCard({
           )}
           {model.capabilities.map((cap) => {
             const cfg = CAPABILITY_CONFIG[cap];
-            if (!cfg) return null;
+            // 未知能力也展示原始标识，避免目录/供应商新增能力时卡片静默少显示
             return (
               <span
                 key={cap}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium ${cfg.color}`}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium ${
+                  cfg?.color ?? 'text-muted-foreground bg-muted'
+                }`}
               >
-                {cfg.icon}
-                {cfg.label}
+                {cfg?.icon}
+                {cfg?.label ?? EXTRA_CAPABILITY_LABELS[cap] ?? cap}
               </span>
             );
           })}
         </div>
 
-        {(model.contextWindow || model.maxOutputTokens || model.pricing?.input !== undefined) && (
+        {(model.contextWindow ||
+          model.maxOutputTokens ||
+          model.pricing?.input !== undefined ||
+          (model.inputModalities?.length ?? 0) > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
             {model.contextWindow && (
               <span className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
@@ -264,6 +290,11 @@ export function ModelCard({
             {model.pricing?.input !== undefined && (
               <span className="px-1.5 py-0.5 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 rounded text-[10px]">
                 ${model.pricing.input.toFixed(2)}/M
+              </span>
+            )}
+            {(model.inputModalities?.length ?? 0) > 0 && (
+              <span className="px-1.5 py-0.5 bg-muted rounded text-[10px]">
+                输入 {(model.inputModalities ?? []).map((item) => MODALITY_LABELS[item] ?? item).join(' / ')}
               </span>
             )}
           </div>

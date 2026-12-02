@@ -88,9 +88,10 @@
 | **模型回退** | `ai.model.fallback_enabled` + `ai.model.fallback_models`，主模型限流/超时/配置错误时按序回退；用量按实际成功模型记账 |
 | **记忆异步** | `ai.agent.memory_extract_async=true` 时记忆提取走 `ctx.waitUntil`，不阻塞回复 |
 | **批量探测** | `POST /api/ai-config/models/probe-batch` 只测可用性与延迟（连通性、TTFT、p50/p95、成功率），不做质量评分；结果写 `ai_model_probe_runs` / `ai_model_probe_results`，队列消息类型 `model_probe` |
-| **外部榜单** | 只接免费源离线快照（`ai.ranking.enabled` / `ai.ranking.source`），默认空数据不伪造分数；`apps/api/scripts/sync-model-rankings.mjs` 导入 LMArena 公开数据，运行时只读匹配 |
-| **文档抽取** | DOCX/PPTX/XLSX（ZIP+XML）与 PDF 文本层 best-effort，正文写 `files.document_text`；索引与摘要自动复用；扫描版 PDF 仍需 OCR |
+| **外部榜单** | 设置页「模型外部榜单」支持 JSON 导入 / URL 拉取 / 恢复内置（管理员）；快照存 D1 `ai_catalog_snapshot`，默认为空、不伪造分数；`apps/api/scripts/sync-model-rankings.mjs` 仍可用于离线生成内置快照 |
+| **文档抽取** | DOCX/PPTX/XLSX（ZIP+XML）与 PDF 文本层 best-effort，正文写 `files.document_text`；索引、摘要与对话 `read_file_text` 自动复用；扫描版 PDF 仍需 OCR |
 | **自动 OCR / 转写** | `ai.ocr.auto_enabled`（默认关）、`ai.transcription.auto_enabled`（默认开，仅 Workers AI Whisper、≤25MB），结果并入检索文本；无 ffmpeg，故不做视频关键帧/视觉分析 |
+| **模型能力展示** | 输入模态补齐 `pdf`；元数据按输出模态派生能力，生图/语音模型不再误标为对话；未知能力与输入模态在模型卡片原样展示 |
 
 ---
 

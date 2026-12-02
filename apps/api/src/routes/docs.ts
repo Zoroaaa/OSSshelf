@@ -239,6 +239,10 @@ const routeMetadata: Record<string, RouteMeta> = {
   'post /ai-config/models/probe-batch': { summary: '批量探测模型可用性与延迟（TTFT/p50/p95）', tags: ['AI'] },
   'get  /ai-config/models/probe-runs/:runId': { summary: '查询批量探测进度与聚合结果', tags: ['AI'] },
   'get  /ai-config/models/rankings': { summary: '查询外部免费榜单快照匹配结果', tags: ['AI'] },
+  'get  /ai-config/models/rankings/status': { summary: '查询外部榜单快照状态', tags: ['AI'] },
+  'post /ai-config/models/rankings/import': { summary: '导入外部榜单 JSON（管理员）', tags: ['AI'] },
+  'post /ai-config/models/rankings/fetch': { summary: '按 https URL 拉取并导入外部榜单（管理员）', tags: ['AI'] },
+  'delete /ai-config/models/rankings/snapshot': { summary: '删除运行时榜单并恢复内置快照（管理员）', tags: ['AI'] },
 
   // ── AI Chat ────────────────────────────────────────
   'get  /ai-chat/sessions': { summary: '获取对话列表', tags: ['AI'] },
