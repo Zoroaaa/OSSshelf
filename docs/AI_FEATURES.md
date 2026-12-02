@@ -1056,6 +1056,7 @@ addToolApprovalResponse({ id, approved: true })
 **约束**：
 
 - 仅支持 `audio/*`、`video/*`；体积上限 `ai.transcription.max_file_size_bytes`（默认 25MB）；
+- 音频可进一步生成摘要（转写文本 → 摘要）；视频当前只转写、不生成摘要；
 - 模型 ID 可由 `ai.default_model.transcription` 覆盖；调用经 `transcribeAudio()` 统一预扣配额与记账；
 - Workers AI 必须可用（`env.AI`），否则返回明确配置错误；
 - 结果缓存于 `files.transcript_text`，重复调用直接返回。
@@ -1298,7 +1299,7 @@ v2.3.0 AI 系统配置功能，支持细粒度的 AI 参数调整。
 
 ### 一键摘要
 
-**功能**：为所有未摘要的文本文件生成摘要
+**功能**：为所有未摘要的文本/代码、PDF、Office（docx/pptx/xlsx）文件生成摘要；Office 内嵌图片会先由视觉模型生成描述并按原位置写入正文。音频文件会先转写为文本再生成摘要；视频只读音轨、用户大量为无声录屏，暂不支持生成摘要。
 
 **优化项**：
 
@@ -1332,7 +1333,8 @@ DELETE /api/ai/summarize/batch # 取消任务
 **API**：
 
 ```http
-POST /api/ai/tags/batch   # 启动任务
+POST /api/ai/tags/batch   # 启动任务（跳过已生成标签的图片）
+POST /api/ai/tags/rebuild # 重建全部图片标签与描述
 GET  /api/ai/tags/task    # 查询状态
 DELETE /api/ai/tags/batch # 取消任务
 ```

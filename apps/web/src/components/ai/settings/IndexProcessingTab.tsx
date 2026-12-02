@@ -17,6 +17,7 @@ import {
   FileText,
   Image as ImageIcon,
   File,
+  Music,
   Play,
   Database,
   BarChart3,
@@ -40,6 +41,7 @@ interface IndexProcessingTabProps {
   onStartSummarize: () => void;
   onRebuildSummaries: () => void;
   onStartTags: () => void;
+  onRebuildTags: () => void;
   onStartIndex: () => void;
   onRebuildIndex: () => void;
   onCancelSummarize: () => void;
@@ -60,6 +62,7 @@ export function IndexProcessingTab({
   onStartSummarize,
   onRebuildSummaries,
   onStartTags,
+  onRebuildTags,
   onStartIndex,
   onRebuildIndex,
   onCancelSummarize,
@@ -105,8 +108,9 @@ export function IndexProcessingTab({
       <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
         <p className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">💡 建议处理顺序</p>
         <ol className="text-sm text-blue-700 dark:text-blue-300 space-y-1 list-decimal list-inside">
-          <li>批量生成可编辑文件摘要（提升文本文件语义理解）</li>
-          <li>批量生成图片标签+描述（增强图片搜索能力）</li>
+          <li>批量生成文档摘要（可编辑文本、Office、PDF；Office 内嵌图片也会生成描述）</li>
+          <li>批量生成音频摘要（先转写为文本再概括，视频暂不支持）</li>
+          <li>批量生成图片标签 + 描述（增强图片搜索能力）</li>
           <li>执行一键索引（建立完整向量索引）</li>
         </ol>
       </div>
@@ -115,6 +119,7 @@ export function IndexProcessingTab({
         <StatsCard
           title="可编辑文件"
           icon={<FileText className="h-5 w-5 text-blue-500" />}
+          description="含可编辑文本、Office（docx/pptx/xlsx）与 PDF；Office 内嵌图片也会生成描述"
           total={stats?.editable.total || 0}
           items={[
             { label: '未生成摘要', count: stats?.editable.noSummary || 0, color: 'text-amber-600' },
@@ -161,6 +166,7 @@ export function IndexProcessingTab({
         <StatsCard
           title="图片文件"
           icon={<ImageIcon className="h-5 w-5 text-green-500" />}
+          description="标签 + 描述：生成标签时同时生成图片描述，描述写入 AI 摘要并参与索引"
           total={stats?.image.total || 0}
           items={[
             { label: '未生成标签', count: stats?.image.noTags || 0, color: 'text-amber-600' },
@@ -183,11 +189,49 @@ export function IndexProcessingTab({
                 ) : (
                   <>
                     <Play className="h-4 w-4 mr-2" />
-                    批量生成标签
+                    批量生成标签 + 描述
                   </>
                 )}
               </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full mt-2"
+                onClick={onRebuildTags}
+                disabled={isStartingTags || tagsTask?.status === 'running' || !queueConfigured}
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-2" />
+                重建全部标签与描述
+              </Button>
               {tagsTask && tagsTask.status !== 'idle' && <TaskProgress task={tagsTask} onCancel={onCancelTags} />}
+            </div>
+          }
+        />
+
+        <StatsCard
+          title="音频文件"
+          icon={<Music className="h-5 w-5 text-purple-500" />}
+          description="先转写为文本再生成摘要；视频只读音轨，暂不生成摘要"
+          total={stats?.audio.total || 0}
+          items={[
+            { label: '未生成摘要', count: stats?.audio.noSummary || 0, color: 'text-amber-600' },
+            { label: '未索引', count: stats?.audio.notIndexed || 0, color: 'text-red-600' },
+          ]}
+          actionButton={
+            <div className="pt-3 border-t mt-3">
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={onStartSummarize}
+                disabled={isStartingSummarize || summarizeTask?.status === 'running' || !queueConfigured}
+              >
+                <Play className="h-4 w-4 mr-2" />
+                批量生成摘要
+              </Button>
+              {summarizeTask && summarizeTask.status !== 'idle' && (
+                <TaskProgress task={summarizeTask} onCancel={onCancelSummarize} />
+              )}
             </div>
           }
         />
@@ -245,19 +289,25 @@ export function IndexProcessingTab({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="text-center p-3 bg-muted/40 rounded-lg">
               <p className="text-2xl sm:text-3xl font-bold text-blue-600">
-                {(stats.editable.total || 0) + (stats.image.total || 0) + (stats.other.total || 0)}
+                {(stats.editable.total || 0) +
+                  (stats.image.total || 0) +
+                  (stats.audio.total || 0) +
+                  (stats.other.total || 0)}
               </p>
               <p className="text-xs sm:text-sm text-muted-foreground mt-1">总文件数</p>
             </div>
             <div className="text-center p-3 bg-muted/40 rounded-lg">
               <p className="text-2xl sm:text-3xl font-bold text-green-600">
-                {stats.editable.noSummary + stats.image.noTags}
+                {stats.editable.noSummary + stats.image.noTags + stats.audio.noSummary}
               </p>
               <p className="text-xs sm:text-sm text-muted-foreground mt-1">待处理</p>
             </div>
             <div className="text-center p-3 bg-muted/40 rounded-lg">
               <p className="text-2xl sm:text-3xl font-bold text-amber-600">
-                {stats.editable.notIndexed + stats.image.notIndexed + stats.other.notIndexed}
+                {stats.editable.notIndexed +
+                  stats.image.notIndexed +
+                  stats.audio.notIndexed +
+                  stats.other.notIndexed}
               </p>
               <p className="text-xs sm:text-sm text-muted-foreground mt-1">待索引</p>
             </div>
@@ -268,9 +318,14 @@ export function IndexProcessingTab({
                     stats.editable.notIndexed +
                     stats.image.total -
                     stats.image.notIndexed +
+                    stats.audio.total -
+                    stats.audio.notIndexed +
                     stats.other.total -
                     stats.other.notIndexed) /
-                    (stats.editable.total + stats.image.total + stats.other.total || 1)) *
+                    (stats.editable.total +
+                      stats.image.total +
+                      stats.audio.total +
+                      stats.other.total || 1)) *
                     100
                 )}
                 %
