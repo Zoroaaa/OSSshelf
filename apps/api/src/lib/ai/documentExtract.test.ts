@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractDocumentText, isDocumentFile } from './documentExtract';
+import { extractDocumentText, isDocumentFile, isDocumentTextFresh } from './documentExtract';
 
 /** 构造一个只含 stored（未压缩）条目的最小 ZIP，用于 DOCX 抽取测试 */
 function makeZip(fileName: string, content: string): ArrayBuffer {
@@ -162,7 +162,43 @@ describe('extractDocumentText', () => {
     expect(result?.text).toContain('Hello PDF');
   });
 
+  it('PDF 优先使用 convertPdf 结果', async () => {
+    const buffer = new TextEncoder().encode('%PDF-1.4\n%%EOF').buffer;
+    const result = await extractDocumentText(buffer, 'application/pdf', 'demo.pdf', 10_000, {
+      convertPdf: async () => 'toMarkdown 正文',
+    });
+    expect(result?.text).toBe('toMarkdown 正文');
+    expect(result?.version).toBe('doc-extract-v3-pdf');
+  });
+
+  it('convertPdf 返回空时回退本地文本层', async () => {
+    const pdf = '%PDF-1.4\n1 0 obj\n<<>>\nstream\nBT (Hello PDF) Tj ET\nendstream\nendobj\n%%EOF';
+    const buffer = new TextEncoder().encode(pdf).buffer;
+    const result = await extractDocumentText(buffer, 'application/pdf', 'demo.pdf', 10_000, {
+      convertPdf: async () => null,
+    });
+    expect(result?.text).toContain('Hello PDF');
+  });
+
   it('不支持的类型返回 null', async () => {
     expect(await extractDocumentText(new ArrayBuffer(10), 'text/plain', 'a.txt', 10_000)).toBeNull();
+  });
+});
+
+describe('isDocumentTextFresh', () => {
+  const base = { mimeType: 'application/pdf', name: 'a.pdf', documentText: '正文', extractVersion: 'doc-extract-v2' };
+
+  it('PDF 旧版抽取结果视为过期', () => {
+    expect(isDocumentTextFresh(base)).toBe(false);
+    expect(isDocumentTextFresh({ ...base, extractVersion: 'doc-extract-v3-pdf' })).toBe(true);
+  });
+
+  it('Office 仍按 doc-extract-v2 判定', () => {
+    expect(isDocumentTextFresh({ ...base, mimeType: 'application/octet-stream', name: 'a.docx' })).toBe(true);
+  });
+
+  it('无正文或非文档返回 false', () => {
+    expect(isDocumentTextFresh({ ...base, documentText: null, extractVersion: 'doc-extract-v3-pdf' })).toBe(false);
+    expect(isDocumentTextFresh({ ...base, mimeType: 'text/plain', name: 'a.txt' })).toBe(false);
   });
 });

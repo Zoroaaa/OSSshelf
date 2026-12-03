@@ -3,14 +3,18 @@
  * PDF / DOCX / PPTX / XLSX 正文抽取（Workers 内、无外部依赖）。
  *
  * 取舍：
- * - 不引入 pdfjs/ffmpeg 等重依赖；PDF 只做「文本层 best-effort」抽取，
+ * - 不引入 pdfjs/ffmpeg 等重依赖；PDF 默认只做「文本层 best-effort」抽取，
  *   扫描件仍需 OCR，复杂 CID 字体 PDF 可能抽不全，失败时返回空并让调用方降级。
+ *   调用方可通过 convertPdf 注入更完整的转换器（Workers AI toMarkdown），
+ *   转换失败或返回空时自动回退本地抽取。
  * - Office 走 ZIP + XML：正文文本 + 按文档顺序插入图片占位符；
  *   调用方提供 describeImage 时，把图片描述替换到原位置，避免图片与下方解释错位。
  * - 抽取器版本写入 files.extract_version，模型/解析器升级后可重跑。
  */
 
 export const DOCUMENT_EXTRACT_VERSION = 'doc-extract-v2';
+/** PDF 改走 toMarkdown 后，v2 的本地文本层结果（多为空/乱码）需要重跑，Office 不受影响 */
+const PDF_EXTRACT_VERSION = 'doc-extract-v3-pdf';
 
 export interface DocumentExtractResult {
   text: string;
@@ -28,6 +32,8 @@ export interface DocumentExtractOptions {
   describeImage?: (image: DocumentImage) => Promise<string | null | undefined>;
   /** 单次抽取最多解析的图片数量，默认 10，控制视觉调用成本 */
   maxImages?: number;
+  /** PDF 专用转换器（如 Workers AI toMarkdown）；返回空或抛错时回退本地文本层抽取 */
+  convertPdf?: (bytes: Uint8Array) => Promise<string | null | undefined>;
 }
 
 const DEFAULT_MAX_IMAGES = 10;
@@ -52,6 +58,25 @@ const OFFICE_MIME: Record<string, 'docx' | 'pptx' | 'xlsx'> = {
 
 export function isDocumentFile(mimeType: string | null | undefined, fileName: string): boolean {
   return detectKind(mimeType ?? '', fileName) !== null;
+}
+
+function extractVersionFor(kind: 'pdf' | 'docx' | 'pptx' | 'xlsx'): string {
+  return kind === 'pdf' ? PDF_EXTRACT_VERSION : DOCUMENT_EXTRACT_VERSION;
+}
+
+/**
+ * 已落库的 document_text 是否由当前抽取器产出。
+ * PDF 与 Office 版本分开，避免升级 PDF 抽取时连带重跑所有 Office 文档（会重复调用视觉模型）。
+ */
+export function isDocumentTextFresh(file: {
+  mimeType: string | null;
+  name: string;
+  documentText: string | null;
+  extractVersion: string | null;
+}): boolean {
+  if (!file.documentText) return false;
+  const kind = detectKind(file.mimeType ?? '', file.name);
+  return kind !== null && file.extractVersion === extractVersionFor(kind);
 }
 
 function detectKind(mimeType: string, fileName: string): 'pdf' | 'docx' | 'pptx' | 'xlsx' | null {
@@ -410,8 +435,19 @@ export async function extractDocumentText(
   const bytes = new Uint8Array(buffer);
   let text = '';
   try {
-    if (kind === 'pdf') text = await extractPdf(bytes, maxChars);
-    else text = await extractOffice(bytes, kind, maxChars);
+    if (kind === 'pdf') {
+      let converted: string | null | undefined = null;
+      if (options.convertPdf) {
+        try {
+          converted = await options.convertPdf(bytes);
+        } catch {
+          converted = null;
+        }
+      }
+      text = converted?.trim() || (await extractPdf(bytes, maxChars));
+    } else {
+      text = await extractOffice(bytes, kind, maxChars);
+    }
     text = await resolveImageMarkers(bytes, text, maxChars, options);
   } catch {
     return null;
@@ -419,5 +455,5 @@ export async function extractDocumentText(
 
   text = text.replaceAll('\u0000', '').trim();
   if (!text) return null;
-  return { text: text.slice(0, maxChars), version: DOCUMENT_EXTRACT_VERSION };
+  return { text: text.slice(0, maxChars), version: extractVersionFor(kind) };
 }

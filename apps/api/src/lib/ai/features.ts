@@ -25,7 +25,13 @@ import { invalidateAsset } from './assetInvalidation';
 import { completeText, transcribeAudio, type CompleteRequest } from './modelRuntime';
 import { decryptSecret } from '../s3client';
 import { AI_EXTRACT_DEFAULTS, getAiConfigString, getAiConfigBoolean, getAiConfigNumber } from './aiConfigService';
-import { DOCUMENT_EXTRACT_VERSION, extractDocumentText, isDocumentFile } from './documentExtract';
+import {
+  extractDocumentText,
+  isDocumentFile,
+  isDocumentTextFresh,
+  type DocumentExtractOptions,
+  type DocumentExtractResult,
+} from './documentExtract';
 import { uint8ArrayToBase64, fetchFileBuffer, buildVisionMessageContent, formatBytes } from './utils';
 import { getModelById } from './modelService';
 import type { AiFeatureType } from './types';
@@ -33,6 +39,53 @@ import type { TelegramBotConfig } from '../telegramClient';
 
 /** PDF 原生输入上限：过大文件直接走文本抽取，避免模型请求体超限 */
 const MAX_PDF_INPUT_BYTES = 10 * 1024 * 1024;
+/** PDF → 文本的 toMarkdown 输入上限；与原生输入保持一致，超限回退本地文本层抽取 */
+const MAX_PDF_MARKDOWN_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Workers AI toMarkdown 解析 PDF。
+ * 本地 latin1 扫描器只能处理 `(...) Tj` 字面量，中文 PDF 普遍是 `<...> Tj` + ToUnicode CID 映射，
+ * 因此 PDF 必须先走 toMarkdown；未绑定 AI、超限或转换失败时返回 null 让调用方回退。
+ */
+async function convertPdfToText(
+  env: Env,
+  bytes: Uint8Array,
+  fileName: string,
+  maxChars: number
+): Promise<string | null> {
+  if (!env.AI || bytes.byteLength > MAX_PDF_MARKDOWN_BYTES) return null;
+
+  try {
+    const result = await env.AI.toMarkdown(
+      { name: fileName, blob: new Blob([bytes as BlobPart], { type: 'application/pdf' }) },
+      { conversionOptions: { output: { format: 'text' }, pdf: { metadata: false } } }
+    );
+    if (Array.isArray(result)) return null;
+    if (result.format === 'error') {
+      logger.warn('AI', 'Workers AI PDF 转换失败', { fileName, error: result.error });
+      return null;
+    }
+    return result.data?.trim().slice(0, maxChars) || null;
+  } catch (error) {
+    logger.warn('AI', 'Workers AI PDF 转换异常，回退本地文本层抽取', { fileName }, error);
+    return null;
+  }
+}
+
+/** 文档正文抽取统一入口：PDF 注入 toMarkdown，Office 仍走本地 ZIP/XML 解析 */
+export async function extractDocumentTextWithAi(
+  env: Env,
+  buffer: ArrayBuffer,
+  mimeType: string,
+  fileName: string,
+  maxChars: number,
+  options: DocumentExtractOptions = {}
+): Promise<DocumentExtractResult | null> {
+  return extractDocumentText(buffer, mimeType, fileName, maxChars, {
+    ...options,
+    convertPdf: (bytes) => convertPdfToText(env, bytes, fileName, maxChars),
+  });
+}
 
 const SUMMARY_PROMPTS: Record<string, string> = {
   default: '你是文件助手。请用简洁的中文（不超过3句话）概括文件主要内容。',
@@ -487,7 +540,11 @@ export async function generateFileSummary(
     }
 
     if (!textContent) {
-      throw new Error('无法获取文件内容，请检查文件存储配置');
+      throw new Error(
+        isPdf
+          ? 'PDF 未提取到文本内容，可能是扫描件或文件过大，请换用支持 PDF 原生输入的摘要模型'
+          : '无法获取文件内容，请检查文件存储配置'
+      );
     }
 
     if (textContent.length < 50) {
@@ -847,14 +904,14 @@ async function extractTextFromFile(
   const MAX_CHARS = 8000;
 
   if (isDocumentFile(file.mimeType, file.name)) {
-    if (file.documentText && file.extractVersion === DOCUMENT_EXTRACT_VERSION) {
-      return file.documentText.slice(0, MAX_CHARS);
+    if (isDocumentTextFresh(file)) {
+      return (file.documentText ?? '').slice(0, MAX_CHARS);
     }
     try {
       const buffer = await fetchFileBuffer(env, file);
       if (!buffer) return '';
       const maxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
-      const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars, {
+      const extracted = await extractDocumentTextWithAi(env, buffer, file.mimeType ?? '', file.name, maxChars, {
         describeImage: (image) => describeDocumentImage(env, userId || file.userId, image),
       });
       if (!extracted) return '';

@@ -31,8 +31,13 @@ import {
 import { readFileContent } from '../../../lib/fileContentHelper';
 import { buildFileTextForVector } from '../vectorIndex';
 import { AI_EXTRACT_DEFAULTS, getAiConfigNumber, getAiConfigString } from '../aiConfigService';
-import { DOCUMENT_EXTRACT_VERSION, extractDocumentText, isDocumentFile } from '../documentExtract';
-import { canGenerateSummary, describeDocumentImage, isImageFile } from '../features';
+import { isDocumentFile, isDocumentTextFresh } from '../documentExtract';
+import {
+  canGenerateSummary,
+  describeDocumentImage,
+  extractDocumentTextWithAi,
+  isImageFile,
+} from '../features';
 import { createTaskRecord, enqueueAiTasks } from '../aiTaskQueue';
 import { validateFileAccess, createSuccessResponse, createErrorResponse } from './agentToolUtils';
 import { getFilesByScope as serviceGetFilesByScope } from '../../../lib/fileService';
@@ -299,8 +304,8 @@ async function readDocumentText(
   userId: string
 ): Promise<{ text: string; version?: string } | null> {
   if (!isDocumentFile(file.mimeType, file.name)) return null;
-  if (file.documentText && file.extractVersion === DOCUMENT_EXTRACT_VERSION) {
-    return { text: file.documentText };
+  if (isDocumentTextFresh(file)) {
+    return { text: file.documentText ?? '' };
   }
 
   const maxBytes = await getAiConfigNumber(env, 'ai.extract.max_file_bytes', AI_EXTRACT_DEFAULTS.maxFileBytes);
@@ -310,7 +315,7 @@ async function readDocumentText(
     const buffer = await fetchFileBuffer(env, file);
     if (!buffer) return null;
     const maxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
-    const extracted = await extractDocumentText(buffer, file.mimeType ?? '', file.name, maxChars, {
+    const extracted = await extractDocumentTextWithAi(env, buffer, file.mimeType ?? '', file.name, maxChars, {
       describeImage: (image) => describeDocumentImage(env, userId, image),
     });
     if (!extracted) return null;
