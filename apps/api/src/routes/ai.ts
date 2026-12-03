@@ -27,6 +27,7 @@ import {
   suggestFileName,
   suggestFileNameFromContent,
   canGenerateSummary,
+  isAudioFile,
   generateImageOcr,
   generateAudioTranscript,
 } from '../lib/ai/features';
@@ -59,6 +60,7 @@ for (const path of [
   '/summarize/batch',
   '/summarize/rebuild',
   '/tags/batch',
+  '/tags/rebuild',
   '/process-selected',
 ]) {
   app.use(path, aiEnqueueGuard);
@@ -591,6 +593,71 @@ app.post('/tags/batch', async (c) => {
   }
 });
 
+/**
+ * 重建全部图片标签：不筛选 ai_tags，所有图片重新生成标签与描述。
+ * 与 /tags/batch 同一队列链路；generateImageTags 不做缓存，重复入队即重新调用视觉模型，
+ * 描述会覆盖写入 aiSummary，因此不需要额外的 force 参数。
+ */
+app.post('/tags/rebuild', async (c) => {
+  const userId = c.get('userId')!;
+
+  if (!c.env.AI_TASKS_QUEUE) {
+    throwAppError('SERVICE_UNAVAILABLE', 'AI 任务队列未配置，请联系管理员');
+  }
+
+  await recoverStaleTasks(c.env, userId);
+
+  const existingTask = await getLatestTaskByUserType(c.env, userId, 'tags');
+  if (existingTask && existingTask.status === 'running') {
+    throwAppError('CONFLICT', '已有标签生成任务正在运行，请等待完成');
+  }
+
+  const db = getDb(c.env.DB);
+  const allImages = await db
+    .select()
+    .from(files)
+    .where(
+      and(
+        eq(files.userId, userId),
+        isNull(files.deletedAt),
+        eq(files.isFolder, false),
+        sql`${files.mimeType} LIKE 'image/%'`
+      )
+    )
+    .all();
+
+  if (allImages.length === 0) {
+    return c.json({
+      success: true,
+      data: {
+        message: '没有可重建标签的图片',
+        task: { status: 'completed', total: 0, processed: 0, failed: 0 },
+      },
+    });
+  }
+
+  const task = await createTaskRecord(c.env, 'tags', userId, allImages.length);
+
+  try {
+    await enqueueAiTasks(
+      c.env,
+      'tags',
+      allImages.map((f) => f.id),
+      userId,
+      task.id
+    );
+
+    return c.json({
+      success: true,
+      data: { message: `标签重建任务已启动，共 ${allImages.length} 张图片`, task },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '启动重建任务失败';
+    await markTaskFailed(c.env, task.id, message);
+    throwAppError('INTERNAL_ERROR', message);
+  }
+});
+
 // 取消摘要任务
 app.delete('/summarize/batch', async (c) => {
   const userId = c.get('userId')!;
@@ -731,21 +798,27 @@ app.get('/index/stats', async (c) => {
   const stats = {
     editable: { total: 0, noSummary: 0, notIndexed: 0 },
     image: { total: 0, noTags: 0, notIndexed: 0 },
+    audio: { total: 0, noSummary: 0, notIndexed: 0 },
     other: { total: 0, notIndexed: 0 },
   };
 
   for (const file of allFiles) {
-    const isEditable = canGenerateSummary(file.mimeType, file.name);
     const isImage = file.mimeType?.startsWith('image/') ?? false;
+    // 音频单独成组：摘要口径包含音频，但不能计入「可编辑文件」
+    const isAudio = isAudioFile(file.mimeType);
 
-    if (isEditable) {
-      stats.editable.total++;
-      if (!file.aiSummary) stats.editable.noSummary++;
-      if (!file.vectorIndexedAt) stats.editable.notIndexed++;
-    } else if (isImage) {
+    if (isImage) {
       stats.image.total++;
       if (!file.aiTags) stats.image.noTags++;
       if (!file.vectorIndexedAt) stats.image.notIndexed++;
+    } else if (isAudio) {
+      stats.audio.total++;
+      if (!file.aiSummary) stats.audio.noSummary++;
+      if (!file.vectorIndexedAt) stats.audio.notIndexed++;
+    } else if (canGenerateSummary(file.mimeType, file.name)) {
+      stats.editable.total++;
+      if (!file.aiSummary) stats.editable.noSummary++;
+      if (!file.vectorIndexedAt) stats.editable.notIndexed++;
     } else {
       stats.other.total++;
       if (!file.vectorIndexedAt) stats.other.notIndexed++;

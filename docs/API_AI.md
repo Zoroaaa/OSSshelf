@@ -402,11 +402,15 @@ Workers AI 模型目录。
 
 ## POST /summarize/batch / POST /tags/batch
 
-批量摘要 / 批量标签，需要队列。返回任务对象。
+批量摘要 / 批量标签，需要队列。返回任务对象。摘要范围包含文本/代码、PDF、Office 与音频（先转写）；视频不生成摘要。
 
 ## POST /summarize/rebuild
 
 重建全部摘要：不筛选 `ai_summary`，所有可抽取正文的文件重新入队；带 `force` 跳过 KV 摘要缓存。已有运行中的摘要任务时返回 409。
+
+## POST /tags/rebuild
+
+重建全部图片标签：不筛选 `ai_tags`，所有图片重新入队生成标签与描述（描述覆盖写入 `ai_summary`）。已有运行中的标签任务时返回 409。
 
 ## GET /summarize/task / GET /tags/task
 

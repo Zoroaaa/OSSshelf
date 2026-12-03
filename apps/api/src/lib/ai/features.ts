@@ -237,12 +237,20 @@ function mapFeatureTypeToConfigKey(featureType: string): keyof FeatureModelConfi
   return mapping[featureType] || 'summary';
 }
 
+/**
+ * 摘要能力口径：文本/代码、PDF/Office、音频。
+ * 视频刻意排除：当前只能读音轨，用户大量无声录屏，转写后摘要价值低且成本高。
+ */
 export function canGenerateSummary(mimeType: string | null, fileName: string): boolean {
-  return isEditableFile(mimeType, fileName) || isDocumentFile(mimeType, fileName);
+  return isEditableFile(mimeType, fileName) || isDocumentFile(mimeType, fileName) || isAudioFile(mimeType);
 }
 
 export function isImageFile(mimeType: string | null): boolean {
   return mimeType?.startsWith('image/') ?? false;
+}
+
+export function isAudioFile(mimeType: string | null): boolean {
+  return mimeType?.startsWith('audio/') ?? false;
 }
 
 /**
@@ -543,7 +551,9 @@ export async function generateFileSummary(
       throw new Error(
         isPdf
           ? 'PDF 未提取到文本内容，可能是扫描件或文件过大，请换用支持 PDF 原生输入的摘要模型'
-          : '无法获取文件内容，请检查文件存储配置'
+          : isAudioFile(file.mimeType)
+            ? '无法获取音频转写文本，请检查 Workers AI 配置或文件是否超过转写上限'
+            : '无法获取文件内容，请检查文件存储配置'
       );
     }
 
@@ -922,6 +932,17 @@ async function extractTextFromFile(
       return extracted.text.slice(0, MAX_CHARS);
     } catch (error) {
       logger.warn('AI', '文档正文抽取失败，降级为空', { fileId: file.id }, error);
+      return '';
+    }
+  }
+
+  // 音频摘要基于 Whisper 转写文本；转写失败按空内容处理，由上层给出明确失败原因
+  if (isAudioFile(file.mimeType)) {
+    try {
+      const transcript = file.transcriptText || (await generateAudioTranscript(env, file.id, userId)).text;
+      return transcript.slice(0, MAX_CHARS);
+    } catch (error) {
+      logger.warn('AI', '音频转写失败，摘要降级为空', { fileId: file.id }, error);
       return '';
     }
   }

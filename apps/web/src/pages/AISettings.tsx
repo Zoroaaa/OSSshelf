@@ -762,6 +762,37 @@ export function AISettings() {
     }
   };
 
+  const handleRebuildTags = async () => {
+    const ok = await confirmAction({
+      title: '重建全部图片标签？',
+      description: '将重新为所有图片生成标签与描述，已有标签和描述会被覆盖。',
+      level: 'warn',
+      confirmText: '开始重建',
+    });
+    if (!ok) return;
+
+    setIsStartingTags(true);
+    try {
+      const response = await aiApi.rebuildTags();
+      if (response.data.success && response.data.data) {
+        setTagsTask(response.data.data.task);
+        toast({
+          title: '标签重建任务已启动',
+          description: response.data.data.message,
+        });
+      }
+    } catch (e: unknown) {
+      console.error('Failed to rebuild tags:', e);
+      toast({
+        title: '启动标签重建失败',
+        description: e instanceof Error ? e.message : '请稍后重试',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsStartingTags(false);
+    }
+  };
+
   const handleStartIndex = async () => {
     if (stats && (stats.editable.noSummary > 0 || stats.image.noTags > 0)) {
       setShowConfirmDialog(true);
@@ -1181,6 +1212,7 @@ export function AISettings() {
             onStartSummarize={handleStartSummarize}
             onRebuildSummaries={handleRebuildSummaries}
             onStartTags={handleStartTags}
+            onRebuildTags={handleRebuildTags}
             onStartIndex={handleStartIndex}
             onRebuildIndex={handleRebuildIndex}
             onCancelIndex={() => handleCancelTask('index')}

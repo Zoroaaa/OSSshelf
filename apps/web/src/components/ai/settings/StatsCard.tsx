@@ -21,9 +21,11 @@ interface StatsCardProps {
   total: number;
   items: StatItem[];
   actionButton?: ReactNode;
+  /** 说明该分类的处理口径（例如是否含 Office、标签是否带描述） */
+  description?: string;
 }
 
-export function StatsCard({ title, icon, total, items, actionButton }: StatsCardProps) {
+export function StatsCard({ title, icon, total, items, actionButton, description }: StatsCardProps) {
   return (
     <div className="border rounded-lg p-3 sm:p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -33,6 +35,7 @@ export function StatsCard({ title, icon, total, items, actionButton }: StatsCard
         </div>
         <span className="text-xl sm:text-2xl font-bold flex-shrink-0">{total}</span>
       </div>
+      {description && <p className="text-xs text-muted-foreground">{description}</p>}
 
       <div className="space-y-1.5">
         {items.map((item, idx) => (

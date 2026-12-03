@@ -154,6 +154,7 @@ export interface AITagsTask {
 export interface AIIndexStats {
   editable: { total: number; noSummary: number; notIndexed: number };
   image: { total: number; noTags: number; notIndexed: number };
+  audio: { total: number; noSummary: number; notIndexed: number };
   other: { total: number; notIndexed: number };
 }
 
@@ -665,6 +666,8 @@ export const aiApi = {
   cancelSummarizeTask: () =>
     api.delete<ApiResponse<{ message: string; task: AISummarizeTask }>>('/api/ai/summarize/batch'),
   tagsBatch: () => api.post<ApiResponse<{ message: string; task: AITagsTask }>>('/api/ai/tags/batch'),
+  rebuildTags: () =>
+    api.post<ApiResponse<{ message: string; task: AITagsTask }>>('/api/ai/tags/rebuild'),
   getTagsTask: () => api.get<ApiResponse<AITagsTask>>('/api/ai/tags/task'),
   cancelTagsTask: () => api.delete<ApiResponse<{ message: string; task: AITagsTask }>>('/api/ai/tags/batch'),
 
