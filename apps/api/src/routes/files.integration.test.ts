@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import app from './files';
 import { installErrorHandler } from '../middleware/error';
 import { apiCall, createTestContext, NOW, type TestContext } from '../test/harness';
+import type { Env } from '../types/env';
 
 installErrorHandler(app);
 
@@ -119,5 +120,67 @@ describe('DELETE /files/:id 软删除', () => {
     const del = await apiCall(app, t, 'DELETE', '/f2', { token });
     expect(del.status).toBe(403);
     expect(del.body.error?.name).toBe('FILE_DELETE_DENIED');
+  });
+});
+
+describe('PUT /files/:id/content 派生数据失效', () => {
+  it('内容更新后清空摘要/标签/派生文本与索引标记，并删除旧向量分块', async () => {
+    t.addFile('doc-1', 'u1', { mimeType: 'text/plain' });
+    t.run(
+      `UPDATE files SET document_text = '旧正文', extract_version = 'v1', ocr_text = '旧OCR',
+         transcript_text = '旧转写', ai_summary = '旧摘要', ai_summary_at = ?,
+         ai_tags = '["旧标签"]', ai_tags_at = ?, vector_indexed_at = ? WHERE id = 'doc-1'`,
+      NOW,
+      NOW,
+      NOW
+    );
+    t.run(
+      `INSERT INTO file_chunks (id, file_id, chunk_index, content, content_hash, embedding_model, token_count, created_at)
+       VALUES ('chunk-1', 'doc-1', 0, '旧分块', 'h', 'm', 1, ?)`,
+      NOW
+    );
+
+    const token = await t.tokenFor('u1');
+    // 路由走 R2 分支时只需要 put；测试用最小内存实现补齐绑定
+    const envWithBucket = {
+      ...t.env,
+      FILES: { put: async () => {} },
+    } as unknown as Env;
+
+    const res = await app.request(
+      '/doc-1/content',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ content: '新正文' }),
+      },
+      envWithBucket,
+      t.ctx
+    );
+    expect(res.status).toBe(200);
+    await t.settle();
+
+    const [row] = t.sqlite
+      .prepare(
+        `SELECT document_text, extract_version, ocr_text, transcript_text, ai_summary, ai_summary_at,
+                ai_tags, ai_tags_at, vector_indexed_at FROM files WHERE id = 'doc-1'`
+      )
+      .all() as Array<Record<string, unknown>>;
+    expect(row).toMatchObject({
+      document_text: null,
+      extract_version: null,
+      ocr_text: null,
+      transcript_text: null,
+      ai_summary: null,
+      ai_summary_at: null,
+      ai_tags: null,
+      ai_tags_at: null,
+      vector_indexed_at: null,
+    });
+
+    const [chunks] = t.sqlite
+      .prepare(`SELECT COUNT(*) AS cnt FROM file_chunks WHERE file_id = 'doc-1'`)
+      .all() as Array<{ cnt: number }>;
+    expect(chunks?.cnt).toBe(0);
   });
 });

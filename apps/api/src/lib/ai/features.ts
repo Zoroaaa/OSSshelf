@@ -501,13 +501,23 @@ function parseTagsFromText(text: string): string[] {
  */
 const SUMMARY_CACHE_VERSION = 'v2';
 
+/** FNV-1a 短哈希：只用于把模型/提示词压成稳定的 KV 键片段 */
+function shortHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 export async function generateFileSummary(
   env: Env,
   fileId: string,
   content?: string,
   userId?: string,
   signal?: AbortSignal,
-  options: { force?: boolean } = {}
+  options: { force?: boolean; autoReindex?: boolean } = {}
 ): Promise<SummaryResult> {
   const db = getDb(env.DB);
   const file = await db.select().from(files).where(eq(files.id, fileId)).get();
@@ -516,7 +526,15 @@ export async function generateFileSummary(
     throw new Error('File not found');
   }
 
-  const cacheKey = `ai:summary:${fileId}:${file.hash || 'unknown'}:${SUMMARY_CACHE_VERSION}`;
+  const effectiveUserId = userId || file.userId || 'default';
+  const summaryModelId = await resolveFeatureModelId(env, effectiveUserId, 'summary');
+  const customPrompts = await getSummaryPromptFromConfig(env);
+  const summaryPrompt = getSummaryPrompt(file.mimeType, file.name, customPrompts);
+
+  // 缓存键包含模型与提示词：切换摘要模型或修改提示词后不必等 24h 才能生效
+  const cacheKey = `ai:summary:${fileId}:${file.hash || 'unknown'}:${SUMMARY_CACHE_VERSION}:${shortHash(
+    `${summaryModelId}\n${summaryPrompt}`
+  )}`;
   // 重建摘要必须绕过 KV，否则会直接拿回旧摘要
   const cached = options.force ? null : await env.KV.get(cacheKey);
 
@@ -524,7 +542,6 @@ export async function generateFileSummary(
     return { summary: cached, cached: true };
   }
 
-  const effectiveUserId = userId || file.userId || 'default';
   const summaryMaxFileBytes = await getAiConfigNumber(
     env,
     'ai.summary.max_file_bytes',
@@ -536,9 +553,6 @@ export async function generateFileSummary(
       `文件过大（${formatBytes(file.size)}），超过摘要处理上限 ${formatBytes(summaryMaxFileBytes)}，可在 AI 系统配置中调整`
     );
   }
-  const summaryModelId = await resolveFeatureModelId(env, effectiveUserId, 'summary');
-  const customPrompts = await getSummaryPromptFromConfig(env);
-  const summaryPrompt = getSummaryPrompt(file.mimeType, file.name, customPrompts);
   let summary: string | null = null;
 
   // PDF 原生输入：仅当摘要模型明确声明 pdf 模态时尝试，失败自动回退文本抽取
@@ -628,12 +642,21 @@ export async function generateFileSummary(
   }
 
   try {
-    await Promise.all([
-      env.KV.put(cacheKey, summary, { expirationTtl: 86400 }),
-      db.update(files).set({ aiSummary: summary, aiSummaryAt: new Date().toISOString() }).where(eq(files.id, fileId)),
-    ]);
+    // 先落库再写缓存：缓存只是加速层，写失败不能回滚已生成的摘要
+    await db
+      .update(files)
+      .set({ aiSummary: summary, aiSummaryAt: new Date().toISOString() })
+      .where(eq(files.id, fileId));
+    try {
+      await env.KV.put(cacheKey, summary, { expirationTtl: 86400 });
+    } catch (cacheError) {
+      logger.warn('AI', '摘要缓存写入失败，忽略', { fileId }, cacheError);
+    }
 
-    await invalidateAsset(env, fileId, { reason: 'summary' });
+    // 调用方若自行负责索引（如上传自动流程），用 autoReindex=false 避免重复 embedding
+    if (options.autoReindex !== false) {
+      await invalidateAsset(env, fileId, { reason: 'summary', reindex: Boolean(file.vectorIndexedAt) });
+    }
 
     return { summary, cached: false };
   } catch (error) {
@@ -646,7 +669,8 @@ export async function generateImageTags(
   env: Env,
   fileId: string,
   imageBuffer?: ArrayBuffer,
-  userId?: string
+  userId?: string,
+  options: { autoReindex?: boolean } = {}
 ): Promise<ImageTagResult> {
   const db = getDb(env.DB);
   const file = await db.select().from(files).where(eq(files.id, fileId)).get();
@@ -708,6 +732,11 @@ export async function generateImageTags(
       logger.warn('AI', 'Image tags failed', { fileId }, tagResult.reason);
     }
 
+    if (!caption && tags.length === 0) {
+      // 两个视觉调用都失败时不写空标签/空摘要，让任务记为失败并可重试
+      throw new Error('图片描述与标签均生成失败，请检查视觉模型配置');
+    }
+
     const now = new Date().toISOString();
     await db
       .update(files)
@@ -718,8 +747,9 @@ export async function generateImageTags(
       })
       .where(eq(files.id, fileId));
 
-    await invalidateAsset(env, fileId, { reason: 'tags' });
-
+    if (options.autoReindex !== false) {
+      await invalidateAsset(env, fileId, { reason: 'tags', reindex: Boolean(file.vectorIndexedAt) });
+    }
     return { tags, caption };
   } catch (error) {
     logAiError('生成图片标签', fileId, error);
@@ -769,7 +799,7 @@ export async function generateImageOcr(
     const text = raw.trim().slice(0, 20000);
     const now = new Date().toISOString();
     await db.update(files).set({ ocrText: text, updatedAt: now }).where(eq(files.id, fileId));
-    await invalidateAsset(env, fileId, { reason: 'ocr' });
+    await invalidateAsset(env, fileId, { reason: 'ocr', reindex: Boolean(file.vectorIndexedAt) });
     return { text, cached: false };
   } catch (error) {
     logAiError('图片 OCR', fileId, error);
@@ -809,7 +839,7 @@ export async function generateAudioTranscript(
     const text = result.text.trim().slice(0, 50000);
     const now = new Date().toISOString();
     await db.update(files).set({ transcriptText: text, updatedAt: now }).where(eq(files.id, fileId));
-    await invalidateAsset(env, fileId, { reason: 'transcript' });
+    await invalidateAsset(env, fileId, { reason: 'transcript', reindex: Boolean(file.vectorIndexedAt) });
     return { text, cached: false };
   } catch (error) {
     logAiError('音视频转写', fileId, error);
@@ -1135,7 +1165,7 @@ async function autoProcessFileDirect(env: Env, file: typeof files.$inferSelect, 
 
   if (isImageFile(file.mimeType)) {
     tasks.push(
-      generateImageTags(env, file.id, undefined, userId)
+      generateImageTags(env, file.id, undefined, userId, { autoReindex: false })
         .then(() => {})
         .catch((error) => {
           logAiError('自动图片标签', file.id, error);
@@ -1145,7 +1175,7 @@ async function autoProcessFileDirect(env: Env, file: typeof files.$inferSelect, 
 
   if (canGenerateSummary(file.mimeType, file.name)) {
     tasks.push(
-      generateFileSummary(env, file.id, undefined, userId)
+      generateFileSummary(env, file.id, undefined, userId, undefined, { autoReindex: false })
         .then(() => {})
         .catch((error) => {
           logAiError('自动摘要', file.id, error);

@@ -47,7 +47,8 @@ export function TaskProgress({ task, onCancel }: TaskProgressProps) {
     staleTime: 15_000,
   });
 
-  if (!task || task.status === 'idle') return null;
+  // total=0 是「没有待处理文件」的空任务，不应显示成一条已完成记录，否则会被误读为批量任务没执行
+  if (!task || task.status === 'idle' || task.total === 0) return null;
 
   const progress = task.total > 0 ? (task.processed / task.total) * 100 : 0;
 

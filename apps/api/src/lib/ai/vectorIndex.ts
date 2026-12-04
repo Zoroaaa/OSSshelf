@@ -12,7 +12,7 @@
 import type { Env } from '../../types/env';
 import { getDb, files, fileNotes, fileChunks } from '../../db';
 import { eq, and, inArray, isNull } from 'drizzle-orm';
-import { logger } from '@osshelf/shared';
+import { logger, isEditableFile } from '@osshelf/shared';
 import { readFileContent } from '../fileContentHelper';
 import { isDocumentFile } from './documentExtract';
 import { VECTOR_LOG_MODULE } from './constants';
@@ -30,6 +30,14 @@ const CHUNK_CONFIG = {
 } as const;
 
 const LEGACY_CHUNK_PREFIX = '_chunk_';
+
+/** 可作为文本读取的补充扩展名（共享 isEditableFile 未覆盖，但 MIME 常为 octet-stream 的文本类） */
+const TEXT_LIKE_EXTENSIONS = new Set(['csv', 'log', 'srt', 'vtt']);
+
+function isTextLikeFile(mimeType: string | null, fileName: string): boolean {
+  if (isEditableFile(mimeType, fileName)) return true;
+  return TEXT_LIKE_EXTENSIONS.has(fileName.split('.').pop()?.toLowerCase() ?? '');
+}
 
 export interface VectorSearchResult {
   fileId: string;
@@ -261,7 +269,7 @@ export async function deleteFileVector(env: Env, fileId: string): Promise<void> 
 }
 
 export async function deleteFileVectors(env: Env, fileIds: string[]): Promise<void> {
-  if (!env.VECTORIZE || fileIds.length === 0) return;
+  if (fileIds.length === 0) return;
 
   try {
     const db = getDb(env.DB);
@@ -277,21 +285,24 @@ export async function deleteFileVectors(env: Env, fileIds: string[]): Promise<vo
       chunks.push(...rows);
     }
 
-    const ids = new Set<string>();
-    for (const fileId of fileIds) {
-      ids.add(fileId);
-      for (let i = 0; i < CHUNK_CONFIG.maxChunks; i++) {
-        ids.add(`${fileId}${LEGACY_CHUNK_PREFIX}${i}`);
+    // VECTORIZE 未绑定时仍需清理 D1 分块，否则删除/移入回收站会残留孤儿数据
+    if (env.VECTORIZE) {
+      const ids = new Set<string>();
+      for (const fileId of fileIds) {
+        ids.add(fileId);
+        for (let i = 0; i < CHUNK_CONFIG.maxChunks; i++) {
+          ids.add(`${fileId}${LEGACY_CHUNK_PREFIX}${i}`);
+        }
       }
-    }
-    for (const chunk of chunks) {
-      ids.add(buildChunkVectorId(chunk.fileId, chunk.chunkIndex));
-    }
+      for (const chunk of chunks) {
+        ids.add(buildChunkVectorId(chunk.fileId, chunk.chunkIndex));
+      }
 
-    const allIds = Array.from(ids);
-    const BATCH = 1000;
-    for (let i = 0; i < allIds.length; i += BATCH) {
-      await env.VECTORIZE.deleteByIds(allIds.slice(i, i + BATCH));
+      const allIds = Array.from(ids);
+      const BATCH = 1000;
+      for (let i = 0; i < allIds.length; i += BATCH) {
+        await env.VECTORIZE.deleteByIds(allIds.slice(i, i + BATCH));
+      }
     }
 
     for (let i = 0; i < fileIds.length; i += DB_CHUNK) {
@@ -300,7 +311,7 @@ export async function deleteFileVectors(env: Env, fileIds: string[]): Promise<vo
 
     logger.info(VECTOR_LOG_MODULE, '批量删除向量成功', {
       fileCount: fileIds.length,
-      vectorCount: allIds.length,
+      vectorCount: env.VECTORIZE ? chunks.length : 0,
     });
   } catch (error) {
     logger.error(VECTOR_LOG_MODULE, '批量删除向量失败', { fileIds }, error);
@@ -523,9 +534,12 @@ export async function buildFileTextForVector(env: Env, fileId: string): Promise<
   let actualContent = '';
   try {
     const maxSourceChars = await getAiConfigNumber(env, 'ai.rag.max_source_chars', AI_RAG_DEFAULTS.maxSourceChars);
-    // 二进制文档不按 UTF-8 解码（会得到乱码）；只使用抽取后的 document_text。
-    if (!isDocumentFile(file.mimeType, file.name)) {
-      const readResult = await readFileContent(env, file);
+    // 只有文本/代码类文件可以按 UTF-8/GBK 读取正文；图片、音视频、压缩包等二进制解码只会产生乱码，
+    // 不仅污染向量召回，还会白白消耗 embedding 额度，这类文件只依赖摘要/标签/OCR/转写文本。
+    if (!isDocumentFile(file.mimeType, file.name) && isTextLikeFile(file.mimeType, file.name)) {
+      // 必须带文件归属用户：S3 兼容桶解析会按 userId 校验桶配置，缺省会读不到正文，
+      // 索引退化成只剩文件名 + AI 摘要（表现为「文本长度只有几十字符」）。
+      const readResult = await readFileContent(env, file, file.userId ?? undefined);
       if (readResult.success && readResult.content) {
         actualContent = readResult.content.slice(0, Math.max(1_000, maxSourceChars));
       }

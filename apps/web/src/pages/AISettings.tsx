@@ -65,7 +65,7 @@ import {
 import type { AIIndexTask, AISummarizeTask, AITagsTask, AIIndexStats } from '@/services/api';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth';
-import { formatBytes } from '@/utils';
+import { formatBytes, getErrorMessage } from '@/utils';
 
 type TabType = 'models' | 'providers' | 'features' | 'index' | 'vectors' | 'memory' | 'usage' | 'advanced';
 
@@ -467,6 +467,7 @@ export function AISettings() {
   const [sampleData, setSampleData] = useState<any>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [, setLoadingDetail] = useState(false);
+  const [isReindexing, setIsReindexing] = useState(false);
 
   const handleViewDetail = async (fileId: string) => {
     setLoadingDetail(true);
@@ -478,6 +479,20 @@ export function AISettings() {
       toast({ title: '加载失败', description: '无法获取向量索引详情', variant: 'destructive' });
     } finally {
       setLoadingDetail(false);
+    }
+  };
+
+  const handleReindexDetail = async () => {
+    const fileId = sampleData?.file?.id;
+    if (!fileId) return;
+    setIsReindexing(true);
+    try {
+      await aiApi.reindexFile(fileId);
+      toast({ title: '索引任务已提交', description: '完成后重新打开详情即可看到最新索引内容' });
+    } catch (error) {
+      toast({ title: '提交失败', description: getErrorMessage(error), variant: 'destructive' });
+    } finally {
+      setIsReindexing(false);
     }
   };
 
@@ -699,7 +714,16 @@ export function AISettings() {
     setIsStartingSummarize(true);
     try {
       const response = await aiApi.summarizeBatch();
-      if (response.data.success && response.data.data) setSummarizeTask(response.data.data.task);
+      const data = response.data.data;
+      if (data) {
+        // total=0 表示全部已有摘要，不要把空任务渲染成「已完成」
+        if (data.task.total > 0) setSummarizeTask(data.task);
+        else setSummarizeTask(null);
+        toast({
+          title: data.task.total > 0 ? '摘要任务已启动' : '没有需要生成摘要的文件',
+          description: data.message,
+        });
+      }
     } catch (e: any) {
       console.error('Failed to start summarize:', e);
       // 启动摘要任务失败时给出反馈，避免只打印到控制台
@@ -725,11 +749,13 @@ export function AISettings() {
     setIsStartingSummarize(true);
     try {
       const response = await aiApi.rebuildSummaries();
-      if (response.data.success && response.data.data) {
-        setSummarizeTask(response.data.data.task);
+      const data = response.data.data;
+      if (data) {
+        if (data.task.total > 0) setSummarizeTask(data.task);
+        else setSummarizeTask(null);
         toast({
-          title: '摘要重建任务已启动',
-          description: response.data.data.message,
+          title: data.task.total > 0 ? '摘要重建任务已启动' : '没有可重建摘要的文件',
+          description: data.message,
         });
       }
     } catch (e: unknown) {
@@ -748,7 +774,15 @@ export function AISettings() {
     setIsStartingTags(true);
     try {
       const response = await aiApi.tagsBatch();
-      if (response.data.success && response.data.data) setTagsTask(response.data.data.task);
+      const data = response.data.data;
+      if (data) {
+        if (data.task.total > 0) setTagsTask(data.task);
+        else setTagsTask(null);
+        toast({
+          title: data.task.total > 0 ? '标签任务已启动' : '没有需要生成标签的图片',
+          description: data.message,
+        });
+      }
     } catch (e: any) {
       console.error('Failed to start tags:', e);
       // 启动标签任务失败时给出反馈，避免只打印到控制台
@@ -774,11 +808,13 @@ export function AISettings() {
     setIsStartingTags(true);
     try {
       const response = await aiApi.rebuildTags();
-      if (response.data.success && response.data.data) {
-        setTagsTask(response.data.data.task);
+      const data = response.data.data;
+      if (data) {
+        if (data.task.total > 0) setTagsTask(data.task);
+        else setTagsTask(null);
         toast({
-          title: '标签重建任务已启动',
-          description: response.data.data.message,
+          title: data.task.total > 0 ? '标签重建任务已启动' : '没有可重建标签的图片',
+          description: data.message,
         });
       }
     } catch (e: unknown) {
@@ -1603,7 +1639,9 @@ export function AISettings() {
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-muted-foreground">文本长度:</span>
+                          <span className="text-muted-foreground" title="索引详情只返回前几个分块的预览">
+                            预览文本长度:
+                          </span>
                           <span>{sampleData.indexedText?.length?.toLocaleString() || 0} 字符</span>
                         </div>
                         {sampleData.vectorize?.metadata && (
@@ -1617,6 +1655,12 @@ export function AISettings() {
                             </span>
                           </div>
                         )}
+                        {sampleData.file?.aiSummaryAt &&
+                          new Date(sampleData.file.aiSummaryAt) > new Date(sampleData.file.vectorIndexedAt) && (
+                            <p className="text-xs text-amber-600 dark:text-amber-400">
+                              AI 摘要晚于索引时间，当前预览是旧索引快照；点击下方「重新索引」同步最新内容。
+                            </p>
+                          )}
                       </div>
                     ) : (
                       <p className="text-sm text-muted-foreground italic">该文件尚未建立向量索引</p>
@@ -1671,6 +1715,18 @@ export function AISettings() {
                     </CardContent>
                   </Card>
                 )}
+
+                <div className="flex justify-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleReindexDetail}
+                    disabled={isReindexing || !sampleData.file?.id}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isReindexing ? 'animate-spin' : ''}`} />
+                    {isReindexing ? '提交中...' : '重新索引'}
+                  </Button>
+                </div>
               </div>
         </AppDialog>
       )}

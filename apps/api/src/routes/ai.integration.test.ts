@@ -67,6 +67,19 @@ describe('POST /ai/tags/rebuild', () => {
     expect((res.body.data as { task: { total: number } }).task.total).toBe(2);
     expect(enqueued.sort()).toEqual(['img-1', 'img-2']);
   });
+
+  it('ai_tags 为空数组（模型全失败产物）时批量标签仍会重试', async () => {
+    const enqueued = mockQueue(t);
+    t.addFile('img-1', 'u1', { mimeType: 'image/png' });
+    t.run(`UPDATE files SET ai_tags = '[]' WHERE id = 'img-1'`);
+
+    const token = await t.tokenFor('u1');
+    const res = await apiCall(app, t, 'POST', '/tags/batch', { token });
+
+    expect(res.status).toBe(200);
+    expect((res.body.data as { task: { total: number } }).task.total).toBe(1);
+    expect(enqueued).toEqual(['img-1']);
+  });
 });
 
 describe('批量摘要类型分流', () => {
@@ -147,6 +160,30 @@ describe('POST /ai/process-selected', () => {
       total: 0,
       status: 'completed',
     });
+  });
+});
+
+describe('POST /ai/index/:fileId', () => {
+  it('单文件重新索引入队', async () => {
+    const enqueued = mockQueue(t);
+    t.addFile('doc-1', 'u1', { mimeType: 'text/plain' });
+
+    const token = await t.tokenFor('u1');
+    const res = await apiCall(app, t, 'POST', '/index/doc-1', { token });
+
+    expect(res.status).toBe(200);
+    expect(enqueued).toEqual(['doc-1']);
+  });
+
+  it('不能索引其他用户的文件', async () => {
+    mockQueue(t);
+    t.addUser('u2');
+    t.addFile('doc-2', 'u2', { mimeType: 'text/plain' });
+
+    const token = await t.tokenFor('u1');
+    const res = await apiCall(app, t, 'POST', '/index/doc-2', { token });
+
+    expect(res.status).toBe(404);
   });
 });
 

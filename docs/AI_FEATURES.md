@@ -30,7 +30,7 @@
 | **任务事实源** | 新增 `ai_task_runs / ai_task_steps / ai_task_events`（迁移 123）。`update_plan` 不再只渲染，而是落库为步骤状态机；断线、DO 回收、审批挂起后可按 `currentStepId` 续跑 |
 | **失败重试** | 步骤失败按 `ai.task.max_retries` 回到 pending，超过 `ai.task.dead_letter_after` 落 failed 并写 `step_dead_letter` 事件，不再无限重试或静默吞 |
 | **续跑入口** | `GET /api/ai-chat/sessions/:id/run` 返回进行中任务；`POST /api/ai-chat/runs/:id/resume` 把中断步骤退回 pending 并给出续跑消息；前端在失败/待审批时显示「继续执行」 |
-| **FTS 修复** | 070 的 `files_fts` 列名是 `id`，110 的同名声明被 `IF NOT EXISTS` 跳过，导致运行时永远回退 LIKE。迁移 122 新建 `files_fts_v2(file_id, …)` 并回填；查询改为前缀匹配（`"词"*`），中文两字关键词才真正命中 |
+| **FTS 修复** | 070 的 `files_fts` 列名是 `id`，110 的同名声明被 `IF NOT EXISTS` 跳过，导致运行时永远回退 LIKE。迁移 122 新建 `files_fts_v2(file_id, …)` 并回填；查询改为前缀匹配（`"词"*`），中文两字关键词才真正命中。迁移 133 修正旧 `files_fts`（external content）的 UPDATE/DELETE 触发器，改用 FTS5 官方 `'delete'` 命令，避免修改摘要时索引报错或错乱 |
 | **统一检索** | `retrievalService.ts` 收敛为「向量 + FTS → RRF → 一次文件行过滤」；删除 `smart_search` 的 1.2/0.8 固定权重与 `search_files` 的 LIKE 补漏，阈值/倍数/`rrf_k` 全部读 `ai.rag.*` |
 | **配额单点** | `completeText` / embedding / rerank 均在调用前预扣 token、调用后按真实（或估算）用量结算；轮内二次调用 `countRequest=false`，一次用户消息只占一次请求数。rerank 配额不足时降级为融合排序 |
 | **安全** | 所有工具结果统一加 `_untrusted`（不再只在截断时）；AI 路由禁止 API Key（403 `A001`）；`generate_summary / generate_tags` 纳入写操作审批 |
@@ -1003,6 +1003,9 @@ addToolApprovalResponse({ id, approved: true })
 - 音频/视频：先转写为文本再摘要；不再有最小字符数限制，短文件也会生成摘要
 - 摘要请求会带上文件名，正文送入前按 `ai.summary.max_chars`（默认 8000 字符）截断
 - 文件体积上限：文档/文本/PDF/音视频统一受 `ai.summary.max_file_bytes`（默认 30MB）控制；图片视觉上限为 `ai.tool.max_image_size_bytes`，音视频转写上限为 `ai.transcription.max_file_size_bytes`，均可在 AI 系统配置中调整
+- 摘要/标签/OCR/转写更新后，已建过索引的文件会自动重新入队索引；向量索引详情弹窗支持单文件「重新索引」
+- 编辑文件内容会清空摘要/标签/OCR/转写与索引标记并删除旧向量，避免派生素材继续描述旧内容；从回收站恢复的文件会自动重新入队索引
+- 摘要 KV 缓存键包含文件 hash、模型 ID 与提示词；切换摘要模型或修改提示词后立即生效，无需等待缓存过期
 
 **使用方式**：
 
@@ -1061,7 +1064,7 @@ addToolApprovalResponse({ id, approved: true })
 **约束**：
 
 - 仅支持 `audio/*`、`video/*`；体积上限 `ai.transcription.max_file_size_bytes`（默认 25MB）；
-- 音频可进一步生成摘要（转写文本 → 摘要）；视频当前只转写、不生成摘要；
+- 音频/视频均可进一步生成摘要（转写文本 → 摘要）；
 - 模型 ID 可由 `ai.default_model.transcription` 覆盖；调用经 `transcribeAudio()` 统一预扣配额与记账；
 - Workers AI 必须可用（`env.AI`），否则返回明确配置错误；
 - 结果缓存于 `files.transcript_text`，重复调用直接返回。

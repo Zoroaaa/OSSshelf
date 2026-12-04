@@ -392,6 +392,10 @@ Workers AI 模型目录。
 
 清空全部索引标记并重新索引所有文件（先重置 `vector_indexed_at`，再入队）。
 
+## POST /index/:fileId
+
+单文件重新索引：摘要/标签/OCR/转写更新后用它把最新内容同步进向量库，无需重建全库。
+
 ## GET /index/status
 
 返回最近一次索引任务。读取前会自动回收停滞超过 30 分钟的任务（标记 `failed`）。
@@ -495,7 +499,7 @@ Workers AI 模型目录。
 
 ## POST /summarize/:fileId / POST /tags/:fileId
 
-单文件摘要 / 单图片标签。摘要支持纯文本与 PDF/DOCX/PPTX/XLSX；PDF 在摘要模型声明 `pdf` 输入模态且 ≤10MB 时走原生 `file` part，否则回退文本层抽取；Office 内嵌图片按 XML 原位置插入图片描述。
+单文件摘要 / 单图片标签。摘要支持纯文本、PDF/DOCX/PPTX/XLSX、图片描述（标签任务）与音视频（先转写）；PDF 在摘要模型声明 `pdf` 输入模态时走原生 `file` part，否则回退文本层抽取；Office 内嵌图片按 XML 原位置插入图片描述。默认命中 24h KV 摘要缓存，传 `?force=1` 强制重新生成并覆盖数据库摘要。
 
 ## POST /rename-suggest/:fileId
 

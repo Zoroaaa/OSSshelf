@@ -11,7 +11,7 @@ import type { Env, AiTaskMessage } from '../../types/env';
 import { getDb, aiTasks, aiTaskItems, files } from '../../db';
 import { eq, and, sql, ne } from 'drizzle-orm';
 import { logger } from '@osshelf/shared';
-import { indexFileVector, buildFileTextForVector } from './vectorIndex';
+import { indexFileVector, buildFileTextForVector, deleteFileVector } from './vectorIndex';
 import { ensureDerivedText } from './derivedText';
 import { generateFileSummary, generateImageTags } from './features';
 import { invalidateAsset } from './assetInvalidation';
@@ -255,6 +255,9 @@ async function handleIndexTask(env: Env, message: AiTaskMessage): Promise<{ succ
     await ensureDerivedText(env, fileId, userId);
     const text = await buildFileTextForVector(env, fileId);
     if (!text || text.trim().length === 0) {
+      // 内容为空时清掉旧索引，避免详情里继续展示过期分块
+      await deleteFileVector(env, fileId);
+      await getDb(env.DB).update(files).set({ vectorIndexedAt: null }).where(eq(files.id, fileId));
       return { success: false, error: '文件内容为空' };
     }
 
@@ -287,7 +290,11 @@ async function handleSummaryTask(env: Env, message: AiTaskMessage): Promise<{ su
   const { fileId, userId, taskId } = message;
 
   try {
-    await generateFileSummary(env, fileId, undefined, userId, undefined, { force: message.force });
+    await generateFileSummary(env, fileId, undefined, userId, undefined, {
+      force: message.force,
+      // 需要在本 handler 内联索引时关闭自动重排，避免同一文件重复 embedding
+      autoReindex: !message.triggerIndexOnComplete,
+    });
     await invalidateAsset(env, fileId, { reason: 'summary' });
 
     try {
@@ -330,7 +337,9 @@ async function handleTagsTask(env: Env, message: AiTaskMessage): Promise<{ succe
   const { fileId, userId, taskId } = message;
 
   try {
-    await generateImageTags(env, fileId, undefined, userId);
+    await generateImageTags(env, fileId, undefined, userId, {
+      autoReindex: !message.triggerIndexOnComplete,
+    });
     await invalidateAsset(env, fileId, { reason: 'tags' });
 
     try {

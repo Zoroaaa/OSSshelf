@@ -85,6 +85,8 @@ import {
 import { checkAndClaimDedup, releaseFileRef, computeSha256Hex } from '../lib/dedup';
 import { createVersionSnapshot, shouldCreateVersion } from '../lib/versionManager';
 import { autoProcessFile, isAIConfigured, enqueueAutoProcessFile } from '../lib/ai/features';
+import { deleteFileVector } from '../lib/ai/vectorIndex';
+import { invalidateAsset } from '../lib/ai/assetInvalidation';
 import { dispatchWebhook } from '../lib/webhook';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -2205,8 +2207,22 @@ app.put('/:id/content', async (c) => {
       hash: newHash,
       currentVersion: currentVersion + 1,
       updatedAt: now,
+      // 内容已变，旧派生素材全部作废：保留会让摘要/标签/索引继续描述旧内容
+      documentText: null,
+      extractVersion: null,
+      ocrText: null,
+      transcriptText: null,
+      aiSummary: null,
+      aiSummaryAt: null,
+      aiTags: null,
+      aiTagsAt: null,
+      vectorIndexedAt: null,
     })
     .where(eq(files.id, fileId));
+
+  // 旧向量分块必须删除；FTS 同步为清空后的元数据
+  await deleteFileVector(c.env, fileId);
+  await invalidateAsset(c.env, fileId, { reason: 'content_update' });
 
   // 存储统计（size 变化、bucket 变化）由 files 触发器统一维护。
 

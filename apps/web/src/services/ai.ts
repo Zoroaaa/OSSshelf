@@ -616,8 +616,12 @@ export const aiApi = {
   // ── AI 功能调用 ──
   search: (query: string, options?: { limit?: number; threshold?: number; mimeType?: string }) =>
     api.post<ApiResponse<FileItem[]>>('/api/ai/search', { query, ...options }),
-  summarize: (fileId: string) =>
-    api.post<ApiResponse<AISummaryResult>>(`/api/ai/summarize/${fileId}`, {}, { timeout: AI_LONG_REQUEST_TIMEOUT_MS }),
+  summarize: (fileId: string, force = false) =>
+    api.post<ApiResponse<AISummaryResult>>(
+      `/api/ai/summarize/${fileId}${force ? '?force=1' : ''}`,
+      {},
+      { timeout: AI_LONG_REQUEST_TIMEOUT_MS }
+    ),
   generateTags: (fileId: string) =>
     api.post<ApiResponse<AIImageTagResult>>(`/api/ai/tags/${fileId}`, {}, { timeout: AI_LONG_REQUEST_TIMEOUT_MS }),
   suggestRename: (fileId: string) =>
@@ -657,6 +661,9 @@ export const aiApi = {
   transcribe: (fileId: string) =>
     api.post<ApiResponse<{ text: string; cached: boolean }>>(`/api/ai/transcribe/${fileId}`),
   deleteIndex: (fileId: string) => api.delete<ApiResponse<{ message: string }>>(`/api/ai/index/${fileId}`),
+  /** 单文件重新索引：摘要/标签/OCR/转写更新后同步向量库 */
+  reindexFile: (fileId: string) =>
+    api.post<ApiResponse<{ message: string; task: AIIndexTask }>>(`/api/ai/index/${fileId}`),
 
   // ── 批量处理 ──
   summarizeBatch: () => api.post<ApiResponse<{ message: string; task: AISummarizeTask }>>('/api/ai/summarize/batch'),

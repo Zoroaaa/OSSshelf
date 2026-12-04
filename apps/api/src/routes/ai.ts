@@ -73,6 +73,17 @@ for (const path of ['/search', '/summarize/:fileId', '/tags/:fileId', '/rename-s
   app.use(path, aiQuotaGuard);
 }
 
+/** ai_tags 为空数组时视为「未生成」：模型全失败会写入 '[]'，不能因此永远跳过重试 */
+function hasGeneratedTags(raw: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) && parsed.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 const searchSchema = z.object({
   query: z.string().min(0),
   limit: z.number().int().min(1).max(50).default(20),
@@ -305,6 +316,39 @@ app.post('/index/rebuild', async (c) => {
 });
 
 /**
+ * 单文件重新索引：摘要/标签/OCR/转写更新后，用该入口把最新派生素材写入向量库。
+ * 与批量重建共用索引队列，避免为改一个文件清空全库索引。
+ */
+app.post('/index/:fileId', async (c) => {
+  const userId = c.get('userId')!;
+  if (!c.env.AI_TASKS_QUEUE) {
+    throwAppError('SERVICE_UNAVAILABLE', 'AI 任务队列未配置，请联系管理员');
+  }
+
+  const fileId = c.req.param('fileId');
+  const db = getDb(c.env.DB);
+  const file = await db
+    .select()
+    .from(files)
+    .where(and(eq(files.id, fileId), eq(files.userId, userId), isNull(files.deletedAt)))
+    .get();
+  if (!file) throwAppError('NOT_FOUND', '文件不存在');
+  if (file.isFolder) throwAppError('VALIDATION_ERROR', '文件夹不支持单独索引');
+
+  await recoverStaleTasks(c.env, userId);
+
+  const task = await createTaskRecord(c.env, 'index', userId, 1);
+  try {
+    await enqueueAiTasks(c.env, 'index', [fileId], userId, task.id);
+    return c.json({ success: true, data: { message: `已提交「${file.name}」的索引任务`, task } });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '启动索引任务失败';
+    await markTaskFailed(c.env, task.id, message);
+    throwAppError('INTERNAL_ERROR', message);
+  }
+});
+
+/**
  * 失败明细：供前端排查批量索引/摘要/标签的失败原因。
  * error 来自 ai_task_items（每个文件的最终失败信息），taskError 是任务级错误（如停滞回收）。
  */
@@ -429,13 +473,15 @@ app.post('/summarize/batch', async (c) => {
 
   // 批量摘要按文件类型自动分流：文本/文档/音视频走 summary，图片走 tags（生成描述即摘要）
   const summaryFiles = allFiles.filter((f) => !f.aiSummary && canGenerateSummary(f.mimeType, f.name));
-  const imageFiles = allFiles.filter((f) => f.mimeType?.startsWith('image/') && !f.aiTags);
+  const imageFiles = allFiles.filter(
+    (f) => f.mimeType?.startsWith('image/') && (!hasGeneratedTags(f.aiTags) || !f.aiSummary)
+  );
 
   if (summaryFiles.length === 0 && imageFiles.length === 0) {
     return c.json({
       success: true,
       data: {
-        message: '没有需要生成摘要的文件',
+        message: '所有可摘要文件都已有摘要；如需按最新规则覆盖更新，请使用「重建全部摘要」',
         task: { status: 'completed', total: 0, processed: 0, failed: 0 },
       },
     });
@@ -590,7 +636,8 @@ app.post('/tags/batch', async (c) => {
         eq(files.userId, userId),
         isNull(files.deletedAt),
         eq(files.isFolder, false),
-        isNull(files.aiTags),
+        // 空数组也是失败产物：生成标签时两个模型都失败会写入 '[]'，必须允许重试
+        or(isNull(files.aiTags), eq(files.aiTags, ''), eq(files.aiTags, '[]')),
         sql`${files.mimeType} LIKE 'image/%'`
       )
     )
@@ -867,7 +914,7 @@ app.get('/index/stats', async (c) => {
 
     if (isImage) {
       stats.image.total++;
-      if (!file.aiTags) stats.image.noTags++;
+      if (!hasGeneratedTags(file.aiTags)) stats.image.noTags++;
       if (!file.vectorIndexedAt) stats.image.notIndexed++;
     } else if (isMedia) {
       stats.audio.total++;
@@ -1063,6 +1110,7 @@ app.get('/index/sample/:fileId', async (c) => {
       mimeType: file.mimeType,
       vectorIndexedAt: file.vectorIndexedAt,
       aiSummary: file.aiSummary,
+      aiSummaryAt: file.aiSummaryAt,
     },
     chunkCount: chunks.length,
     vectorize: null as {
@@ -1150,7 +1198,9 @@ app.post('/summarize/:fileId', async (c) => {
   }
 
   try {
-    const result = await generateFileSummary(c.env, fileId, undefined, userId);
+    // force=1 强制跳过 KV 缓存：前端「重新生成」必须真正重跑模型
+    const force = c.req.query('force') === '1' || c.req.query('force') === 'true';
+    const result = await generateFileSummary(c.env, fileId, undefined, userId, undefined, { force });
 
     sendNotification(c, {
       userId,

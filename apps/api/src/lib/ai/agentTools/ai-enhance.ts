@@ -219,7 +219,7 @@ export class AiEnhanceTools {
 
     try {
       const { generateFileSummary } = await import('../features');
-      await generateFileSummary(env, fileId, undefined, userId);
+      await generateFileSummary(env, fileId, undefined, userId, undefined, { force: forceRegenerate });
 
       logger.info('AgentTool', 'Triggered AI summary generation (completed)', {
         fileId,
@@ -322,6 +322,9 @@ export class AiEnhanceTools {
 
       try {
         const { indexFileVector, buildFileTextForVector } = await import('../vectorIndex');
+        // 文档需要先补齐正文，否则索引只剩文件名/摘要
+        const { ensureDerivedText } = await import('../derivedText');
+        await ensureDerivedText(env, fileId, userId);
         const text = await buildFileTextForVector(env, fileId);
 
         if (!text || text.trim().length === 0) {

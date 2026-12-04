@@ -824,7 +824,7 @@ CREATE TABLE ai_ingest_assets (
 CREATE UNIQUE INDEX idx_ai_ingest_assets_file ON ai_ingest_assets(file_id);
 ```
 
-要点：`ai_task_*` 是任务事实源，DO 回收/断线/审批挂起后按 step 状态续跑；`files_fts_v2` 与 070 的旧 `files_fts`（列名 `id`）并存，旧表只作熔断降级回退。
+要点：`ai_task_*` 是任务事实源，DO 回收/断线/审批挂起后按 step 状态续跑；`files_fts_v2` 与 070 的旧 `files_fts`（列名 `id`）并存，旧表只作熔断降级回退。旧表是 external content 表，133 迁移把 070 的普通 UPDATE/DELETE 触发器改成 FTS5 官方 `'delete'` + 重新插入，否则修改 `ai_summary` 会抛 `database disk image is malformed`。
 
 #### AI 探测与文档抽取（2026-12-02 新增）
 

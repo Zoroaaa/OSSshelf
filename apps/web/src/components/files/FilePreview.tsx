@@ -138,7 +138,8 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
     if (!file.id) return;
     setIsGeneratingSummary(true);
     try {
-      const res = await aiApi.summarize(file.id);
+      // 已有摘要时按钮是「重新生成」，必须强制重跑，否则会命中 24h KV 缓存拿回旧摘要
+      const res = await aiApi.summarize(file.id, Boolean(aiSummary));
       if (res.data.data?.summary) {
         setAiSummary(res.data.data.summary);
         setAiSummaryAt(new Date().toISOString());
@@ -150,7 +151,7 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
     } finally {
       setIsGeneratingSummary(false);
     }
-  }, [file.id, toast]);
+  }, [file.id, aiSummary, toast]);
 
   const handleGenerateTags = useCallback(async () => {
     if (!file.id) return;

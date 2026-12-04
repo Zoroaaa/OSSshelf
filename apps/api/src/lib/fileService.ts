@@ -484,6 +484,15 @@ async function softDeleteFolder(db: ReturnType<typeof getDb>, folderId: string, 
     await deleteFileVector(env, id);
     await deleteFileFts(env, id);
   }
+
+  // 向量与 FTS 已删除，必须清空索引时间戳；否则恢复后仍显示「已索引」，
+  // 且 /index/all 会跳过这些文件，永远无法重建。
+  for (let i = 0; i < ids.length; i += 500) {
+    await db
+      .update(files)
+      .set({ vectorIndexedAt: null })
+      .where(inArray(files.id, ids.slice(i, i + 500)));
+  }
 }
 
 export async function softDeleteFile(
@@ -513,6 +522,8 @@ export async function softDeleteFile(
 
   await deleteFileVector(env, fileId);
   await deleteFileFts(env, fileId);
+  // 同文件夹删除：清空索引时间戳，避免恢复后仍显示已索引但实际没有向量/FTS
+  await db.update(files).set({ vectorIndexedAt: null }).where(eq(files.id, fileId));
 
   logger.info('FileService', '文件软删除成功', { fileId, fileName: file.name, isFolder: file.isFolder });
 
@@ -707,10 +718,11 @@ export async function restoreFile(
   await restoreDeletedAncestors(db, file.userId, file.parentId ?? null, now);
   await db.update(files).set({ deletedAt: null, updatedAt: now }).where(eq(files.id, fileId));
 
+  const restoredFileIds: string[] = file.isFolder ? [] : [fileId];
   if (file.isFolder) {
     const subtree = file.path
       ? await db
-          .select({ id: files.id })
+          .select({ id: files.id, isFolder: files.isFolder })
           .from(files)
           .where(
             and(
@@ -729,6 +741,18 @@ export async function restoreFile(
         .update(files)
         .set({ deletedAt: null, updatedAt: now })
         .where(inArray(files.id, ids.slice(i, i + 500)));
+    }
+    restoredFileIds.push(...subtree.filter((row) => !row.isFolder).map((row) => row.id));
+  }
+
+  // 删除时向量/FTS 已清理，恢复后自动排队重建索引（无队列或未配置 Vectorize 时跳过）
+  if (restoredFileIds.length > 0 && env.AI_TASKS_QUEUE && env.VECTORIZE) {
+    try {
+      const { createTaskRecord, enqueueAiTasks } = await import('./ai/aiTaskQueue');
+      const task = await createTaskRecord(env, 'index', userId, restoredFileIds.length);
+      await enqueueAiTasks(env, 'index', restoredFileIds, userId, task.id);
+    } catch (error) {
+      logger.warn('FileService', '恢复文件后重建索引入队失败', { fileId }, error);
     }
   }
 
