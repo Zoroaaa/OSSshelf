@@ -178,11 +178,11 @@ function errorResponse(_c: AppContext, error: unknown, fallback: string): never 
   const message = error instanceof Error ? error.message : fallback;
   const rawStatus = (error as { status?: unknown }).status;
 
-  if (rawStatus === 401) throw new AppError('UNAUTHORIZED', { message });
+  // 供应商侧 401 是「API Key 无效」而不是登录态失效；映射成 401 会被前端登出
+  if (rawStatus === 401 || rawStatus === 400) throw new AppError('AI_CONFIG_INVALID', { message });
   if (rawStatus === 403) throw new AppError('FORBIDDEN', { message });
   if (rawStatus === 404) throw new AppError('NOT_FOUND', { message });
   if (rawStatus === 409) throw new AppError('CONFLICT', { message });
-  if (rawStatus === 400) throw new AppError('VALIDATION_ERROR', { message });
   throw new AppError('INTERNAL_ERROR', { message });
 }
 

@@ -28,6 +28,7 @@ import {
   suggestFileNameFromContent,
   canGenerateSummary,
   isAudioFile,
+  isVideoFile,
   generateImageOcr,
   generateAudioTranscript,
 } from '../lib/ai/features';
@@ -423,12 +424,14 @@ app.post('/summarize/batch', async (c) => {
   const allFiles = await db
     .select()
     .from(files)
-    .where(and(eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, false), isNull(files.aiSummary)))
+    .where(and(eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, false)))
     .all();
 
-  const editableFiles = allFiles.filter((f) => canGenerateSummary(f.mimeType, f.name));
+  // 批量摘要按文件类型自动分流：文本/文档/音视频走 summary，图片走 tags（生成描述即摘要）
+  const summaryFiles = allFiles.filter((f) => !f.aiSummary && canGenerateSummary(f.mimeType, f.name));
+  const imageFiles = allFiles.filter((f) => f.mimeType?.startsWith('image/') && !f.aiTags);
 
-  if (editableFiles.length === 0) {
+  if (summaryFiles.length === 0 && imageFiles.length === 0) {
     return c.json({
       success: true,
       data: {
@@ -438,16 +441,33 @@ app.post('/summarize/batch', async (c) => {
     });
   }
 
-  const task = await createTaskRecord(c.env, 'summary', userId, editableFiles.length);
-  const fileIds = editableFiles.map((f) => f.id);
+  const total = summaryFiles.length + imageFiles.length;
+  const task = await createTaskRecord(c.env, 'summary', userId, total);
 
   try {
-    await enqueueAiTasks(c.env, 'summary', fileIds, userId, task.id);
+    if (summaryFiles.length > 0) {
+      await enqueueAiTasks(
+        c.env,
+        'summary',
+        summaryFiles.map((f) => f.id),
+        userId,
+        task.id
+      );
+    }
+    if (imageFiles.length > 0) {
+      await enqueueAiTasks(
+        c.env,
+        'tags',
+        imageFiles.map((f) => f.id),
+        userId,
+        task.id
+      );
+    }
 
     return c.json({
       success: true,
       data: {
-        message: `摘要生成任务已启动，共 ${editableFiles.length} 个文件`,
+        message: `摘要任务已启动，共 ${total} 个文件（摘要 ${summaryFiles.length}，图片描述 ${imageFiles.length}）`,
         task,
       },
     });
@@ -483,9 +503,10 @@ app.post('/summarize/rebuild', async (c) => {
     .where(and(eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, false)))
     .all();
 
-  const targetFiles = allFiles.filter((f) => canGenerateSummary(f.mimeType, f.name));
+  const summaryFiles = allFiles.filter((f) => canGenerateSummary(f.mimeType, f.name));
+  const imageFiles = allFiles.filter((f) => f.mimeType?.startsWith('image/'));
 
-  if (targetFiles.length === 0) {
+  if (summaryFiles.length === 0 && imageFiles.length === 0) {
     return c.json({
       success: true,
       data: {
@@ -495,25 +516,37 @@ app.post('/summarize/rebuild', async (c) => {
     });
   }
 
-  const task = await createTaskRecord(c.env, 'summary', userId, targetFiles.length);
+  const total = summaryFiles.length + imageFiles.length;
+  const task = await createTaskRecord(c.env, 'summary', userId, total);
 
   try {
-    await enqueueAiTasks(
-      c.env,
-      'summary',
-      targetFiles.map((f) => f.id),
-      userId,
-      task.id,
-      undefined,
-      undefined,
-      undefined,
-      { force: true }
-    );
+    if (summaryFiles.length > 0) {
+      await enqueueAiTasks(
+        c.env,
+        'summary',
+        summaryFiles.map((f) => f.id),
+        userId,
+        task.id,
+        undefined,
+        undefined,
+        undefined,
+        { force: true }
+      );
+    }
+    if (imageFiles.length > 0) {
+      await enqueueAiTasks(
+        c.env,
+        'tags',
+        imageFiles.map((f) => f.id),
+        userId,
+        task.id
+      );
+    }
 
     return c.json({
       success: true,
       data: {
-        message: `摘要重建任务已启动，共 ${targetFiles.length} 个文件`,
+        message: `摘要重建任务已启动，共 ${total} 个文件（摘要 ${summaryFiles.length}，图片描述 ${imageFiles.length}）`,
         task,
       },
     });
@@ -689,7 +722,8 @@ app.get('/tags/task', async (c) => {
 });
 
 const processSelectedSchema = z.object({
-  fileIds: z.array(z.string().min(1)).min(1).max(100),
+  // 选中项可能是文件夹，真正入队数量由后端展开后决定；这里只限制请求体规模
+  fileIds: z.array(z.string().min(1)).min(1).max(1000),
   types: z.array(z.enum(['summary', 'tags'])).min(1),
 });
 
@@ -709,14 +743,38 @@ app.post('/process-selected', async (c) => {
   const { fileIds, types } = result.data;
   const db = getDb(c.env.DB);
 
-  const validFiles = await db
+  // 选中项可能是文件夹：加载当前用户全部未删除项目，按 parentId 逐级展开所有后代文件。
+  // 不能只按 isFolder=false 过滤，否则选文件夹会直接得到「没有需要处理的文件」。
+  const allItems = await db
     .select()
     .from(files)
-    .where(and(eq(files.userId, userId), isNull(files.deletedAt), eq(files.isFolder, false)))
+    .where(and(eq(files.userId, userId), isNull(files.deletedAt)))
     .all();
 
-  const validIds = new Set(validFiles.map((f) => f.id));
-  const filteredFiles = validFiles.filter((f) => validIds.has(f.id) && fileIds.includes(f.id));
+  const byId = new Map(allItems.map((item) => [item.id, item]));
+  const childrenByParent = new Map<string, typeof allItems>();
+  for (const item of allItems) {
+    if (!item.parentId) continue;
+    const siblings = childrenByParent.get(item.parentId) ?? [];
+    siblings.push(item);
+    childrenByParent.set(item.parentId, siblings);
+  }
+
+  const collected: typeof allItems = [];
+  const visited = new Set<string>();
+  const queue = fileIds.map((id) => byId.get(id)).filter((item) => item !== undefined);
+  while (queue.length > 0) {
+    const item = queue.shift()!;
+    if (visited.has(item.id)) continue;
+    visited.add(item.id);
+    if (item.isFolder) {
+      queue.push(...(childrenByParent.get(item.id) ?? []));
+    } else {
+      collected.push(item);
+    }
+  }
+
+  const filteredFiles = collected.filter((item) => !item.isFolder);
 
   if (filteredFiles.length === 0) {
     return c.json({
@@ -772,7 +830,7 @@ app.post('/process-selected', async (c) => {
     return c.json({
       success: true,
       data: {
-        message: `已提交 ${totalTasks} 个AI处理任务（摘要: ${summaryFiles.length}，标签: ${tagFiles.length}）`,
+        message: `已提交 ${totalTasks} 个AI摘要任务（摘要: ${summaryFiles.length}，标签: ${tagFiles.length}）`,
         task,
         summaryCount: summaryFiles.length,
         tagsCount: tagFiles.length,
@@ -804,14 +862,14 @@ app.get('/index/stats', async (c) => {
 
   for (const file of allFiles) {
     const isImage = file.mimeType?.startsWith('image/') ?? false;
-    // 音频单独成组：摘要口径包含音频，但不能计入「可编辑文件」
-    const isAudio = isAudioFile(file.mimeType);
+    // 音频/视频单独成组：摘要口径包含音视频，但不能计入「可编辑文件」
+    const isMedia = isAudioFile(file.mimeType) || isVideoFile(file.mimeType);
 
     if (isImage) {
       stats.image.total++;
       if (!file.aiTags) stats.image.noTags++;
       if (!file.vectorIndexedAt) stats.image.notIndexed++;
-    } else if (isAudio) {
+    } else if (isMedia) {
       stats.audio.total++;
       if (!file.aiSummary) stats.audio.noSummary++;
       if (!file.vectorIndexedAt) stats.audio.notIndexed++;

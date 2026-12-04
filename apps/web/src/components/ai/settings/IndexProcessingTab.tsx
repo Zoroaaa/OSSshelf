@@ -109,7 +109,7 @@ export function IndexProcessingTab({
         <p className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">💡 建议处理顺序</p>
         <ol className="text-sm text-blue-700 dark:text-blue-300 space-y-1 list-decimal list-inside">
           <li>批量生成文档摘要（可编辑文本、Office、PDF；Office 内嵌图片也会生成描述）</li>
-          <li>批量生成音频摘要（先转写为文本再概括，视频暂不支持）</li>
+          <li>批量生成音频摘要（含视频音轨，先转写为文本再概括）</li>
           <li>批量生成图片标签 + 描述（增强图片搜索能力）</li>
           <li>执行一键索引（建立完整向量索引）</li>
         </ol>
@@ -209,9 +209,9 @@ export function IndexProcessingTab({
         />
 
         <StatsCard
-          title="音频文件"
+          title="音频/视频文件"
           icon={<Music className="h-5 w-5 text-purple-500" />}
-          description="先转写为文本再生成摘要；视频只读音轨，暂不生成摘要"
+          description="音频/视频先转写为文本再生成摘要；视频仅读取音轨"
           total={stats?.audio.total || 0}
           items={[
             { label: '未生成摘要', count: stats?.audio.noSummary || 0, color: 'text-amber-600' },
@@ -229,9 +229,7 @@ export function IndexProcessingTab({
                 <Play className="h-4 w-4 mr-2" />
                 批量生成摘要
               </Button>
-              {summarizeTask && summarizeTask.status !== 'idle' && (
-                <TaskProgress task={summarizeTask} onCancel={onCancelSummarize} />
-              )}
+              {/* 摘要任务与「可编辑文件」共用同一个任务，进度/失败明细只在下方可编辑卡片展示一次 */}
             </div>
           }
         />

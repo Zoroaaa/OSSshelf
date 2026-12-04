@@ -9,7 +9,7 @@
  */
 
 import { FolderInput, FolderPlus, Search, SlidersHorizontal, RefreshCw, History } from 'lucide-react';
-import { FilePlus, X, Upload, CheckSquare, Tag, SortAsc, SortDesc, Grid, List, Sparkles, MessageSquare, Wand2 } from 'lucide-react';
+import { FilePlus, X, Upload, Tag, SortAsc, SortDesc, Grid, List, Sparkles, MessageSquare, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils';
 import type { ViewMode, SortField, SortOrder } from '@/stores/files';
@@ -30,8 +30,6 @@ interface FilesDesktopToolbarProps {
   onSort: (field: SortField) => void;
   folderId: string | undefined;
   canWrite: boolean;
-  displayFileCount: number;
-  onSelectAll: () => void;
   onRefetch: () => void;
   onUploadFiles: (files: File[]) => void;
   onUploadFolder: (files: FileList) => void;
@@ -59,8 +57,6 @@ export function FilesDesktopToolbar({
   onSort,
   folderId,
   canWrite,
-  displayFileCount,
-  onSelectAll,
   onRefetch,
   onUploadFiles,
   onUploadFolder,
@@ -350,11 +346,6 @@ export function FilesDesktopToolbar({
           </Button>
         ))}
       </div>
-
-      <Button variant="outline" size="sm" onClick={onSelectAll} disabled={displayFileCount === 0}>
-        <CheckSquare className="h-4 w-4 mr-1.5" />
-        全选
-      </Button>
 
       <Button variant="outline" size="sm" onClick={onRefetch} title="刷新当前目录">
         <RefreshCw className="h-4 w-4" />

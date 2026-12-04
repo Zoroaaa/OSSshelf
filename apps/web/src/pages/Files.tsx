@@ -1118,8 +1118,6 @@ export default function Files() {
           onSort={handleSort}
           folderId={folderId}
           canWrite={currentFolderInfo?.canWrite ?? false}
-          displayFileCount={displayFiles.length}
-          onSelectAll={() => selectAll(displayFiles)}
           onRefetch={() => refetch()}
           onUploadFiles={handleUploadFilesInput}
           onUploadFolder={handleFolderInputChange}
@@ -1141,11 +1139,18 @@ export default function Files() {
       {selectedFiles.length > 0 && (
         <FilesSelectionBar
           selectedIds={selectedFiles}
-          selectedItems={selectedFileItems}
+          allSelected={displayFiles.length > 0 && displayFiles.every((f) => selectedFiles.includes(f.id))}
           undeletableCount={undeletableSelectedCount}
           isZipPending={batchZipMutation.isPending}
           isDeletePending={batchDeleteMutation.isPending}
           onClear={clearSelection}
+          onSelectAll={() => {
+            if (displayFiles.length > 0 && displayFiles.every((f) => selectedFiles.includes(f.id))) {
+              clearSelection();
+            } else {
+              selectAll(displayFiles);
+            }
+          }}
           onBatchDelete={handleBatchDelete}
           onBatchZip={() => batchZipMutation.mutate({ fileIds: selectedFiles })}
           onBatchTag={() => setBatchTagOpen(true)}

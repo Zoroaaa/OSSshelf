@@ -186,6 +186,10 @@ export const AI_RANKING_DEFAULTS = {
 export const AI_EXTRACT_DEFAULTS = {
   enabled: true,
   maxChars: 200_000,
+  /** 摘要送入模型的字符上限：过长只会增加 token 成本，对摘要质量无益 */
+  summaryMaxChars: 8_000,
+  /** 摘要允许处理的最大文件体积：文档、PDF、音视频共用；图片视觉上限仍由 ai.tool.max_image_size_bytes 控制 */
+  summaryMaxFileBytes: 30 * 1024 * 1024,
   maxFileBytes: 30 * 1024 * 1024,
   ocrAutoEnabled: false,
   transcriptionAutoEnabled: true,
@@ -328,6 +332,8 @@ export const SYSTEM_CONFIG_UI_META: Record<string, AiConfigUiMeta> = {
   'ai.ranking.source': { advanced: true },
   'ai.extract.max_chars': { min: 1_000, max: 2_000_000, step: 1_000, unit: '字符' },
   'ai.extract.max_file_bytes': { min: 1_048_576, max: 104_857_600, step: 1_048_576, unit: 'bytes' },
+  'ai.summary.max_chars': { min: 500, max: 200_000, step: 500, unit: '字符' },
+  'ai.summary.max_file_bytes': { min: 1_048_576, max: 524_288_000, step: 1_048_576, unit: 'bytes' },
   'ai.transcription.provider': {
     options: [{ label: 'Cloudflare Workers AI', value: 'workers-ai' }],
   },
@@ -708,6 +714,27 @@ const DEFAULT_CONFIGS: Array<{
     description: '抽取正文的最大字符数，超出截断，避免大文件撑爆上下文',
     valueType: 'number',
     defaultValue: String(AI_EXTRACT_DEFAULTS.maxChars),
+    isEditable: true,
+    sortOrder: 40,
+  },
+  {
+    key: 'ai.summary.max_chars',
+    category: 'extract',
+    label: '摘要输入字符上限',
+    description: '生成摘要时实际送入模型的字符数，超出截断；过大会增加 token 成本',
+    valueType: 'number',
+    defaultValue: String(AI_EXTRACT_DEFAULTS.summaryMaxChars),
+    isEditable: true,
+    sortOrder: 40,
+  },
+  {
+    key: 'ai.summary.max_file_bytes',
+    category: 'extract',
+    label: '摘要文件大小上限(字节)',
+    description:
+      '文档/文本/PDF/音视频摘要的最大文件体积；图片视觉上限由「图片最大大小」控制，音视频转写还受「转写文件最大大小」限制',
+    valueType: 'number',
+    defaultValue: String(AI_EXTRACT_DEFAULTS.summaryMaxFileBytes),
     isEditable: true,
     sortOrder: 40,
   },

@@ -402,11 +402,11 @@ Workers AI 模型目录。
 
 ## POST /summarize/batch / POST /tags/batch
 
-批量摘要 / 批量标签，需要队列。返回任务对象。摘要范围包含文本/代码、PDF、Office 与音频（先转写）；视频不生成摘要。
+批量摘要 / 批量标签，需要队列。返回任务对象。摘要任务按文件类型自动分流：文本/代码、PDF、Office、音频、视频走 summary（音视频先转写），图片走 tags 生成描述。文件体积上限取 `ai.summary.max_file_bytes`，图片与转写另有各自上限配置。
 
 ## POST /summarize/rebuild
 
-重建全部摘要：不筛选 `ai_summary`，所有可抽取正文的文件重新入队；带 `force` 跳过 KV 摘要缓存。已有运行中的摘要任务时返回 409。
+重建全部摘要：不筛选 `ai_summary`，文本/文档/音视频重新入队（带 `force` 跳过 KV 摘要缓存），图片重新入队生成描述。已有运行中的摘要任务时返回 409。
 
 ## POST /tags/rebuild
 
@@ -426,7 +426,7 @@ Workers AI 模型目录。
 { "fileIds": ["…"], "types": ["summary", "tags"] }
 ```
 
-对选中文件提交摘要/标签任务（最多 100 个文件）。
+对选中文件提交摘要/标签任务（最多 100 个选中项）。选中项为文件夹时会逐级展开其中的所有后代文件；后端按文件类型分流：可摘要文件入 summary 队列，图片入 tags 队列。
 
 ## GET /tasks/failed-items?taskId=…&limit=50
 

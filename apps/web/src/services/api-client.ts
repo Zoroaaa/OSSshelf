@@ -10,6 +10,7 @@
  */
 
 import axios from 'axios';
+import { ERROR_CODES } from '@osshelf/shared';
 import { useAuthStore } from '../stores/auth';
 
 const api = axios.create({
@@ -33,7 +34,10 @@ api.interceptors.response.use(
         url.includes('/api/direct/') ||
         url.includes('/api/auth/login') ||
         url.includes('/api/auth/register');
-      if (!isPublicEndpoint) {
+      // 只有会话失效（A000）才登出；供应商/模型侧返回的 401（如 API Key 无效）不能踢掉登录态
+      const errorCode = (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
+      const isSessionExpired = !errorCode || errorCode === ERROR_CODES.UNAUTHORIZED.code;
+      if (!isPublicEndpoint && isSessionExpired) {
         const { isAuthenticated } = useAuthStore.getState();
         if (isAuthenticated) {
           useAuthStore.getState().logout();

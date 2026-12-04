@@ -38,10 +38,8 @@ import { getModelById } from './modelService';
 import type { AiFeatureType } from './types';
 import type { TelegramBotConfig } from '../telegramClient';
 
-/** PDF 原生输入上限：过大文件直接走文本抽取，避免模型请求体超限 */
-const MAX_PDF_INPUT_BYTES = 10 * 1024 * 1024;
-/** PDF → 文本的 toMarkdown 输入上限；与原生输入保持一致，超限回退本地文本层抽取 */
-const MAX_PDF_MARKDOWN_BYTES = 10 * 1024 * 1024;
+/** 摘要输入文件大小默认上限；实际以 ai.summary.max_file_bytes 配置为准 */
+const DEFAULT_SUMMARY_MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 /**
  * 解码后仍含大量替换符/控制字符，说明编码未知或文件本身是二进制。
@@ -69,7 +67,9 @@ async function convertPdfToText(
   fileName: string,
   maxChars: number
 ): Promise<string | null> {
-  if (!env.AI || bytes.byteLength > MAX_PDF_MARKDOWN_BYTES) return null;
+  if (!env.AI) return null;
+  const maxBytes = await getAiConfigNumber(env, 'ai.summary.max_file_bytes', DEFAULT_SUMMARY_MAX_FILE_BYTES);
+  if (bytes.byteLength > maxBytes) return null;
 
   try {
     const result = await env.AI.toMarkdown(
@@ -254,11 +254,20 @@ function mapFeatureTypeToConfigKey(featureType: string): keyof FeatureModelConfi
 }
 
 /**
- * 摘要能力口径：文本/代码、PDF/Office、音频。
- * 视频刻意排除：当前只能读音轨，用户大量无声录屏，转写后摘要价值低且成本高。
+ * 摘要能力口径：文本/代码、PDF/Office、音频、视频。
+ * 视频基于音轨转写生成摘要；体积上限由 ai.transcription.max_file_size_bytes 控制。
  */
 export function canGenerateSummary(mimeType: string | null, fileName: string): boolean {
-  return isEditableFile(mimeType, fileName) || isDocumentFile(mimeType, fileName) || isAudioFile(mimeType);
+  return (
+    isEditableFile(mimeType, fileName) ||
+    isDocumentFile(mimeType, fileName) ||
+    isAudioFile(mimeType) ||
+    isVideoFile(mimeType)
+  );
+}
+
+export function isVideoFile(mimeType: string | null): boolean {
+  return mimeType?.startsWith('video/') ?? false;
 }
 
 export function isImageFile(mimeType: string | null): boolean {
@@ -516,6 +525,17 @@ export async function generateFileSummary(
   }
 
   const effectiveUserId = userId || file.userId || 'default';
+  const summaryMaxFileBytes = await getAiConfigNumber(
+    env,
+    'ai.summary.max_file_bytes',
+    DEFAULT_SUMMARY_MAX_FILE_BYTES
+  );
+  // 大文件不再静默跳过：明确给出上限与配置项，避免用户以为「点了没反应」
+  if (file.size > summaryMaxFileBytes) {
+    throw new Error(
+      `文件过大（${formatBytes(file.size)}），超过摘要处理上限 ${formatBytes(summaryMaxFileBytes)}，可在 AI 系统配置中调整`
+    );
+  }
   const summaryModelId = await resolveFeatureModelId(env, effectiveUserId, 'summary');
   const customPrompts = await getSummaryPromptFromConfig(env);
   const summaryPrompt = getSummaryPrompt(file.mimeType, file.name, customPrompts);
@@ -524,7 +544,7 @@ export async function generateFileSummary(
   // PDF 原生输入：仅当摘要模型明确声明 pdf 模态时尝试，失败自动回退文本抽取
   const isPdf = file.mimeType === 'application/pdf' || /\.pdf$/i.test(file.name);
   const isPlainTextFile = isEditableFile(file.mimeType, file.name) && !isDocumentFile(file.mimeType, file.name);
-  if (isPdf && !content && file.size <= MAX_PDF_INPUT_BYTES) {
+  if (isPdf && !content && file.size <= summaryMaxFileBytes) {
     try {
       const modelConfig = await getModelById(env, effectiveUserId, summaryModelId);
       if (modelConfig?.inputModalities?.includes('pdf')) {
@@ -540,7 +560,7 @@ export async function generateFileSummary(
                 {
                   role: 'user',
                   content: [
-                    { type: 'text', text: '请阅读附件 PDF，并按系统要求生成摘要。' },
+                    { type: 'text', text: `请阅读附件 PDF（文件名：${file.name}），并按系统要求生成摘要。` },
                     {
                       type: 'file',
                       file: {
@@ -574,16 +594,12 @@ export async function generateFileSummary(
       throw new Error(
         isPdf
           ? 'PDF 未提取到文本内容，可能是扫描件或文件过大，请换用支持 PDF 原生输入的摘要模型'
-          : isAudioFile(file.mimeType)
-            ? '无法获取音频转写文本，请检查 Workers AI 配置或文件是否超过转写上限'
+          : isAudioFile(file.mimeType) || isVideoFile(file.mimeType)
+            ? '无法获取音频/视频转写文本，请检查 Workers AI 配置或文件是否超过转写上限'
             : isPlainTextFile
               ? '文件内容为空或编码无法识别（支持 UTF-8 / GBK / UTF-16），请检查文件内容'
               : '无法获取文件内容，请检查文件存储配置'
       );
-    }
-
-    if (textContent.length < 50) {
-      throw new Error('文件内容太短（少于50字符），无法生成摘要');
     }
 
     try {
@@ -594,7 +610,8 @@ export async function generateFileSummary(
         {
           messages: [
             { role: 'system', content: summaryPrompt },
-            { role: 'user', content: textContent },
+            // 文件名通常概括主题（如章节/标题），与正文一起送入能提升摘要准确度
+            { role: 'user', content: `文件名：${file.name}\n\n${textContent}` },
           ],
         },
         signal,
@@ -934,19 +951,23 @@ async function extractTextFromFile(
     return '';
   }
 
-  // 截断超长文本，避免大文件（如小说）token 爆炸导致超时
-  // 8000字符 ≈ 2000~3000 tokens，足够生成高质量摘要
-  const MAX_CHARS = 8000;
+  // 截断超长输入，避免大文件（如小说）token 爆炸导致超时；
+  // 上限由系统配置 ai.summary.max_chars 控制（默认 8000 字符 ≈ 2000~3000 tokens）
+  const summaryMaxChars = await getAiConfigNumber(
+    env,
+    'ai.summary.max_chars',
+    AI_EXTRACT_DEFAULTS.summaryMaxChars
+  );
 
   if (isDocumentFile(file.mimeType, file.name)) {
     if (isDocumentTextFresh(file)) {
-      return (file.documentText ?? '').slice(0, MAX_CHARS);
+      return (file.documentText ?? '').slice(0, summaryMaxChars);
     }
     try {
       const buffer = await fetchFileBuffer(env, file);
       if (!buffer) return '';
-      const maxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
-      const extracted = await extractDocumentTextWithAi(env, buffer, file.mimeType ?? '', file.name, maxChars, {
+      const extractMaxChars = await getAiConfigNumber(env, 'ai.extract.max_chars', AI_EXTRACT_DEFAULTS.maxChars);
+      const extracted = await extractDocumentTextWithAi(env, buffer, file.mimeType ?? '', file.name, extractMaxChars, {
         describeImage: (image) => describeDocumentImage(env, userId || file.userId, image),
       });
       if (!extracted) return '';
@@ -954,18 +975,18 @@ async function extractTextFromFile(
         .update(files)
         .set({ documentText: extracted.text, extractVersion: extracted.version })
         .where(eq(files.id, file.id));
-      return extracted.text.slice(0, MAX_CHARS);
+      return extracted.text.slice(0, summaryMaxChars);
     } catch (error) {
       logger.warn('AI', '文档正文抽取失败，降级为空', { fileId: file.id }, error);
       return '';
     }
   }
 
-  // 音频摘要基于 Whisper 转写文本；转写失败按空内容处理，由上层给出明确失败原因
-  if (isAudioFile(file.mimeType)) {
+  // 音频/视频摘要基于 Whisper 转写文本；转写失败按空内容处理，由上层给出明确失败原因
+  if (isAudioFile(file.mimeType) || isVideoFile(file.mimeType)) {
     try {
       const transcript = file.transcriptText || (await generateAudioTranscript(env, file.id, userId)).text;
-      return transcript.slice(0, MAX_CHARS);
+      return transcript.slice(0, summaryMaxChars);
     } catch (error) {
       logger.warn('AI', '音频转写失败，摘要降级为空', { fileId: file.id }, error);
       return '';
@@ -982,7 +1003,7 @@ async function extractTextFromFile(
       logger.warn('AI', '文本编码无法识别，按空内容处理', { fileId: file.id });
       return '';
     }
-    return text.length > MAX_CHARS ? text.slice(0, MAX_CHARS) : text;
+    return text.length > summaryMaxChars ? text.slice(0, summaryMaxChars) : text;
   } catch (error) {
     logger.error('AI', '提取文件文本失败', { fileId: file.id }, error);
     return '';
