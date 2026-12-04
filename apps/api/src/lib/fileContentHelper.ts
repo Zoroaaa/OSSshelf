@@ -305,10 +305,27 @@ async function readFromTelegram(
 }
 
 /**
- * 智能解码文本内容（UTF-8 + GBK 回退）
+ * 智能解码文本内容（BOM → UTF-8 → GBK 回退）
+ *
+ * 中文 Windows 导出的 txt 常见 GBK/ANSI 与 UTF-16LE（记事本「Unicode」）；
+ * 直接按 UTF-8 解码会得到大量替换符，模型会误判为二进制内容。
+ * 预览、向量索引、摘要必须共用此函数，保证同一文件在不同 AI 链路解码一致。
  */
-function decodeTextContent(arrayBuffer: ArrayBuffer): string | null {
+export function decodeTextContent(arrayBuffer: ArrayBuffer): string | null {
   try {
+    const bytes = new Uint8Array(arrayBuffer);
+    // UTF-16 BOM：UTF-16LE FF FE / UTF-16BE FE FF
+    if (bytes.length >= 2) {
+      if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+        const text = new TextDecoder('utf-16le').decode(arrayBuffer).trim();
+        return text.length > 0 ? text : null;
+      }
+      if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+        const text = new TextDecoder('utf-16be').decode(arrayBuffer).trim();
+        return text.length > 0 ? text : null;
+      }
+    }
+
     let content = new TextDecoder('utf-8', { fatal: false }).decode(arrayBuffer);
 
     if (/[\ufffd]/.test(content)) {

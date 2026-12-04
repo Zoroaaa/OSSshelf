@@ -33,6 +33,7 @@ import {
   type DocumentExtractResult,
 } from './documentExtract';
 import { uint8ArrayToBase64, fetchFileBuffer, buildVisionMessageContent, formatBytes } from './utils';
+import { decodeTextContent } from '../fileContentHelper';
 import { getModelById } from './modelService';
 import type { AiFeatureType } from './types';
 import type { TelegramBotConfig } from '../telegramClient';
@@ -41,6 +42,21 @@ import type { TelegramBotConfig } from '../telegramClient';
 const MAX_PDF_INPUT_BYTES = 10 * 1024 * 1024;
 /** PDF → 文本的 toMarkdown 输入上限；与原生输入保持一致，超限回退本地文本层抽取 */
 const MAX_PDF_MARKDOWN_BYTES = 10 * 1024 * 1024;
+
+/**
+ * 解码后仍含大量替换符/控制字符，说明编码未知或文件本身是二进制。
+ * 这类内容送给模型只会得到「无法识别」的无效摘要，按空内容处理并给出编码提示。
+ */
+function isUndecodableText(text: string): boolean {
+  if (!text) return true;
+  let invalid = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    // U+FFFD 替换符 + 除 \t \n \r 外的控制字符
+    if (code === 0xfffd || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)) invalid++;
+  }
+  return invalid / text.length > 0.1;
+}
 
 /**
  * Workers AI toMarkdown 解析 PDF。
@@ -470,6 +486,12 @@ function parseTagsFromText(text: string): string[] {
   return [...new Set(tags)].slice(0, 8);
 }
 
+/**
+ * 摘要缓存版本：抽取/解码链路变更时必须递增。
+ * 否则旧摘要仍按 fileId+hash 命中 KV，修复后用户重试拿到的还是上次的错误摘要。
+ */
+const SUMMARY_CACHE_VERSION = 'v2';
+
 export async function generateFileSummary(
   env: Env,
   fileId: string,
@@ -485,7 +507,7 @@ export async function generateFileSummary(
     throw new Error('File not found');
   }
 
-  const cacheKey = `ai:summary:${fileId}:${file.hash || 'unknown'}`;
+  const cacheKey = `ai:summary:${fileId}:${file.hash || 'unknown'}:${SUMMARY_CACHE_VERSION}`;
   // 重建摘要必须绕过 KV，否则会直接拿回旧摘要
   const cached = options.force ? null : await env.KV.get(cacheKey);
 
@@ -501,6 +523,7 @@ export async function generateFileSummary(
 
   // PDF 原生输入：仅当摘要模型明确声明 pdf 模态时尝试，失败自动回退文本抽取
   const isPdf = file.mimeType === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isPlainTextFile = isEditableFile(file.mimeType, file.name) && !isDocumentFile(file.mimeType, file.name);
   if (isPdf && !content && file.size <= MAX_PDF_INPUT_BYTES) {
     try {
       const modelConfig = await getModelById(env, effectiveUserId, summaryModelId);
@@ -553,7 +576,9 @@ export async function generateFileSummary(
           ? 'PDF 未提取到文本内容，可能是扫描件或文件过大，请换用支持 PDF 原生输入的摘要模型'
           : isAudioFile(file.mimeType)
             ? '无法获取音频转写文本，请检查 Workers AI 配置或文件是否超过转写上限'
-            : '无法获取文件内容，请检查文件存储配置'
+            : isPlainTextFile
+              ? '文件内容为空或编码无法识别（支持 UTF-8 / GBK / UTF-16），请检查文件内容'
+              : '无法获取文件内容，请检查文件存储配置'
       );
     }
 
@@ -951,8 +976,12 @@ async function extractTextFromFile(
     const content = await fetchFileBuffer(env, file);
     if (!content) return '';
 
-    const decoder = new TextDecoder('utf-8');
-    const text = decoder.decode(content);
+    // 与预览/向量索引共用解码（UTF-8/GBK/UTF-16），否则 GBK 文本会被当成乱码送给模型
+    const text = decodeTextContent(content) ?? '';
+    if (isUndecodableText(text)) {
+      logger.warn('AI', '文本编码无法识别，按空内容处理', { fileId: file.id });
+      return '';
+    }
     return text.length > MAX_CHARS ? text.slice(0, MAX_CHARS) : text;
   } catch (error) {
     logger.error('AI', '提取文件文本失败', { fileId: file.id }, error);
