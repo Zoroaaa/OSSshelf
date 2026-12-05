@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { syncCapacitorStatusBar } from '@/lib/capacitorBridge';
 
 export type Theme = 'light' | 'dark' | 'system';
 export type EffectiveTheme = 'light' | 'dark';
@@ -36,6 +37,9 @@ const applyTheme = (theme: Theme) => {
   // PWA / 移动端浏览器顶栏配色同步（index.html 只保留一个 theme-color meta）
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', THEME_COLOR[effectiveTheme]);
+
+  // Capacitor Android 原生状态栏同步
+  syncCapacitorStatusBar(effectiveTheme);
 };
 
 export const useThemeStore = create<ThemeState>()(

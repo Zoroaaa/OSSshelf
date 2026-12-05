@@ -11,22 +11,27 @@
 import { Hono } from 'hono';
 import { eq, and, desc } from 'drizzle-orm';
 import { getDb, webhooks } from '../db';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, denyApiKeyAuth } from '../middleware/auth';
 import { throwAppError } from '../middleware/error';
 import type { Env, Variables } from '../types/env';
 import { z } from 'zod';
 import { createAuditLog, getClientIp, getUserAgent } from '../lib/audit';
 import { sendWebhookToHook, WEBHOOK_EVENTS, type WebhookEvent } from '../lib/webhook';
 import { sendNotification } from '../lib/notificationUtils';
+import { isSafeExternalUrl } from '../lib/urlSafety';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('*', authMiddleware);
+app.use('*', denyApiKeyAuth());
 
 /** 由 WEBHOOK_EVENTS 派生，避免展示列表与校验列表漂移 */
 const VALID_EVENTS: WebhookEvent[] = WEBHOOK_EVENTS.map((e) => e.value).filter((v): v is WebhookEvent => v !== '*');
 
 const createWebhookSchema = z.object({
-  url: z.string().url('请输入有效的 URL'),
+  url: z
+    .string()
+    .url('请输入有效的 URL')
+    .refine((val) => isSafeExternalUrl(val), 'Webhook URL 不允许指向内网或非 HTTP(S) 地址'),
   events: z.array(z.string()).min(1, '至少选择一个事件'),
   secret: z.string().min(8, '密钥至少 8 个字符').optional(),
 });
@@ -172,8 +177,8 @@ app.put('/:id', async (c) => {
   const updateData: Record<string, unknown> = {};
 
   if (body.url !== undefined) {
-    if (!z.string().url().safeParse(body.url).success) {
-      throwAppError('VALIDATION_ERROR', '请输入有效的 URL');
+    if (!z.string().url().safeParse(body.url).success || !isSafeExternalUrl(body.url)) {
+      throwAppError('VALIDATION_ERROR', '请输入有效的公网 HTTP(S) URL');
     }
     updateData.url = body.url;
   }

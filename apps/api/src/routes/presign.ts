@@ -21,6 +21,7 @@ import { authMiddleware, requireApiKeyScope } from '../middleware/auth';
 import { isPreviewableMimeType } from '@osshelf/shared';
 import { throwAppError } from '../middleware/error';
 import { getEncryptionKey } from '../lib/crypto';
+import { checkFilePermission } from './permissions';
 import type { Env, Variables } from '../types/env';
 import { s3PresignUrl } from '../lib/s3client';
 import { resolveBucketConfig } from '../lib/bucketResolver';
@@ -52,15 +53,18 @@ app.get('/download/:id', async (c) => {
   const db = getDb(c.env.DB);
   const encKey = getEncryptionKey(c.env);
 
+  const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
+  if (!hasAccess) throwAppError('FILE_ACCESS_DENIED', '无权访问此文件');
+
   const file = await db
     .select()
     .from(files)
-    .where(and(eq(files.id, fileId), eq(files.userId, userId), isNull(files.deletedAt)))
+    .where(and(eq(files.id, fileId), isNull(files.deletedAt)))
     .get();
   if (!file) throwAppError('FILE_NOT_FOUND');
   if (file.isFolder) throwAppError('FOLDER_VERSION_NOT_SUPPORTED', '无法下载文件夹');
 
-  const bucketConfig = await resolveBucketConfig(db, userId, encKey, file.bucketId, file.parentId);
+  const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId, file.parentId);
   if (!bucketConfig) {
     // Fall back to proxy download
     return c.json({ success: true, data: { useProxy: true, proxyUrl: `/api/files/${fileId}/download` } });
@@ -100,10 +104,13 @@ app.get('/preview/:id', async (c) => {
   const db = getDb(c.env.DB);
   const encKey = getEncryptionKey(c.env);
 
+  const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
+  if (!hasAccess) throwAppError('FILE_ACCESS_DENIED', '无权访问此文件');
+
   const file = await db
     .select()
     .from(files)
-    .where(and(eq(files.id, fileId), eq(files.userId, userId), isNull(files.deletedAt)))
+    .where(and(eq(files.id, fileId), isNull(files.deletedAt)))
     .get();
   if (!file) throwAppError('FILE_NOT_FOUND');
   if (file.isFolder) throwAppError('FOLDER_VERSION_NOT_SUPPORTED', '文件夹无法预览');
@@ -112,7 +119,7 @@ app.get('/preview/:id', async (c) => {
     throwAppError('VALIDATION_ERROR', '该文件类型不支持预览');
   }
 
-  const bucketConfig = await resolveBucketConfig(db, userId, encKey, file.bucketId, file.parentId);
+  const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId, file.parentId);
   if (!bucketConfig) {
     return c.json({ success: true, data: { useProxy: true, proxyUrl: `/api/files/${fileId}/preview` } });
   }

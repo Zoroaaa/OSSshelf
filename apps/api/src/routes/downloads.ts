@@ -14,6 +14,7 @@ import { eq, and, desc, sql } from 'drizzle-orm';
 import { getDb, downloadTasks, users, files } from '../db';
 import { authMiddleware, requireApiKeyScope } from '../middleware/auth';
 import { MAX_BUFFERED_TRANSFER_BYTES } from '@osshelf/shared';
+import { isPrivateOrUnsafeUrl } from '../lib/urlSafety';
 import { throwAppError } from '../middleware/error';
 import type { Env, Variables } from '../types/env';
 import { z } from 'zod';
@@ -77,27 +78,7 @@ function isValidUrl(url: string): boolean {
 
 /** 检测 URL 是否指向内网/保留地址（SSRF 防护） */
 function isPrivateUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    const hostname = parsed.hostname.toLowerCase();
-    // 字面量保留地址
-    if (hostname === 'localhost' || hostname === '0.0.0.0' || hostname === '[::1]' || hostname === '127.0.0.1')
-      return true;
-    // IPv4 私有段
-    const parts = hostname.split('.').map(Number);
-    if (parts.length === 4 && !parts.some(isNaN)) {
-      const [a, b] = parts;
-      if (a === 10) return true; // 10.0.0.0/8
-      if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-      if (a === 192 && b === 168) return true; // 192.168.0.0/16
-      if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local
-      if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-      if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmark
-    }
-    return false;
-  } catch {
-    return true; // 解析失败默认拒绝
-  }
+  return isPrivateOrUnsafeUrl(url);
 }
 
 function getFileNameFromUrl(url: string): string {

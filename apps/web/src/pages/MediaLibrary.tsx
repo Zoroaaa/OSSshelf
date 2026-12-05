@@ -486,8 +486,10 @@ export default function MediaLibrary({ category }: MediaLibraryProps) {
       {previewFile && (
         <FilePreview
           file={previewFile}
+          files={items}
           token={token || ''}
           onClose={() => setPreviewFile(null)}
+          onSelectFile={setPreviewFile}
           onDownload={(file) => void handleDownload(file)}
           onShare={(id) => {
             setPreviewFile(null);

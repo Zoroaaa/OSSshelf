@@ -111,13 +111,14 @@ app.get('/:fileId/versions/:version', async (c) => {
 
   const db = getDb(c.env.DB);
 
+  const { hasAccess } = await checkFilePermission(db, fileId, userId!, 'read', c.env);
+  if (!hasAccess) {
+    throwAppError('FILE_ACCESS_DENIED');
+  }
+
   const file = await db.select().from(files).where(eq(files.id, fileId)).get();
   if (!file) {
     throwAppError('FILE_NOT_FOUND');
-  }
-
-  if (file.userId !== userId) {
-    throwAppError('FILE_ACCESS_DENIED');
   }
 
   const version = await db
@@ -150,13 +151,14 @@ app.get('/:fileId/versions/:version/download', async (c) => {
 
   const db = getDb(c.env.DB);
 
+  const { hasAccess } = await checkFilePermission(db, fileId, userId!, 'read', c.env);
+  if (!hasAccess) {
+    throwAppError('FILE_ACCESS_DENIED');
+  }
+
   const file = await db.select().from(files).where(eq(files.id, fileId)).get();
   if (!file) {
     throwAppError('FILE_NOT_FOUND');
-  }
-
-  if (file.userId !== userId) {
-    throwAppError('FILE_ACCESS_DENIED');
   }
 
   const version = await db
@@ -173,7 +175,7 @@ app.get('/:fileId/versions/:version/download', async (c) => {
 
   let fileStream: ReadableStream<Uint8Array> | null = null;
   if (file.bucketId) {
-    const bucketConfig = await resolveBucketConfig(db, userId!, encKey, file.bucketId);
+    const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId);
     if (!bucketConfig) {
       throwAppError('BUCKET_CONNECTION_FAILED');
     }

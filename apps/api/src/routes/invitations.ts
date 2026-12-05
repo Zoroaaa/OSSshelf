@@ -5,7 +5,7 @@
 import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
 import { getDb, teamInvitations, teams, users } from '../db';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, denyApiKeyAuth } from '../middleware/auth';
 import { throwAppError } from '../middleware/error';
 import type { Env, Variables } from '../types/env';
 
@@ -95,6 +95,7 @@ publicApp.get('/code/:code', async (c) => {
 
 const protectedApp = new Hono<{ Bindings: Env; Variables: Variables }>();
 protectedApp.use('*', authMiddleware);
+protectedApp.use('*', denyApiKeyAuth());
 
 protectedApp.post('/:token/accept', async (c) => {
   const userId = c.get('userId')!;

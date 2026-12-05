@@ -170,11 +170,11 @@
   .mobile-nav {
     /* 底部导航降到 sticky(40)：业务弹窗统一 z-overlay，
        避免同为 z-overlay 时后渲染的底栏盖住弹窗底部按钮（旧弹窗未走 Portal）。 */
-    @apply fixed bottom-0 left-0 right-0 z-sticky bg-card border-t safe-bottom;
+    @apply fixed bottom-0 left-0 right-0 z-sticky bg-card border-t safe-bottom safe-x;
   }
 
   .mobile-header {
-    @apply fixed top-0 left-0 right-0 z-overlay bg-card border-b safe-top;
+    @apply fixed top-0 left-0 right-0 z-overlay bg-card border-b safe-top safe-x;
   }
 
   /* 内容区垂直 padding：叠加安全区，替换硬编码 pt-16/pb-20 */
@@ -192,11 +192,11 @@
   }
 
   .mobile-content {
-    @apply pt-14 pb-20 min-h-screen;
+    @apply pt-14 pb-20 min-h-[100dvh];
   }
 
   .desktop-sidebar {
-    @apply hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:w-64 lg:border-r lg:bg-card;
+    @apply hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:z-sticky lg:w-64 lg:border-r lg:bg-card;
   }
 
   .file-grid {
@@ -231,7 +231,7 @@
 
   .mobile-sheet {
     @apply fixed bottom-0 left-0 right-0 z-overlay bg-card border-t rounded-t-2xl;
-    max-height: 85vh;
+    max-height: 85dvh;
     overflow-y: auto;
     padding-bottom: var(--safe-area-inset-bottom);
   }
@@ -241,12 +241,18 @@
   }
 
   .mobile-action-bar {
-    @apply fixed left-0 right-0 z-40 bg-card/95 backdrop-blur border-t px-3 py-2 flex items-center justify-between;
+    @apply fixed left-0 right-0 z-sticky bg-card/95 backdrop-blur border-t px-3 py-2 flex items-center justify-between safe-x;
     bottom: calc(3.5rem + var(--safe-area-inset-bottom));
   }
 
+  /* 移动端输入框聚焦弹出软键盘时隐藏双层底栏，避免遮挡搜索建议与表单 */
+  body.mobile-keyboard-open .mobile-nav,
+  body.mobile-keyboard-open .mobile-action-bar {
+    display: none;
+  }
+
   .mobile-fab {
-    @apply fixed z-40 w-14 h-14 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center transition-transform active:scale-95;
+    @apply fixed z-sticky w-14 h-14 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center transition-transform active:scale-95;
     bottom: calc(5rem + var(--safe-area-inset-bottom));
     right: 1rem;
   }
@@ -260,7 +266,7 @@
   }
 
   .mobile-drawer-overlay {
-    @apply fixed inset-0 z-40 bg-black/50 transition-opacity duration-300;
+    @apply fixed inset-0 z-sticky bg-black/50 transition-opacity duration-300;
   }
 
   .mobile-toolbar {

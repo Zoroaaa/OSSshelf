@@ -98,30 +98,41 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
  */
 
 async function resolveUserFromRequest(c: Context): Promise<string | undefined> {
-  const jwtSecret = (c.env as Env).JWT_SECRET;
+  const env = c.env as Env;
   const { verifyJWT } = await import('../lib/crypto');
 
   const authHeader = c.req.header('Authorization');
-  if (authHeader?.startsWith('Bearer ')) {
-    try {
-      const payload = await verifyJWT(authHeader.slice(7), jwtSecret);
-      if (payload?.userId) return payload.userId as string;
-    } catch {
-      /* ignore */
-    }
-  }
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : c.req.query('token');
+  if (!token) return undefined;
 
-  const queryToken = c.req.query('token');
-  if (queryToken) {
-    try {
-      const payload = await verifyJWT(queryToken, jwtSecret);
-      if (payload?.userId) return payload.userId as string;
-    } catch {
-      /* ignore */
-    }
-  }
+  try {
+    const payload = await verifyJWT(token, env.JWT_SECRET);
+    if (!payload?.userId) return undefined;
 
-  return undefined;
+    // 与 authMiddleware 对齐：校验 KV session 存活与改密时间，确保登出/改密后旧 token 立即失效
+    const session = await env.KV.get(`session:${token}`);
+    if (!session) return undefined;
+
+    const db = getDb(env.DB);
+    const user = await db
+      .select({ id: users.id, passwordChangedAt: users.passwordChangedAt })
+      .from(users)
+      .where(eq(users.id, payload.userId as string))
+      .get();
+    if (!user) return undefined;
+
+    if (user.passwordChangedAt && payload.iat) {
+      const passwordChangedAt = new Date(user.passwordChangedAt).getTime() / 1000;
+      if (passwordChangedAt > payload.iat) {
+        await env.KV.delete(`session:${token}`);
+        return undefined;
+      }
+    }
+
+    return user.id;
+  } catch {
+    return undefined;
+  }
 }
 
 // ── Telegram helper ────────────────────────────────────────────────────────
@@ -425,19 +436,26 @@ app.get('/:id/download', async (c) => {
 });
 
 // ── Folder download as ZIP ───────────────────────────────────────────────
+app.use('*', authMiddleware);
+app.use('*', requireApiKeyScope('files:read', 'files:write'));
+
 // GET /:id/zip?fileIds=id1,id2,...
-// 文件夹打包下载（支持选择部分文件）
+// 文件夹打包下载（支持选择部分文件；必须位于 authMiddleware 之后，确保 userId 已注入）
 app.get('/:id/zip', async (c) => {
   const userId = c.get('userId')!;
   const fileId = c.req.param('id');
   const fileIdsParam = c.req.query('fileIds'); // 可选：逗号分隔的文件 ID
   const db = getDb(c.env.DB);
 
+  // 校验读权限（支持所有者及共享/团队协作者）
+  const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
+  if (!hasAccess) throwAppError('FILE_ACCESS_DENIED', '无权访问此文件夹');
+
   // 查询文件夹
   const folder = await db
     .select()
     .from(files)
-    .where(and(eq(files.id, fileId), eq(files.userId, userId), eq(files.isFolder, true), isNull(files.deletedAt)))
+    .where(and(eq(files.id, fileId), eq(files.isFolder, true), isNull(files.deletedAt)))
     .get();
 
   if (!folder) throwAppError('FILE_NOT_FOUND');
@@ -446,17 +464,22 @@ app.get('/:id/zip', async (c) => {
   let entries: Array<{ file: typeof files.$inferSelect; relativePath: string }>;
 
   if (fileIdsParam) {
-    // 仅打包用户指定的文件（需验证属于此文件夹）
-    const selectedIds = fileIdsParam.split(',').filter(Boolean);
-    const selectedFiles = await db
-      .select()
-      .from(files)
-      .where(and(eq(files.parentId, fileId), inArray(files.id, selectedIds), isNull(files.deletedAt)))
-      .all();
+    // 仅打包用户指定的文件（需验证属于此文件夹；按 90 分片避开 D1 100 绑定参数上限）
+    const selectedIds = [...new Set(fileIdsParam.split(',').filter(Boolean))];
+    const selectedFiles: Array<typeof files.$inferSelect> = [];
+    for (let i = 0; i < selectedIds.length; i += 90) {
+      const chunk = selectedIds.slice(i, i + 90);
+      const rows = await db
+        .select()
+        .from(files)
+        .where(and(eq(files.parentId, fileId), inArray(files.id, chunk), isNull(files.deletedAt)))
+        .all();
+      selectedFiles.push(...rows);
+    }
     entries = selectedFiles.filter((f) => !f.isFolder).map((f) => ({ file: f, relativePath: f.name }));
   } else {
     // 打包整个文件夹（递归收集）
-    entries = await collectFolderFiles(db, fileId, '', userId);
+    entries = await collectFolderFiles(db, fileId, '');
   }
 
   if (entries.length === 0) {
@@ -495,25 +518,24 @@ app.get('/:id/zip', async (c) => {
 });
 
 /**
- * 递归收集文件夹下的所有非文件夹文件
+ * 递归收集文件夹下的所有非文件夹文件（已通过父目录读权限校验，允许打包团队/协作者文件）
  */
 async function collectFolderFiles(
   db: ReturnType<typeof getDb>,
   folderId: string,
-  basePath: string,
-  userId: string
+  basePath: string
 ): Promise<Array<{ file: typeof files.$inferSelect; relativePath: string }>> {
   const children = await db
     .select()
     .from(files)
-    .where(and(eq(files.parentId, folderId), eq(files.userId, userId), isNull(files.deletedAt)))
+    .where(and(eq(files.parentId, folderId), isNull(files.deletedAt)))
     .all();
 
   const result: Array<{ file: typeof files.$inferSelect; relativePath: string }> = [];
 
   for (const child of children) {
     if (child.isFolder) {
-      const sub = await collectFolderFiles(db, child.id, `${basePath}${child.name}/`, userId);
+      const sub = await collectFolderFiles(db, child.id, `${basePath}${child.name}/`);
       result.push(...sub);
     } else {
       result.push({ file: child, relativePath: `${basePath}${child.name}` });
@@ -522,9 +544,6 @@ async function collectFolderFiles(
 
   return result;
 }
-
-app.use('*', authMiddleware);
-app.use('*', requireApiKeyScope('files:read', 'files:write'));
 
 // ── Upload ─────────────────────────────────────────────────────────────────
 app.post('/upload', async (c) => {

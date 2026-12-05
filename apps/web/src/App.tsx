@@ -15,6 +15,9 @@ import MainLayout from './components/layouts/MainLayout';
 import AuthLayout from './components/layouts/AuthLayout';
 import { GlobalConfirmDialog } from './components/ui/GlobalConfirmDialog';
 import { Toaster } from './components/ui/Toaster';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { setupCapacitorBackButton } from './lib/capacitorBridge';
+import { dialogStack } from './lib/dialogStack';
 import {
   LazyLogin,
   LazyRegister,
@@ -77,6 +80,10 @@ function App() {
     initialize();
   }, [initialize]);
 
+  useEffect(() => {
+    return setupCapacitorBackButton(dialogStack.hasOpen);
+  }, []);
+
   // 路由级标题管理（审查报告 E-23）：让标签页/历史/读屏可区分当前页
   useEffect(() => {
     const path = location.pathname;
@@ -115,7 +122,7 @@ function App() {
   }, [location.pathname]);
 
   return (
-    <>
+    <ErrorBoundary>
       <Routes>
         {/* Auth */}
         <Route element={<AuthLayout />}>
@@ -467,7 +474,7 @@ function App() {
           不经过 MainLayout/AuthLayout，挂在布局里会让这些页面的 toast 静默丢失 */}
       <Toaster />
       <GlobalConfirmDialog />
-    </>
+    </ErrorBoundary>
   );
 }
 

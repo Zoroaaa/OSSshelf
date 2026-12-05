@@ -15,16 +15,24 @@ interface ImagePreviewProps {
 }
 
 export function ImagePreview({ resolvedUrl, fileName, zoomLevel, onLoadError, onTap }: ImagePreviewProps) {
+  const isZoomedIn = zoomLevel > 100;
+
   return (
-    <div className="relative flex items-center justify-center h-full overflow-auto p-4">
-      <img
-        src={resolvedUrl}
-        alt={decodeFileName(fileName)}
-        className="max-w-full max-h-full object-contain"
-        style={{ transform: `scale(${zoomLevel / 100})` }}
-        onError={onLoadError}
-        onClick={onTap}
-      />
+    <div className="relative h-full w-full overflow-auto p-4">
+      <div className="flex min-h-full min-w-full items-center justify-center">
+        <img
+          src={resolvedUrl}
+          alt={decodeFileName(fileName)}
+          className={isZoomedIn ? 'object-contain flex-shrink-0' : 'max-w-full max-h-full object-contain'}
+          style={
+            isZoomedIn
+              ? { width: `${zoomLevel}%`, maxWidth: 'none', maxHeight: 'none' }
+              : { transform: `scale(${zoomLevel / 100})` }
+          }
+          onError={onLoadError}
+          onClick={onTap}
+        />
+      </div>
     </div>
   );
 }

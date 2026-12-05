@@ -9,7 +9,18 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, CheckSquare, Download, ListOrdered, ShieldCheck, Tag, Trash2, Wand2, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  CheckSquare,
+  Download,
+  FolderInput,
+  ListOrdered,
+  ShieldCheck,
+  Tag,
+  Trash2,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/useToast';
 import { aiApi } from '@/services/api';
@@ -21,9 +32,11 @@ interface FilesSelectionBarProps {
   undeletableCount: number;
   isZipPending: boolean;
   isDeletePending: boolean;
+  isMovePending?: boolean;
   onClear: () => void;
   onSelectAll: () => void;
   onBatchDelete: () => void;
+  onBatchMove?: () => void;
   onBatchZip: () => void;
   onBatchTag: () => void;
   onBatchPermission: () => void;
@@ -37,9 +50,11 @@ export function FilesSelectionBar({
   undeletableCount,
   isZipPending,
   isDeletePending,
+  isMovePending,
   onClear,
   onSelectAll,
   onBatchDelete,
+  onBatchMove,
   onBatchZip,
   onBatchTag,
   onBatchPermission,
@@ -110,7 +125,7 @@ export function FilesSelectionBar({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 bg-primary/10 border border-primary/20 rounded-lg text-sm sm:gap-3 sm:px-4">
+    <div className="sticky top-[calc(var(--app-header-h)+var(--safe-area-inset-top))] z-sticky lg:static flex flex-wrap items-center gap-2 px-3 py-2.5 bg-background/95 backdrop-blur bg-primary/10 border border-primary/20 rounded-lg text-sm sm:gap-3 sm:px-4">
       <CheckCircle2 className="h-4 w-4 text-primary" />
       <span className="font-medium">已选中 {selectedIds.length} 个</span>
       <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onSelectAll}>
@@ -146,6 +161,12 @@ export function FilesSelectionBar({
         <ListOrdered className="h-3.5 w-3.5 mr-1" />
         规则重命名
       </Button>
+      {onBatchMove && (
+        <Button variant="outline" size="sm" onClick={onBatchMove} disabled={isMovePending}>
+          <FolderInput className="h-3.5 w-3.5 mr-1" />
+          移动
+        </Button>
+      )}
       <Button variant="outline" size="sm" onClick={handleBatchZip} disabled={isZipPending}>
         <Download className="h-3.5 w-3.5 mr-1" />
         批量下载

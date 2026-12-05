@@ -24,7 +24,7 @@ import {
   aiUsageEvents,
   aiMemories,
 } from '../db';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, denyApiKeyAuth } from '../middleware/auth';
 import { logger } from '@osshelf/shared';
 import { AppError, throwAppError } from '../middleware/error';
 import type { Env, Variables } from '../types/env';
@@ -38,6 +38,7 @@ import { sendNotification } from '../lib/notificationUtils';
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 app.use('*', authMiddleware);
+app.use('*', denyApiKeyAuth());
 
 app.use('*', async (c, next) => {
   const userId = c.get('userId');
@@ -124,8 +125,9 @@ app.get('/users/:id', async (c) => {
   const db = getDb(c.env.DB);
   const user = await db.select().from(users).where(eq(users.id, id)).get();
   if (!user) throwAppError('USER_NOT_FOUND');
-  const { passwordHash: _pw, ...safe } = user;
+  const { passwordHash: _pw, totpSecret: _totp, ...safe } = user;
   void _pw; // intentionally extracted to exclude from response
+  void _totp;
   return c.json({ success: true, data: safe });
 });
 

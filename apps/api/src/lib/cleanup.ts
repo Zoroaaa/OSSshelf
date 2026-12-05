@@ -38,6 +38,7 @@ import { pathPrefixCondition } from './pathUtils';
 import { processDeletionQueue, deleteObjectSafely } from './storageGC';
 import { createNotification } from './notificationUtils';
 import { runAiOrphanCleanup, type AiOrphanCleanupResult } from './ai/orphanCleanup';
+import { cleanExpiredVersions } from './versionManager';
 import {
   runStorageReconciliation,
   hasReconciliationDrift,
@@ -59,6 +60,11 @@ interface CleanupResult {
   };
   shares: {
     sharesCleaned: number;
+  };
+  versions: {
+    prunedCount: number;
+    freedBytes: number;
+    errors: number;
   };
   audit: {
     cleaned: number;
@@ -140,6 +146,7 @@ export async function runAllCleanupTasks(env: Env): Promise<CleanupResult> {
     trash: { deletedCount: 0, freedBytes: 0, expiredDirectLinks: 0 },
     sessions: { uploadTasksExpired: 0, loginAttemptsCleaned: 0, devicesCleaned: 0, emailTokensCleaned: 0 },
     shares: { sharesCleaned: 0 },
+    versions: { prunedCount: 0, freedBytes: 0, errors: 0 },
     audit: { cleaned: 0 },
     data: { searchHistoryCleaned: 0, notificationsCleaned: 0, aiTasksCleaned: 0 },
     storageGC: { processed: 0, succeeded: 0, failed: 0 },
@@ -189,6 +196,19 @@ export async function runAllCleanupTasks(env: Env): Promise<CleanupResult> {
   }
 
   try {
+    const versionResult = await cleanExpiredVersions(db, env);
+    result.versions = {
+      prunedCount: versionResult.prunedCount,
+      freedBytes: versionResult.freedBytes,
+      errors: versionResult.errors.length,
+    };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logCleanupError('过期版本', error);
+    failures.push(`过期版本清理: ${msg}`);
+  }
+
+  try {
     result.audit = await runAuditLogCleanup(db, env);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -232,7 +252,7 @@ export async function runAllCleanupTasks(env: Env): Promise<CleanupResult> {
     const alertMsg =
       `⚠️ <b>OSSshelf Cron 告警</b>\n` +
       `时间：${startedAt}\n` +
-      `失败任务（${failures.length}/8）：\n` +
+      `失败任务（${failures.length}/9）：\n` +
       failures.map((f) => `• ${f}`).join('\n');
     await sendCronAlert(env, alertMsg);
   } else {
@@ -248,6 +268,7 @@ export async function runAllCleanupTasks(env: Env): Promise<CleanupResult> {
       `• 回收站：删除 ${result.trash.deletedCount} 文件，释放 ${mb} MB\n` +
       `• 会话：清理 ${result.sessions.uploadTasksExpired} 上传任务，${result.sessions.devicesCleaned} 设备\n` +
       `• 分享：清理 ${result.shares.sharesCleaned} 条\n` +
+      `• 版本：清理 ${result.versions.prunedCount} 个过期版本\n` +
       `• 审计日志：清理 ${result.audit.cleaned} 条\n` +
       `• 数据：清理 ${result.data.searchHistoryCleaned} 搜索历史，${result.data.notificationsCleaned} 通知，${result.data.aiTasksCleaned} AI任务\n` +
       `• AI 孤儿：分块 ${result.aiOrphans.orphanChunkRows} 文件 / 任务项 ${result.aiOrphans.orphanTaskItems} / 任务 ${result.aiOrphans.orphanTaskRuns} / 记忆 ${result.aiOrphans.orphanMemories}\n` +
@@ -523,14 +544,12 @@ export async function runDataCleanup(db: ReturnType<typeof getDb>): Promise<{
     )
     .returning({ id: aiTasks.id });
 
-  // 级联清理任务项，否则 ai_task_items 会无限堆积
+  // 级联清理任务项，否则 ai_task_items 会无限堆积（按 90 分片避开 D1 100 绑定参数上限）
   if (completedAiTasks.length > 0) {
-    await db.delete(aiTaskItems).where(
-      inArray(
-        aiTaskItems.taskId,
-        completedAiTasks.map((task) => task.id)
-      )
-    );
+    const taskIds = completedAiTasks.map((task) => task.id);
+    for (let i = 0; i < taskIds.length; i += 90) {
+      await db.delete(aiTaskItems).where(inArray(aiTaskItems.taskId, taskIds.slice(i, i + 90)));
+    }
   }
 
   // 配额计数窗口只对当天/当分钟有效，保留 24 小时足够诊断，之后删除避免无限增长

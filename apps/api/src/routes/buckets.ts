@@ -145,19 +145,24 @@ app.get('/', async (c) => {
 
   const buckets = await db.select().from(storageBuckets).where(eq(storageBuckets.userId, userId)).all();
 
-  const activeFiles = await db
-    .select({ bucketId: files.bucketId, size: files.size, isFolder: files.isFolder })
+  const aggregatedStats = await db
+    .select({
+      bucketId: files.bucketId,
+      storageUsed: sql<number>`COALESCE(SUM(${files.size}), 0)`,
+      fileCount: sql<number>`COUNT(*)`,
+    })
     .from(files)
-    .where(and(eq(files.userId, userId), isNull(files.deletedAt)))
+    .where(and(eq(files.userId, userId), eq(files.isFolder, false), isNull(files.deletedAt)))
+    .groupBy(files.bucketId)
     .all();
 
   const bucketStats = new Map<string, { storageUsed: number; fileCount: number }>();
-  for (const f of activeFiles.filter((f) => !f.isFolder)) {
-    const bucketId = f.bucketId || '__no_bucket__';
-    const stats = bucketStats.get(bucketId) || { storageUsed: 0, fileCount: 0 };
-    stats.storageUsed += f.size;
-    stats.fileCount += 1;
-    bucketStats.set(bucketId, stats);
+  for (const row of aggregatedStats) {
+    const key = row.bucketId || '__no_bucket__';
+    bucketStats.set(key, {
+      storageUsed: Number(row.storageUsed ?? 0),
+      fileCount: Number(row.fileCount ?? 0),
+    });
   }
 
   const sorted = [...buckets].sort((a, b) => {

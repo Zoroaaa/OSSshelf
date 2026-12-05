@@ -130,7 +130,7 @@ export function ContextMenu({ isOpen, position, items, onClose }: ContextMenuPro
       ref={menuRef}
       role="menu"
       aria-orientation="vertical"
-      className="fixed z-popover min-w-[180px] max-w-[280px] bg-popover border rounded-lg shadow-popover py-1 animate-in fade-in-0 zoom-in-95"
+      className="fixed z-popover min-w-[180px] max-w-[280px] max-h-[min(80vh,calc(100dvh-2rem))] overflow-y-auto bg-popover border rounded-lg shadow-popover py-1 animate-in fade-in-0 zoom-in-95"
       style={{ left: adjustedPosition.x, top: adjustedPosition.y }}
     >
       {items.map((item) => (
@@ -170,7 +170,9 @@ function MenuItem({ item, onClose, onSubmenuOpen, submenuOpen }: MenuItemProps) 
   const handleMouseEnter = () => {
     if (item.submenu && itemRef.current) {
       const rect = itemRef.current.getBoundingClientRect();
-      setSubmenuPosition({ x: rect.right, y: rect.top });
+      const submenuWidth = 176;
+      const x = rect.right + submenuWidth > window.innerWidth ? Math.max(8, rect.left - submenuWidth) : rect.right;
+      setSubmenuPosition({ x, y: rect.top });
       onSubmenuOpen(item.id);
     }
   };
@@ -237,7 +239,7 @@ function MenuItem({ item, onClose, onSubmenuOpen, submenuOpen }: MenuItemProps) 
         <div
           role="menu"
           aria-orientation="vertical"
-          className="fixed z-system min-w-[160px] bg-popover border rounded-lg shadow-popover py-1 animate-in fade-in-0 zoom-in-95"
+          className="fixed z-popover min-w-[160px] max-h-[min(70vh,calc(100dvh-2rem))] overflow-y-auto bg-popover border rounded-lg shadow-popover py-1 animate-in fade-in-0 zoom-in-95"
           style={{ left: submenuPosition.x, top: submenuPosition.y }}
           onMouseEnter={() => onSubmenuOpen(item.id)}
           onMouseLeave={() => onSubmenuOpen(null)}

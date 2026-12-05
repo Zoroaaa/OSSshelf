@@ -9,6 +9,7 @@
  * - 移动端简化布局
  */
 
+import { memo } from 'react';
 import { useResponsive } from '@/hooks/useResponsive';
 import { FileIcon } from '@/components/files/FileIcon';
 import { FileTagsDisplay } from '@/components/files/tags';
@@ -35,7 +36,7 @@ import {
 } from 'lucide-react';
 import type { ItemProps } from '@/types/files';
 
-export function ListItem({
+export const ListItem = memo(function ListItem({
   file,
   isSelected,
   tags,
@@ -55,7 +56,7 @@ export function ListItem({
   onVersionHistory: _onVersionHistory,
 }: ItemProps) {
   const canPreview = !file.isFolder && isPreviewable(file.mimeType);
-  const { isMobile } = useResponsive();
+  const { isMobile, isTablet } = useResponsive();
   const allowedTypes = file.isFolder ? formatAllowedMimeTypes((file as any).allowedMimeTypes) : null;
 
   if (isMobile) {
@@ -85,8 +86,10 @@ export function ListItem({
         <div className="flex-shrink-0">
           {file.mimeType?.startsWith('image/') ? (
             <img
-              src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/preview${token ? `?token=${encodeURIComponent(token)}` : ''}`}
+              src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/thumbnail?w=240${token ? `&token=${encodeURIComponent(token)}` : ''}`}
               alt={decodeFileName(file.name)}
+              loading="lazy"
+              decoding="async"
               className="w-10 h-10 rounded object-cover"
               onError={(e) => {
                 (e.target as HTMLImageElement).style.display = 'none';
@@ -155,7 +158,10 @@ export function ListItem({
       <div className="flex-shrink-0">
         {file.mimeType?.startsWith('image/') ? (
           <img
-            src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/preview${token ? `?token=${encodeURIComponent(token)}` : ''}`}
+            src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/thumbnail?w=240${token ? `&token=${encodeURIComponent(token)}` : ''}`}
+            alt={decodeFileName(file.name)}
+            loading="lazy"
+            decoding="async"
             className="w-10 h-10 rounded object-cover"
             onError={(e) => {
               (e.target as HTMLImageElement).style.display = 'none';
@@ -227,41 +233,51 @@ export function ListItem({
             <Eye className="h-3.5 w-3.5" />
           </ActionBtn>
         )}
-        {file.isFolder && onUploadLink && (
+        {!isTablet && file.isFolder && onUploadLink && (
           <ActionBtn title="创建上传链接" onClick={() => onUploadLink(file)}>
             <Upload className="h-3.5 w-3.5" />
           </ActionBtn>
         )}
-        {file.isFolder && (
+        {!isTablet && file.isFolder && (
           <ActionBtn title="分享文件夹" onClick={() => onShare(file.id)}>
             <Share2 className="h-3.5 w-3.5" />
           </ActionBtn>
         )}
-        {!file.isFolder && onDirectLink && (
+        {!isTablet && !file.isFolder && onDirectLink && (
           <ActionBtn title="直链管理" onClick={() => onDirectLink(file)}>
             <Link className="h-3.5 w-3.5" />
           </ActionBtn>
         )}
-        <ActionBtn title="重命名" onClick={() => onRename(file)}>
-          <Pencil className="h-3.5 w-3.5" />
-        </ActionBtn>
-        <ActionBtn title="移动到…" onClick={() => onMove(file)}>
-          <FolderInput className="h-3.5 w-3.5" />
-        </ActionBtn>
+        {!isTablet && (
+          <ActionBtn title="重命名" onClick={() => onRename(file)}>
+            <Pencil className="h-3.5 w-3.5" />
+          </ActionBtn>
+        )}
+        {!isTablet && (
+          <ActionBtn title="移动到…" onClick={() => onMove(file)}>
+            <FolderInput className="h-3.5 w-3.5" />
+          </ActionBtn>
+        )}
         {!file.isFolder && (
           <ActionBtn title="下载" onClick={() => onDownload(file)}>
             <Download className="h-3.5 w-3.5" />
           </ActionBtn>
         )}
-        {!file.isFolder && (
+        {!isTablet && !file.isFolder && (
           <ActionBtn title="分享" onClick={() => onShare(file.id)}>
             <Share2 className="h-3.5 w-3.5" />
           </ActionBtn>
         )}
-        <ActionBtn title="移入回收站" onClick={() => onDelete(file)} danger>
-          <Trash2 className="h-3.5 w-3.5" />
-        </ActionBtn>
+        {!isTablet ? (
+          <ActionBtn title="移入回收站" onClick={() => onDelete(file)} danger>
+            <Trash2 className="h-3.5 w-3.5" />
+          </ActionBtn>
+        ) : (
+          <ActionBtn title="更多操作" onClick={(e) => onContextMenu(e, file)}>
+            <MoreVertical className="h-3.5 w-3.5" />
+          </ActionBtn>
+        )}
       </div>
     </div>
   );
-}
+});

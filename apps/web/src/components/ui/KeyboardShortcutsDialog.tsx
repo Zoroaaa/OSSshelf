@@ -28,7 +28,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: '文件操作',
     shortcuts: [
-      { keys: 'Ctrl+N', description: '新建文件夹' },
+      { keys: 'Ctrl+Shift+N', description: '新建文件夹' },
       { keys: 'Ctrl+U', description: '上传文件' },
       { keys: 'Ctrl+A', description: '全选' },
       { keys: 'Delete', description: '删除选中项' },
@@ -40,15 +40,15 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: '视图切换',
     shortcuts: [
       { keys: 'Ctrl+G', description: '网格视图' },
-      { keys: 'Ctrl+L', description: '列表视图' },
+      { keys: 'Ctrl+Shift+L', description: '列表视图' },
       // E-25：原「Ctrl+/ 聚焦搜索框」全仓库无实现，移除以免误导
     ],
   },
   {
     title: '导航',
     shortcuts: [
-      { keys: '↑', description: '向上移动选择' },
-      { keys: '↓', description: '向下移动选择' },
+      { keys: '↑ / ←', description: '向上 / 左移动选择' },
+      { keys: '↓ / →', description: '向下 / 右移动选择' },
       // E-25：迁移到 AppDialog 后自身 Escape 关闭有效，文案与实现保持一致
       { keys: 'Esc', description: '关闭对话框' },
     ],

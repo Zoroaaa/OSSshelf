@@ -11,7 +11,7 @@
  * - 移动端触摸手势
  */
 
-import { useCallback, useMemo, useState, useEffect } from 'react';
+import { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { useFileStore } from '@/stores/files';
@@ -19,6 +19,7 @@ import type { AdvancedSearchCondition } from '@/types/files';
 import { useAuthStore } from '@/stores/auth';
 import {
   filesApi,
+  batchApi,
   bucketsApi,
   permissionsApi,
   shareApi,
@@ -213,12 +214,19 @@ export default function Files() {
   const { data: breadcrumbs = [] } = useQuery<BreadcrumbItem[]>({
     queryKey: ['breadcrumbs', folderId],
     enabled: !!folderId,
+    staleTime: 30000,
     queryFn: async () => {
       const crumbs: BreadcrumbItem[] = [];
       let currentId: string | null = folderId!;
       while (currentId) {
-        const res = await filesApi.get(currentId);
-        const folder = res.data.data;
+        let folder: FileItem | undefined = queryClient.getQueryData<FileItem>(['folder-info', currentId]);
+        if (!folder) {
+          const res = await filesApi.get(currentId);
+          folder = res.data.data;
+          if (folder) {
+            queryClient.setQueryData(['folder-info', folder.id], folder);
+          }
+        }
         if (!folder) break;
         crumbs.unshift({ id: folder.id, name: folder.name });
         currentId = (folder as any).parentId ?? null;
@@ -810,6 +818,50 @@ export default function Files() {
   const [batchTagOpen, setBatchTagOpen] = useState(false);
   const [batchPermissionOpen, setBatchPermissionOpen] = useState(false);
   const [batchRenameOpen, setBatchRenameOpen] = useState(false);
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  const lastSelectedIdRef = useRef<string | null>(null);
+  const shiftPressedRef = useRef(false);
+
+  useEffect(() => {
+    const onKeyChange = (e: KeyboardEvent) => {
+      shiftPressedRef.current = e.shiftKey;
+    };
+    const onBlur = () => {
+      shiftPressedRef.current = false;
+    };
+    window.addEventListener('keydown', onKeyChange);
+    window.addEventListener('keyup', onKeyChange);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyChange);
+      window.removeEventListener('keyup', onKeyChange);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  const batchMoveMutation = useMutation({
+    mutationFn: ({ fileIds, targetParentId }: { fileIds: string[]; targetParentId: string | null }) =>
+      batchApi.move(fileIds, targetParentId),
+    onSuccess: (res) => {
+      const data = res.data?.data;
+      queryClient.invalidateQueries({ queryKey: ['files'] });
+      queryClient.invalidateQueries({ queryKey: ['breadcrumbs'] });
+      queryClient.invalidateQueries({ queryKey: ['folder-info'] });
+      setBatchMoveOpen(false);
+      clearSelection();
+      toast({
+        title: `已移动 ${data?.success ?? 0} 个项目`,
+        description: data?.failed ? `${data.failed} 个项目移动失败` : undefined,
+      });
+    },
+    onError: (err: unknown) => {
+      toast({
+        title: '批量移动失败',
+        description: err instanceof Error ? err.message : '请稍后重试',
+        variant: 'destructive',
+      });
+    },
+  });
 
   // ── 换桶对话框状态（功能5）────────────────────────────────────────
   const [migrateBucketFile, setMigrateBucketFile] = useState<FileItem | null>(null);
@@ -946,6 +998,20 @@ export default function Files() {
       if (nextFile) setSelectedFiles([nextId], [nextFile]);
     },
     onNavigateDown: () => {
+      const nextId = getNextFileId(displayFiles, 'down');
+      if (!nextId) return;
+      setFocusedFile(nextId);
+      const nextFile = displayFiles.find((f) => f.id === nextId);
+      if (nextFile) setSelectedFiles([nextId], [nextFile]);
+    },
+    onNavigateLeft: () => {
+      const nextId = getNextFileId(displayFiles, 'up');
+      if (!nextId) return;
+      setFocusedFile(nextId);
+      const nextFile = displayFiles.find((f) => f.id === nextId);
+      if (nextFile) setSelectedFiles([nextId], [nextFile]);
+    },
+    onNavigateRight: () => {
       const nextId = getNextFileId(displayFiles, 'down');
       if (!nextId) return;
       setFocusedFile(nextId);
@@ -1143,6 +1209,7 @@ export default function Files() {
           undeletableCount={undeletableSelectedCount}
           isZipPending={batchZipMutation.isPending}
           isDeletePending={batchDeleteMutation.isPending}
+          isMovePending={batchMoveMutation.isPending}
           onClear={clearSelection}
           onSelectAll={() => {
             if (displayFiles.length > 0 && displayFiles.every((f) => selectedFiles.includes(f.id))) {
@@ -1152,6 +1219,7 @@ export default function Files() {
             }
           }}
           onBatchDelete={handleBatchDelete}
+          onBatchMove={() => setBatchMoveOpen(true)}
           onBatchZip={() => batchZipMutation.mutate({ fileIds: selectedFiles })}
           onBatchTag={() => setBatchTagOpen(true)}
           onBatchPermission={() => setBatchPermissionOpen(true)}
@@ -1183,6 +1251,21 @@ export default function Files() {
           items={selectedFileItems}
           onClose={() => setBatchRenameOpen(false)}
           onDone={clearSelection}
+        />
+      )}
+
+      {batchMoveOpen && selectedFiles.length > 0 && (
+        <FolderPickerDialog
+          title={`移动选中的 ${selectedFiles.length} 个项目`}
+          excludeIds={selectedFileItems.filter((f) => f.isFolder).map((f) => f.id)}
+          isPending={batchMoveMutation.isPending}
+          onConfirm={(selection) =>
+            batchMoveMutation.mutate({
+              fileIds: selectedFiles,
+              targetParentId: selection.id ?? null,
+            })
+          }
+          onCancel={() => setBatchMoveOpen(false)}
         />
       )}
 
@@ -1492,8 +1575,10 @@ export default function Files() {
       {previewFile && (
         <FilePreview
           file={previewFile}
+          files={displayFiles}
           token={token || ''}
           onClose={() => setPreviewFile(null)}
+          onSelectFile={setPreviewFile}
           onDownload={handleDownload}
           onShare={(id) => {
             setPreviewFile(null);
@@ -1595,7 +1680,28 @@ export default function Files() {
           fileTagsMap={fileTagsMap}
           token={token || ''}
           onFileClick={handleFileClick}
-          onToggleSelect={toggleFileSelection}
+          onToggleSelect={(id, item) => {
+            if (shiftPressedRef.current && lastSelectedIdRef.current) {
+              const startIdx = displayFiles.findIndex((f) => f.id === lastSelectedIdRef.current);
+              const endIdx = displayFiles.findIndex((f) => f.id === id);
+              if (startIdx !== -1 && endIdx !== -1) {
+                const [from, to] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+                const rangeItems = displayFiles.slice(from, to + 1);
+                const mergedMap = new Map<string, FileItem>();
+                for (const existing of selectedFileItems) mergedMap.set(existing.id, existing);
+                for (const r of rangeItems) mergedMap.set(r.id, r);
+                const merged = Array.from(mergedMap.values());
+                setSelectedFiles(
+                  merged.map((m) => m.id),
+                  merged
+                );
+                lastSelectedIdRef.current = id;
+                return;
+              }
+            }
+            toggleFileSelection(id, item);
+            lastSelectedIdRef.current = id;
+          }}
           onDownload={handleDownload}
           onShare={(id) => {
             // Find file in displayFiles to get isFolder

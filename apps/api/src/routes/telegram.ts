@@ -8,12 +8,13 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { tgTestConnection } from '../lib/telegramClient';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, denyApiKeyAuth } from '../middleware/auth';
 import type { Env, Variables } from '../types/env';
 import { throwAppError } from '../middleware/error';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('*', authMiddleware);
+app.use('*', denyApiKeyAuth());
 
 // ── POST /api/telegram/test ───────────────────────────────────────────────
 // 传入临时配置验证 Bot Token + Chat ID，不保存到数据库

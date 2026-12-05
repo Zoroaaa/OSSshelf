@@ -12,11 +12,12 @@
 import { Hono } from 'hono';
 import { eq, and, isNull, sql, desc, gte } from 'drizzle-orm';
 import { getDb, files, users, storageBuckets, auditLogs } from '../db';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, requireApiKeyScope } from '../middleware/auth';
 import type { Env, Variables } from '../types/env';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('/*', authMiddleware);
+app.use('/*', requireApiKeyScope('files:read', 'files:write'));
 
 app.get('/storage-breakdown', async (c) => {
   const userId = c.get('userId')!;
@@ -41,17 +42,15 @@ app.get('/storage-breakdown', async (c) => {
   let totalFolders = 0;
 
   for (const row of typeBreakdown) {
-    if (!row.mimeType) continue;
-
     totalFiles += row.totalCount;
     totalSize += row.totalSize;
 
-    const type = row.mimeType.split('/')[0] || 'other';
+    const mime = row.mimeType || 'application/octet-stream';
+    const type = row.mimeType ? row.mimeType.split('/')[0] || 'other' : 'other';
     if (!byType[type]) byType[type] = { count: 0, size: 0 };
     byType[type].count += row.totalCount;
     byType[type].size += row.totalSize;
 
-    const mime = row.mimeType;
     if (!byMimeType[mime]) byMimeType[mime] = { count: 0, size: 0 };
     byMimeType[mime].count += row.totalCount;
     byMimeType[mime].size += row.totalSize;

@@ -107,11 +107,19 @@ export async function createTextFile(
     if (quotaErr) return { success: false, error: quotaErr };
   }
 
+  const parent = parentId
+    ? await db
+        .select({ path: files.path, teamId: files.teamId })
+        .from(files)
+        .where(and(eq(files.id, parentId), isNull(files.deletedAt)))
+        .get()
+    : null;
+
   const effectiveBucketId = bucketConfig?.id ?? requestedBucketId ?? null;
   const fileId = crypto.randomUUID();
   const now = new Date().toISOString();
   const r2Key = `files/${userId}/${fileId}/${name}`;
-  const path = await buildFilePath(db, userId, parentId, name);
+  const path = await buildPathUnderParent(db, parentId, name, userId, parent?.teamId ?? null);
 
   // 写入存储
   try {
@@ -148,6 +156,7 @@ export async function createTextFile(
     id: fileId,
     userId,
     parentId: parentId || null,
+    teamId: parent?.teamId ?? null,
     name,
     path,
     type: 'file',
@@ -458,7 +467,11 @@ async function softDeleteFolder(db: ReturnType<typeof getDb>, folderId: string, 
   // path 已统一为逻辑路径，可一次性取到整棵子树，再批量更新（避免递归逐条写）
   const subtree = folder.path
     ? await db
-        .select({ id: files.id })
+        .select({
+          id: files.id,
+          isFolder: files.isFolder,
+          vectorIndexedAt: files.vectorIndexedAt,
+        })
         .from(files)
         .where(
           and(
@@ -480,7 +493,9 @@ async function softDeleteFolder(db: ReturnType<typeof getDb>, folderId: string, 
       .where(inArray(files.id, ids.slice(i, i + 500)));
   }
 
-  for (const id of ids) {
+  // 仅清理非文件夹且已建立过向量索引的文件，避免对文件夹和未索引文件触发无谓的 Vectorize 请求
+  const indexedFileIds = subtree.filter((row) => !row.isFolder && row.vectorIndexedAt !== null).map((row) => row.id);
+  for (const id of indexedFileIds) {
     await deleteFileVector(env, id);
     await deleteFileFts(env, id);
   }

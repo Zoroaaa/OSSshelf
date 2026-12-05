@@ -12,17 +12,20 @@
 import { Hono } from 'hono';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import { getDb, notifications } from '../db';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, denyApiKeyAuth } from '../middleware/auth';
 import { throwAppError } from '../middleware/error';
 import type { Env, Variables } from '../types/env';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('/*', authMiddleware);
+app.use('/*', denyApiKeyAuth());
 
 app.get('/', async (c) => {
   const userId = c.get('userId')!;
-  const page = parseInt(c.req.query('page') || '1', 10);
-  const limit = parseInt(c.req.query('limit') || '20', 10);
+  const rawPage = parseInt(c.req.query('page') || '1', 10);
+  const rawLimit = parseInt(c.req.query('limit') || '20', 10);
+  const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 20;
   const unreadOnly = c.req.query('unreadOnly') === 'true';
   const db = getDb(c.env.DB);
 

@@ -8,7 +8,7 @@
  * - 提供断点信息
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 
 export interface ResponsiveInfo {
   isMobile: boolean;
@@ -38,55 +38,59 @@ function getBreakpoint(width: number): ResponsiveInfo['breakpoint'] {
   return 'xs';
 }
 
-export function useResponsive(): ResponsiveInfo {
-  const [info, setInfo] = useState<ResponsiveInfo>(() => {
-    const width = typeof window !== 'undefined' ? window.innerWidth : 1024;
-    const height = typeof window !== 'undefined' ? window.innerHeight : 768;
-    return {
-      isMobile: width < BREAKPOINTS.md,
-      isTablet: width >= BREAKPOINTS.md && width < BREAKPOINTS.lg,
-      isDesktop: width >= BREAKPOINTS.lg,
-      width,
-      height,
-      orientation: width > height ? 'landscape' : 'portrait',
-      breakpoint: getBreakpoint(width),
-    };
-  });
+function buildResponsiveInfo(width: number, height: number): ResponsiveInfo {
+  return {
+    isMobile: width < BREAKPOINTS.md,
+    isTablet: width >= BREAKPOINTS.md && width < BREAKPOINTS.lg,
+    isDesktop: width >= BREAKPOINTS.lg,
+    width,
+    height,
+    orientation: width > height ? 'landscape' : 'portrait',
+    breakpoint: getBreakpoint(width),
+  };
+}
 
-  useEffect(() => {
-    const handleResize = () => {
-      const width = window.innerWidth;
-      const height = window.innerHeight;
-      setInfo({
-        isMobile: width < BREAKPOINTS.md,
-        isTablet: width >= BREAKPOINTS.md && width < BREAKPOINTS.lg,
-        isDesktop: width >= BREAKPOINTS.lg,
-        width,
-        height,
-        orientation: width > height ? 'landscape' : 'portrait',
-        breakpoint: getBreakpoint(width),
-      });
-    };
+const SERVER_SNAPSHOT: ResponsiveInfo = buildResponsiveInfo(1024, 768);
 
-    window.addEventListener('resize', handleResize);
+let currentSnapshot: ResponsiveInfo =
+  typeof window !== 'undefined' ? buildResponsiveInfo(window.innerWidth, window.innerHeight) : SERVER_SNAPSHOT;
+const responsiveListeners = new Set<() => void>();
+let isListening = false;
 
+function handleGlobalResize() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  if (width === currentSnapshot.width && height === currentSnapshot.height) return;
+  currentSnapshot = buildResponsiveInfo(width, height);
+  for (const listener of responsiveListeners) {
+    listener();
+  }
+}
+
+function subscribeResponsive(listener: () => void) {
+  responsiveListeners.add(listener);
+  if (!isListening && typeof window !== 'undefined') {
+    isListening = true;
+    window.addEventListener('resize', handleGlobalResize);
     const mediaQuery = window.matchMedia('(orientation: portrait)');
-    // Safari 13 及更早版本没有 addEventListener，只有已废弃的 addListener
     if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', handleResize);
-      return () => {
-        window.removeEventListener('resize', handleResize);
-        mediaQuery.removeEventListener('change', handleResize);
-      };
+      mediaQuery.addEventListener('change', handleGlobalResize);
+    } else {
+      mediaQuery.addListener(handleGlobalResize);
     }
-    mediaQuery.addListener(handleResize);
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      mediaQuery.removeListener(handleResize);
-    };
-  }, []);
+  }
+  return () => {
+    responsiveListeners.delete(listener);
+  };
+}
 
-  return info;
+/** 单例订阅窗口尺寸与断点，避免列表项内调用时挂载大量重复 resize 监听器 */
+export function useResponsive(): ResponsiveInfo {
+  return useSyncExternalStore(
+    subscribeResponsive,
+    () => currentSnapshot,
+    () => SERVER_SNAPSHOT
+  );
 }
 
 export function useMediaQuery(query: string): boolean {

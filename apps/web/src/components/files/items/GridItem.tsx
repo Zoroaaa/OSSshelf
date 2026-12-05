@@ -9,6 +9,7 @@
  * - 移动端简化布局
  */
 
+import { memo } from 'react';
 import { useResponsive } from '@/hooks/useResponsive';
 import { FileIcon } from '@/components/files/FileIcon';
 import { FileTagsDisplay } from '@/components/files/tags';
@@ -35,7 +36,7 @@ import {
 } from 'lucide-react';
 import type { ItemProps } from '@/types/files';
 
-export function GridItem({
+export const GridItem = memo(function GridItem({
   file,
   isSelected,
   token,
@@ -73,10 +74,11 @@ export function GridItem({
         <div className={cn('flex items-center justify-center relative', isImage ? 'h-24' : 'h-20', !isImage && bg)}>
           {isImage ? (
             <img
-              src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/preview${token ? `?token=${encodeURIComponent(token)}` : ''}`}
+              src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/thumbnail?w=240${token ? `&token=${encodeURIComponent(token)}` : ''}`}
               alt={decodeFileName(file.name)}
               className="w-full h-full object-cover"
               loading="lazy"
+              decoding="async"
               onError={(e) => {
                 (e.target as any).style.display = 'none';
               }}
@@ -135,8 +137,10 @@ export function GridItem({
       <div className={cn('flex items-center justify-center h-28 relative', !isImage && bg)}>
         {isImage ? (
           <img
-            src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/preview${token ? `?token=${encodeURIComponent(token)}` : ''}`}
+            src={`${import.meta.env.VITE_API_URL || ''}/api/files/${file.id}/thumbnail?w=240${token ? `&token=${encodeURIComponent(token)}` : ''}`}
             alt={decodeFileName(file.name)}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
             onError={(e) => {
               (e.target as any).style.display = 'none';
@@ -148,7 +152,7 @@ export function GridItem({
         <button
           className={cn(
             'absolute top-2 left-2 transition-opacity z-10',
-            isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 touch-visible'
           )}
           onClick={(e) => {
             e.stopPropagation();
@@ -167,7 +171,7 @@ export function GridItem({
         <div
           className={cn(
             'absolute top-2 right-2 flex flex-wrap gap-0.5 transition-opacity z-10 max-w-[calc(100%-3rem)]',
-            isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 touch-visible'
           )}
           onClick={(e) => e.stopPropagation()}
         >
@@ -245,4 +249,4 @@ export function GridItem({
       </div>
     </div>
   );
-}
+});

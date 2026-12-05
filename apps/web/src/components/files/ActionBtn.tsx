@@ -11,7 +11,7 @@ import { cn } from '@/utils';
 
 interface ActionBtnProps {
   title: string;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   danger?: boolean;
   light?: boolean;
   children: React.ReactNode;
@@ -23,7 +23,7 @@ export function ActionBtn({ title, onClick, danger, light, children }: ActionBtn
       title={title}
       onClick={onClick}
       className={cn(
-        'h-7 w-7 rounded-md flex items-center justify-center transition-colors',
+        'h-7 w-7 rounded-md flex items-center justify-center transition-colors [@media(hover:none)]:min-w-[36px] [@media(hover:none)]:min-h-[36px]',
         light
           ? danger
             ? 'bg-white/10 hover:bg-red-500/80 text-white'

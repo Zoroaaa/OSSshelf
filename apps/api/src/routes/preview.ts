@@ -20,7 +20,7 @@
 import { Hono } from 'hono';
 import { eq, and, isNull } from 'drizzle-orm';
 import { getDb, files, storageBuckets, telegramFileRefs } from '../db';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, requireApiKeyScope } from '../middleware/auth';
 import { checkFilePermission } from './permissions';
 import {
   CODE_HIGHLIGHT_EXTENSIONS,
@@ -90,6 +90,7 @@ const previewAuthMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 app.use('*', previewAuthMiddleware);
+app.use('*', requireApiKeyScope('files:read', 'files:write'));
 
 function getFileExtension(fileName: string): string {
   const lastDot = fileName.lastIndexOf('.');
@@ -274,7 +275,7 @@ app.get('/:id/raw', async (c) => {
     }
   }
 
-  const bucketConfig = await resolveBucketConfig(db, userId, encKey, file.bucketId, file.parentId);
+  const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId, file.parentId);
   if (!bucketConfig) {
     throwAppError('NO_STORAGE_CONFIGURED', '存储桶未配置');
   }
@@ -383,7 +384,7 @@ app.get('/:id/stream', async (c) => {
   }
 
   // ── S3/R2/OSS 等标准存储路径 ───────────────────────────────────
-  const bucketConfig = await resolveBucketConfig(db, userId, encKey, file.bucketId, file.parentId);
+  const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId, file.parentId);
   if (!bucketConfig) {
     throwAppError('NO_STORAGE_CONFIGURED', '存储桶未配置');
   }
@@ -476,7 +477,7 @@ app.get('/:id/thumbnail', async (c) => {
     }
   }
 
-  const bucketConfig = await resolveBucketConfig(db, userId, encKey, file.bucketId, file.parentId);
+  const bucketConfig = await resolveBucketConfig(db, file.userId, encKey, file.bucketId, file.parentId);
   if (!bucketConfig) {
     throwAppError('NO_STORAGE_CONFIGURED', '存储桶未配置');
   }

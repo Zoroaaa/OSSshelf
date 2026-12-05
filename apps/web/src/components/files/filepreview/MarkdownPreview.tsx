@@ -12,6 +12,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 
 import 'katex/dist/katex.min.css';
+import 'highlight.js/styles/github-dark.css';
 
 interface MarkdownPreviewProps {
   textContent: string | null;

@@ -10,8 +10,8 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { Bell, BellOff, WifiOff } from 'lucide-react';
-import { notificationsApi } from '../../services/api';
 import { NotificationList } from './NotificationList';
+import { useNotificationStream } from './useNotificationStream';
 import { cn } from '../../utils';
 
 interface NotificationBellProps {
@@ -21,111 +21,10 @@ interface NotificationBellProps {
 }
 
 export function NotificationBell({ className, align = 'right', direction = 'down' }: NotificationBellProps) {
-  const [unreadCount, setUnreadCount] = useState(0);
+  const { unreadCount, isConnected, refreshUnreadCount } = useNotificationStream();
   const [isOpen, setIsOpen] = useState(false);
-  const [isConnected, setIsConnected] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    let fallbackInterval: NodeJS.Timeout | null = null;
-    let controller: AbortController | null = null;
-    // D-23：用 effect 内的局部标志与 timeout 记录，避免卸载后仍递归重连并 setState
-    // （用局部变量而非 ref，可避免 StrictMode 重复挂载时停止标志残留为 true）
-    let reconnectTimeout: NodeJS.Timeout | null = null;
-    let stopped = false;
-
-    const connectSSE = async () => {
-      if (stopped) return;
-      try {
-        controller = new AbortController();
-
-        const response = await notificationsApi.stream({ signal: controller.signal });
-        if (stopped) return;
-
-        if (!response.ok) {
-          throw new Error(`SSE connection failed: ${response.status}`);
-        }
-
-        const reader = response.body?.getReader();
-        if (!reader) {
-          throw new Error('No response body');
-        }
-
-        setIsConnected(true);
-        if (fallbackInterval) {
-          clearInterval(fallbackInterval);
-          fallbackInterval = null;
-        }
-
-        let buffer = '';
-
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (stopped) return;
-
-          const chunk = new TextDecoder().decode(value);
-          buffer += chunk;
-
-          const lines = buffer.split('\n');
-          for (let i = 0; i < lines.length - 1; i++) {
-            const line = lines[i];
-            if (line) {
-              const trimmedLine = line.trim();
-              if (trimmedLine.startsWith('data:')) {
-                const data = trimmedLine.substring(5).trim();
-                try {
-                  const parsed = JSON.parse(data);
-                  if (typeof parsed.unreadCount === 'number') {
-                    setUnreadCount(parsed.unreadCount);
-                  }
-                } catch {
-                  // silent fail
-                }
-              }
-            }
-          }
-
-          buffer = lines[lines.length - 1] || '';
-        }
-
-        reader.releaseLock();
-      } catch {
-        // 卸载后不再更新状态、也不再安排下一次重连
-        if (stopped) return;
-        setIsConnected(false);
-        // 5秒后重连，记录 timeout id 以便 cleanup 清除
-        reconnectTimeout = setTimeout(connectSSE, 5000);
-      }
-    };
-
-    connectSSE();
-
-    return () => {
-      stopped = true;
-      if (reconnectTimeout) {
-        clearTimeout(reconnectTimeout);
-      }
-      if (controller) {
-        controller.abort();
-      }
-      if (fallbackInterval) {
-        clearInterval(fallbackInterval);
-      }
-    };
-  }, []);
-
-  const fetchUnreadCount = async () => {
-    try {
-      const res = await notificationsApi.getUnreadCount();
-      if (res.data.success) {
-        setUnreadCount(res.data.data?.count ?? 0);
-      }
-    } catch {
-      // silent fail
-    }
-  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -159,13 +58,13 @@ export function NotificationBell({ className, align = 'right', direction = 'down
   const handleToggle = () => {
     setIsOpen(!isOpen);
     if (!isOpen) {
-      fetchUnreadCount();
+      void refreshUnreadCount();
     }
   };
 
   const handleNotificationClick = () => {
     setIsOpen(false);
-    fetchUnreadCount();
+    void refreshUnreadCount();
   };
 
   const alignClass = {
@@ -206,7 +105,11 @@ export function NotificationBell({ className, align = 'right', direction = 'down
       {isOpen && (
         <div
           ref={popoverRef}
-          className={cn('absolute w-80 sm:w-96 z-overlay animate-in fade-in-0 zoom-in-95', alignClass, directionClass)}
+          className={cn(
+            'absolute w-80 max-w-[calc(100vw-1.5rem)] sm:w-96 z-popover animate-in fade-in-0 zoom-in-95',
+            alignClass,
+            directionClass
+          )}
         >
           <NotificationList
             onClose={() => setIsOpen(false)}

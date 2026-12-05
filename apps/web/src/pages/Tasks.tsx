@@ -108,7 +108,12 @@ export default function Tasks() {
   } = useQuery<UploadTask[]>({
     queryKey: ['tasks'],
     queryFn: () => tasksApi.list().then((r) => r.data.data ?? []),
-    refetchInterval: 10000,
+    refetchInterval: (query) => {
+      const list = query.state.data;
+      return Array.isArray(list) && list.some((t) => t.status === 'pending' || t.status === 'uploading')
+        ? 5000
+        : false;
+    },
   });
 
   const activeTasks = tasks.filter((t) => ['uploading', 'pending', 'paused'].includes(t.status));

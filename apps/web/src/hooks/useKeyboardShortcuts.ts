@@ -106,6 +106,8 @@ export function useFileKeyboardShortcuts({
   onOpen,
   onNavigateUp,
   onNavigateDown,
+  onNavigateLeft,
+  onNavigateRight,
   onNewFolder,
   onUpload,
   onToggleGridView,
@@ -121,6 +123,8 @@ export function useFileKeyboardShortcuts({
   onOpen?: () => void;
   onNavigateUp?: () => void;
   onNavigateDown?: () => void;
+  onNavigateLeft?: () => void;
+  onNavigateRight?: () => void;
   onNewFolder?: () => void;
   onUpload?: () => void;
   onToggleGridView?: () => void;
@@ -184,6 +188,20 @@ export function useFileKeyboardShortcuts({
       enabled: hasFiles,
     },
     {
+      key: 'ArrowLeft',
+      action: () => onNavigateLeft?.(),
+      description: '向左',
+      scope: 'files',
+      enabled: hasFiles,
+    },
+    {
+      key: 'ArrowRight',
+      action: () => onNavigateRight?.(),
+      description: '向右',
+      scope: 'files',
+      enabled: hasFiles,
+    },
+    {
       key: 'n',
       ctrl: true,
       shift: true,
@@ -208,6 +226,7 @@ export function useFileKeyboardShortcuts({
     {
       key: 'l',
       ctrl: true,
+      shift: true,
       action: () => onToggleListView?.(),
       description: '列表视图',
       scope: 'files',

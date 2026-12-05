@@ -930,25 +930,21 @@ export function AIChat() {
       )}
 
       {previewFile && (
-        <div className="fixed inset-0 z-overlay flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-background shadow-2xl">
-            <FilePreview
-              file={previewFile}
-              token={token || ''}
-              onClose={() => setPreviewFile(null)}
-              onDownload={(file) => {
-                const anchor = document.createElement('a');
-                anchor.href = `/api/files/${file.id}/download`;
-                anchor.download = file.name;
-                anchor.click();
-              }}
-              onShare={(id) => {
-                setPreviewFile(null);
-                navigate(`/files?id=${id}&tab=share`);
-              }}
-            />
-          </div>
-        </div>
+        <FilePreview
+          file={previewFile}
+          token={token || ''}
+          onClose={() => setPreviewFile(null)}
+          onDownload={(file) => {
+            const anchor = document.createElement('a');
+            anchor.href = `/api/files/${file.id}/download`;
+            anchor.download = file.name;
+            anchor.click();
+          }}
+          onShare={(id) => {
+            setPreviewFile(null);
+            navigate(`/files?id=${id}&tab=share`);
+          }}
+        />
       )}
 
       <ToolInfoModal open={showToolInfo} onClose={() => setShowToolInfo(false)} />

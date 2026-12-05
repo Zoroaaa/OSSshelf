@@ -11,15 +11,14 @@
  */
 
 import { Hono } from 'hono';
-import { eq, and, isNull, isNotNull, like, gte, lte, inArray, desc, asc, sql, SQL } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, like, gte, lte, inArray, desc, asc, sql, SQL, exists } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { getDb, files, fileTags, storageBuckets, searchHistory } from '../db';
-import type { DrizzleDb } from '../db';
 import { authMiddleware, requireApiKeyScope } from '../middleware/auth';
 import { logger } from '@osshelf/shared';
 import type { Env, Variables } from '../types/env';
 import { z } from 'zod';
-import { buildFolderPath } from '../lib/pathUtils';
+import { buildFolderPath, pathPrefixCondition } from '../lib/pathUtils';
 import { searchSimilarFiles, isAIConfigured } from '../lib/ai/vectorIndex';
 import { throwAppError } from '../middleware/error';
 
@@ -66,28 +65,7 @@ const advancedSearchSchema = z.object({
   limit: z.number().int().min(1).max(100).default(50).optional(),
 });
 
-async function getAllDescendantFolderIds(db: DrizzleDb, parentFolderId: string): Promise<Set<string>> {
-  const folderIds = new Set<string>([parentFolderId]);
-  const queue = [parentFolderId];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    const childFolders = await db
-      .select({ id: files.id })
-      .from(files)
-      .where(and(eq(files.parentId, currentId), eq(files.isFolder, true), isNull(files.deletedAt)))
-      .all();
-
-    for (const folder of childFolders) {
-      if (!folderIds.has(folder.id)) {
-        folderIds.add(folder.id);
-        queue.push(folder.id);
-      }
-    }
-  }
-
-  return folderIds;
-}
+// 目录递归过滤已改用 pathPrefixCondition，不再逐层 BFS 查询子文件夹
 
 app.get('/', async (c) => {
   const userId = c.get('userId')!;
@@ -126,10 +104,21 @@ app.get('/', async (c) => {
   const conditions: SQL[] = [eq(files.userId, userId), isNull(files.deletedAt)];
 
   if (searchParams.parentId) {
-    const folderIds = await getAllDescendantFolderIds(db, searchParams.parentId);
-    const folderIdArray = Array.from(folderIds);
-    if (folderIdArray.length > 0) {
-      conditions.push(inArray(files.parentId, folderIdArray));
+    const parentFolder = await db
+      .select({ path: files.path, teamId: files.teamId })
+      .from(files)
+      .where(and(eq(files.id, searchParams.parentId), eq(files.isFolder, true), isNull(files.deletedAt)))
+      .get();
+
+    if (parentFolder?.path) {
+      conditions.push(pathPrefixCondition(files.path, parentFolder.path));
+      if (parentFolder.teamId) {
+        conditions.push(eq(files.teamId, parentFolder.teamId));
+      } else {
+        conditions.push(isNull(files.teamId));
+      }
+    } else {
+      conditions.push(eq(files.parentId, searchParams.parentId));
     }
   }
 
@@ -152,6 +141,7 @@ app.get('/', async (c) => {
     conditions.push(like(files.name, `%${searchParams.query}%`));
   } else if (searchParams.fts && searchParams.query) {
     let ftsIds: string[] = [];
+    let ftsSucceeded = false;
     try {
       const ftsResults = await db
         .select({ id: sql<string>`files_fts.id` })
@@ -159,24 +149,27 @@ app.get('/', async (c) => {
         .where(sql`files_fts MATCH ${searchParams.query}`)
         .all();
       ftsIds = ftsResults.map((r) => r.id);
+      ftsSucceeded = true;
     } catch {
       // FTS5 虚拟表不可用时降级为 LIKE 搜索
       conditions.push(like(files.name, `%${searchParams.query}%`));
     }
-    if (ftsIds.length > 0) {
-      conditions.push(inArray(files.id, ftsIds));
-    } else if (!searchParams.query) {
-      return c.json({
-        success: true,
-        data: {
-          items: [],
-          total: 0,
-          page: searchParams.page || 1,
-          limit: searchParams.limit || 50,
-          totalPages: 0,
-          aggregations: { types: {}, mimeTypes: {}, sizeRange: { min: 0, max: 0 } },
-        },
-      });
+    if (ftsSucceeded) {
+      if (ftsIds.length > 0) {
+        conditions.push(sql`${files.id} IN (SELECT id FROM files_fts WHERE files_fts MATCH ${searchParams.query})`);
+      } else {
+        return c.json({
+          success: true,
+          data: {
+            items: [],
+            total: 0,
+            page: searchParams.page || 1,
+            limit: searchParams.limit || 50,
+            totalPages: 0,
+            aggregations: { types: {}, mimeTypes: {}, sizeRange: { min: 0, max: 0 } },
+          },
+        });
+      }
     }
   } else if (searchParams.semantic && semanticResults.size > 0) {
     conditions.push(inArray(files.id, Array.from(semanticResults.keys())));
@@ -225,32 +218,23 @@ app.get('/', async (c) => {
     conditions.push(lte(files.updatedAt, searchParams.updatedBefore));
   }
 
-  // tags 过滤前置：先获取符合 tag 条件的 fileId 集合，加入 SQL conditions
+  // tags 过滤前置：使用 EXISTS 子查询避免先拉取 ID 数组触发 D1 100 绑定参数上限
   // file_id 为 NULL 的行是标签定义（未挂文件），不参与文件过滤
   if (searchParams.tags && searchParams.tags.length > 0) {
-    const fileIdsWithTag = await db
-      .select({ fileId: fileTags.fileId })
-      .from(fileTags)
-      .where(
-        and(eq(fileTags.userId, userId), inArray(fileTags.name, searchParams.tags), isNotNull(fileTags.fileId))
+    conditions.push(
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(fileTags)
+          .where(
+            and(
+              eq(fileTags.fileId, files.id),
+              eq(fileTags.userId, userId),
+              inArray(fileTags.name, searchParams.tags)
+            )
+          )
       )
-      .all();
-
-    const taggedIds = fileIdsWithTag.map((t) => t.fileId).filter((id): id is string => id !== null);
-    if (taggedIds.length === 0) {
-      return c.json({
-        success: true,
-        data: {
-          items: [],
-          total: 0,
-          page: searchParams.page || 1,
-          limit: searchParams.limit || 50,
-          totalPages: 0,
-          aggregations: { types: {}, mimeTypes: {}, sizeRange: { min: 0, max: 0 } },
-        },
-      });
-    }
-    conditions.push(inArray(files.id, taggedIds));
+    );
   }
 
   const sortBy = searchParams.sortBy || 'createdAt';

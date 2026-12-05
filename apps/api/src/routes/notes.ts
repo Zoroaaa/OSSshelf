@@ -48,8 +48,10 @@ app.use('/*', requireApiKeyScope('files:read', 'files:write'));
 app.get('/:fileId', async (c) => {
   const userId = c.get('userId')!;
   const fileId = c.req.param('fileId');
-  const page = parseInt(c.req.query('page') || '1', 10);
-  const limit = parseInt(c.req.query('limit') || '20', 10);
+  const rawPage = parseInt(c.req.query('page') || '1', 10);
+  const rawLimit = parseInt(c.req.query('limit') || '20', 10);
+  const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 20;
 
   const result = await serviceGetFileNotes(c.env, userId, fileId, limit);
   if (!result.success) throwAppError('FILE_ACCESS_DENIED', result.error);

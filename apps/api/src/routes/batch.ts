@@ -18,7 +18,7 @@ import { throwAppError } from '../middleware/error';
 import type { Env, Variables } from '../types/env';
 import { z } from 'zod';
 import { deleteObjectSafely } from '../lib/storageGC';
-import { normalizeParentId, pathPrefix } from '../lib/pathUtils';
+import { normalizeParentId, pathPrefixCondition } from '../lib/pathUtils';
 import { createAuditLog, getClientIp, getUserAgent } from '../lib/audit';
 import { releaseFileRef } from '../lib/dedup';
 import { createZipStream, assertZipLimits } from '../lib/zipStream';
@@ -224,28 +224,37 @@ app.post('/permanent-delete', async (c) => {
       }
 
       const idsToDelete: string[] = [];
+      const objectsToDelete: Array<{
+        userId: string;
+        bucketId: string | null;
+        parentId: string | null;
+        r2Key: string;
+      }> = [];
 
       if (file.isFolder) {
-        const subtreePrefix = pathPrefix(file.path);
         const namespaceCondition = file.teamId ? eq(files.teamId, file.teamId) : isNull(files.teamId);
-        const allFiles = await db
+        const childFiles = await db
           .select()
           .from(files)
-          .where(and(eq(files.userId, userId), namespaceCondition, isNotNull(files.deletedAt)))
+          .where(
+            and(
+              eq(files.userId, userId),
+              namespaceCondition,
+              isNotNull(files.deletedAt),
+              pathPrefixCondition(files.path, file.path)
+            )
+          )
           .all();
-
-        const childFiles = allFiles.filter((f) => f.path && f.path.startsWith(subtreePrefix));
 
         for (const child of childFiles) {
           if (!child.isFolder) {
             const { shouldDeleteStorage } = await releaseFileRef(db, child.id);
             if (shouldDeleteStorage) {
-              await deleteObjectSafely(c.env, db, {
+              objectsToDelete.push({
                 userId,
                 bucketId: child.bucketId,
                 parentId: child.parentId,
                 r2Key: child.r2Key,
-                reason: 'batch-permanent-delete',
               });
             }
             totalFreed += child.size;
@@ -255,20 +264,31 @@ app.post('/permanent-delete', async (c) => {
       } else {
         const { shouldDeleteStorage } = await releaseFileRef(db, fileId);
         if (shouldDeleteStorage) {
-          await deleteObjectSafely(c.env, db, {
+          objectsToDelete.push({
             userId,
             bucketId: file.bucketId,
             parentId: file.parentId,
             r2Key: file.r2Key,
-            reason: 'batch-permanent-delete',
           });
         }
         totalFreed += file.size;
       }
 
       idsToDelete.push(fileId);
-      // 单次 SQL 删除整批记录，避免逐条删除留下半删除状态
-      await db.delete(files).where(and(eq(files.userId, userId), inArray(files.id, idsToDelete)));
+      // 先分批删库（每批 <= 90 避开 D1 100 参数上限），再删物理对象；
+      // 即使对象删除失败也由 storage_deletion_queue 补偿，避免出现「文件已删但库里仍在」的僵尸记录
+      const D1_BATCH_SIZE = 90;
+      for (let i = 0; i < idsToDelete.length; i += D1_BATCH_SIZE) {
+        const chunk = idsToDelete.slice(i, i + D1_BATCH_SIZE);
+        await db.delete(files).where(and(eq(files.userId, userId), inArray(files.id, chunk)));
+      }
+
+      for (const obj of objectsToDelete) {
+        await deleteObjectSafely(c.env, db, {
+          ...obj,
+          reason: 'batch-permanent-delete',
+        });
+      }
       batchResult.success++;
     } catch (error) {
       batchResult.failed++;

@@ -182,8 +182,7 @@ export const EDITABLE_EXTENSIONS = [
 ];
 
 export function isEditableFile(mimeType: string | null, fileName: string): boolean {
-  if (!mimeType) return false;
-  if (EDITABLE_MIME_TYPES.some((t) => mimeType.startsWith(t) || mimeType === t)) return true;
+  if (mimeType && EDITABLE_MIME_TYPES.some((t) => mimeType.startsWith(t) || mimeType === t)) return true;
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
   return EDITABLE_EXTENSIONS.includes(ext);
 }

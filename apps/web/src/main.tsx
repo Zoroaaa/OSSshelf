@@ -4,8 +4,6 @@ import { BrowserRouter } from 'react-router-dom';
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import './index.css';
-// 代码高亮主题：rehype-highlight 输出 hljs class，需配套样式才会生效
-import 'highlight.js/styles/github-dark.css';
 import { toast } from './components/ui/useToast';
 import { flushOfflineUploads } from './services/offlineUploadQueue';
 

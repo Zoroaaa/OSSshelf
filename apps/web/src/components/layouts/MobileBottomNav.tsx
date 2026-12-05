@@ -41,7 +41,7 @@ import {
 import { cn } from '@/utils';
 import { useFileStore } from '@/stores/files';
 import { useQuery } from '@tanstack/react-query';
-import { filesApi } from '@/services/api';
+import { authApi } from '@/services/api';
 import { useState, useEffect } from 'react';
 import { StorageBar } from '@/components/files/StorageBar';
 
@@ -90,12 +90,12 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
   const { user, logout } = useAuthStore();
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
 
-  const { data: trashItems = [] } = useQuery({
-    queryKey: ['trash'],
-    queryFn: () => filesApi.listTrash().then((r) => r.data.data ?? []),
+  const { data: stats } = useQuery({
+    queryKey: ['stats'],
+    queryFn: () => authApi.stats().then((r) => r.data.data),
     staleTime: 30000,
   });
-  const trashCount = (trashItems as any[]).length;
+  const trashCount = stats?.trashCount ?? 0;
 
   const isActive = (item: (typeof NAV_ITEMS)[0]) =>
     item.exact ? location.pathname === item.path : location.pathname.startsWith(item.path);
@@ -137,7 +137,7 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
                 to={item.path}
                 onClick={(e) => onNavigate?.(e, item.path)}
                 className={cn(
-                  'flex flex-col items-center justify-center flex-1 h-full relative touch-target-sm',
+                  'flex flex-col items-center justify-center flex-1 h-full relative touch-target',
                   active ? 'text-primary' : 'text-muted-foreground'
                 )}
               >
@@ -156,7 +156,7 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
 
           <button
             onClick={() => setShowDrawer(true)}
-            className="flex flex-col items-center justify-center flex-1 h-full text-muted-foreground touch-target-sm"
+            className="flex flex-col items-center justify-center flex-1 h-full text-muted-foreground touch-target"
           >
             <Menu className="h-5 w-5" />
             <span className="text-[10px] mt-0.5">更多</span>
@@ -168,11 +168,11 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
         <div className="fixed inset-0 z-overlay lg:hidden">
           <div className="mobile-drawer-overlay animate-fade-in" onClick={() => setShowDrawer(false)} />
           <div className="mobile-drawer animate-slide-in-right flex flex-col">
-            <div className="flex items-center justify-between p-4 border-b">
+            <div className="flex items-center justify-between p-4 border-b safe-top safe-right">
               <h3 className="font-semibold">菜单</h3>
               <button
                 onClick={() => setShowDrawer(false)}
-                className="p-2 rounded-full hover:bg-accent touch-target-sm flex items-center justify-center"
+                className="p-2 rounded-full hover:bg-accent touch-target flex items-center justify-center"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -296,7 +296,7 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
                   setShowDrawer(false);
                   logout();
                 }}
-                className="w-full py-3 text-center text-sm text-red-500 bg-red-500/10 rounded-xl flex items-center justify-center gap-2 active:bg-red-500/20 transition-colors"
+                className="w-full py-3 text-center text-sm text-destructive bg-destructive/10 rounded-xl flex items-center justify-center gap-2 active:bg-destructive/20 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 退出登录

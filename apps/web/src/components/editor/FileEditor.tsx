@@ -249,11 +249,11 @@ const FileEditor: React.FC<FileEditorProps> = ({ fileId, fileName, mimeType, onC
 
   return (
     <div className="fixed inset-0 bg-black/50 z-overlay flex flex-col">
-      <div className="bg-card flex-1 flex flex-col max-w-6xl mx-auto w-full my-4 rounded-lg shadow-overlay overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-muted">
-          <div className="flex items-center gap-3">
-            <h3 className="font-medium">{fileName}</h3>
-            {hasChanges && <span className="text-xs text-orange-500">未保存</span>}
+      <div className="bg-card flex-1 flex flex-col max-w-6xl mx-auto w-full lg:my-4 lg:rounded-lg shadow-overlay overflow-hidden safe-top safe-bottom">
+        <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-muted">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <h3 className="font-medium truncate">{fileName}</h3>
+            {hasChanges && <span className="text-xs text-orange-500 flex-shrink-0">未保存</span>}
           </div>
           <div className="flex items-center gap-2">
             <Button

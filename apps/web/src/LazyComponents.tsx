@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { LoadingSpinner } from './components/ui/AsyncState';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 
 export const LazyLogin = lazy(() => import('./pages/Login'));
 export const LazyRegister = lazy(() => import('./pages/Register'));
@@ -32,5 +33,9 @@ interface LazyWrapperProps {
 }
 
 export function LazyWrapper({ children }: LazyWrapperProps) {
-  return <Suspense fallback={<LoadingSpinner />}>{children}</Suspense>;
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<LoadingSpinner />}>{children}</Suspense>
+    </ErrorBoundary>
+  );
 }

@@ -207,8 +207,8 @@ app.post('/register', async (c) => {
   const db = getDb(c.env.DB);
 
   const regConfig = await getRegConfig(c.env.KV);
-  const allUsers = await db.select({ id: users.id }).from(users).all();
-  const isFirstUser = allUsers.length === 0;
+  const firstUser = await db.select({ id: users.id }).from(users).limit(1).get();
+  const isFirstUser = !firstUser;
 
   if (!isFirstUser) {
     if (!regConfig.open) {

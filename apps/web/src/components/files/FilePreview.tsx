@@ -24,6 +24,7 @@
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useResponsive';
+import { useDialogRegistration } from '@/lib/dialogStack';
 import {
   X,
   Download,
@@ -38,6 +39,8 @@ import {
   Edit3,
   History,
   Sparkles,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/useToast';
@@ -82,15 +85,27 @@ interface PreviewInfo {
 
 interface FilePreviewProps {
   file: FileItem;
+  files?: FileItem[];
   token: string;
   onClose: () => void;
+  onSelectFile?: (file: FileItem) => void;
   onDownload: (file: FileItem) => void;
   onShare: (fileId: string) => void;
   onEdit?: (file: FileItem) => void;
   onVersionHistory?: (file: FileItem) => void;
 }
 
-export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit, onVersionHistory }: FilePreviewProps) {
+export function FilePreview({
+  file,
+  files: fileList,
+  token,
+  onClose,
+  onSelectFile,
+  onDownload,
+  onShare,
+  onEdit,
+  onVersionHistory,
+}: FilePreviewProps) {
   const { toast } = useToast();
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -362,12 +377,38 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
     showEditorRef.current = showEditor;
   }, [showEditor]);
 
+  const previewableList = useMemo(
+    () => (fileList ?? []).filter((f) => !f.isFolder && isPreviewable(f.mimeType)),
+    [fileList]
+  );
+  const currentIndex = useMemo(
+    () => previewableList.findIndex((f) => f.id === file.id),
+    [previewableList, file.id]
+  );
+  const prevFile = currentIndex > 0 ? previewableList[currentIndex - 1] : null;
+  const nextFile =
+    currentIndex >= 0 && currentIndex < previewableList.length - 1 ? previewableList[currentIndex + 1] : null;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // 子弹层打开时，Esc 交给子弹层处理，不关闭预览
-      if (showEditorRef.current) return;
-      onClose();
+      if (e.key === 'Escape') {
+        // 子弹层打开时，Esc 交给子弹层处理，不关闭预览
+        if (showEditorRef.current) return;
+        onClose();
+        return;
+      }
+
+      if (!onSelectFile || showEditorRef.current || showSmartRename) return;
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+
+      if (e.key === 'ArrowLeft' && prevFile) {
+        e.preventDefault();
+        onSelectFile(prevFile);
+      } else if (e.key === 'ArrowRight' && nextFile) {
+        e.preventDefault();
+        onSelectFile(nextFile);
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
 
@@ -379,7 +420,10 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
       window.removeEventListener('keydown', handleKeyDown);
       document.body.classList.remove('preview-fullscreen');
     };
-  }, [onClose, isMobile, file]);
+  }, [onClose, isMobile, file, onSelectFile, prevFile, nextFile, showSmartRename]);
+
+  // 接入全局弹窗栈：平板端非全屏预览时同样自动隐藏 AIChatWidget 等浮层并锁定底层滚动
+  useDialogRegistration(Boolean(file), `file-preview:${file?.id ?? 'none'}`);
 
   const sizeConfig = WINDOW_SIZE_CONFIG[windowSize];
   const showZoomControls = isText || isMarkdown || isExcel || isWord || isCsv || isFont || isEpub || isPpt;
@@ -429,6 +473,33 @@ export function FilePreview({ file, token, onClose, onDownload, onShare, onEdit,
               {previewInfo?.language && <span className="ml-2 opacity-60">({previewInfo.language})</span>}
             </p>
           </div>
+          {onSelectFile && previewableList.length > 1 && currentIndex >= 0 && (
+            <div className="flex items-center gap-0.5 flex-shrink-0 bg-muted/50 rounded-md px-1 py-0.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                title="上一个 (←)"
+                disabled={!prevFile}
+                onClick={() => prevFile && onSelectFile(prevFile)}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-xs text-muted-foreground tabular-nums px-1">
+                {currentIndex + 1}/{previewableList.length}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                title="下一个 (→)"
+                disabled={!nextFile}
+                onClick={() => nextFile && onSelectFile(nextFile)}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
           <div className="hidden lg:flex items-center gap-1 flex-shrink-0">
             {showZoomControls && (
               <div className="flex items-center gap-0.5 mr-2 px-2 py-1 bg-muted/50 rounded-md">

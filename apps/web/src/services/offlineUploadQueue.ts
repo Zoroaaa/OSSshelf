@@ -116,8 +116,8 @@ export async function flushOfflineUploads(): Promise<{ uploaded: number; remaini
       uploaded += 1;
     } catch (error) {
       if (isNetworkError(error)) break;
-      // 非网络错误：保留队列，等用户处理（配额/权限等不会自愈）
-      break;
+      // 非网络错误（如配额/权限失效）：跳过当前项继续重放后续文件，避免卡死整条队列
+      continue;
     }
   }
 

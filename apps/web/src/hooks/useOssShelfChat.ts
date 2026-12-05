@@ -282,13 +282,31 @@ export function useOssShelfChat({
     queryClient,
   ]);
 
-  // 票据临近过期时主动换票并重连：重连绝不携带即将过期/已过期的旧票据
+  // 票据临近过期时主动换票并重连：重连绝不携带即将过期/已过期的旧票据；
+  // 若当前正在流式输出/恢复中，先挂起换票标记，待流结束后立即重连，避免长回复被腰斩
+  const pendingTicketRefreshRef = useRef(false);
+  const isStreamingOrRecoveringRef = useRef(false);
+  isStreamingOrRecoveringRef.current = chat.isStreaming || chat.isRecovering;
+
   useEffect(() => {
     if (!agentName || !ticketExpiresAt) return;
     const delay = Math.max(30_000, ticketExpiresAt - Date.now() - TICKET_REFRESH_MARGIN_MS);
-    const timer = window.setTimeout(() => retryConnection(), delay);
+    const timer = window.setTimeout(() => {
+      if (isStreamingOrRecoveringRef.current) {
+        pendingTicketRefreshRef.current = true;
+      } else {
+        retryConnection();
+      }
+    }, delay);
     return () => window.clearTimeout(timer);
   }, [agentName, ticketExpiresAt, retryConnection]);
+
+  useEffect(() => {
+    if (!chat.isStreaming && !chat.isRecovering && pendingTicketRefreshRef.current) {
+      pendingTicketRefreshRef.current = false;
+      retryConnection();
+    }
+  }, [chat.isStreaming, chat.isRecovering, retryConnection]);
 
   // 连接超时自愈：票据有效但在 identity_wait_ms 内未完成身份识别，
   // 自动重新换票一次（每张票据一次机会）；阈值来自配置，前后端同源。

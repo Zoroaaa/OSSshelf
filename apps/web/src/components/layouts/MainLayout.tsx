@@ -22,7 +22,7 @@ import { NotificationBell } from '@/components/notifications';
 import { EmailVerificationBanner } from '@/components/auth/EmailVerificationBanner';
 import { AIChatWidget } from '@/components/ai';
 import { useQuery } from '@tanstack/react-query';
-import { filesApi } from '@/services/api';
+import { authApi } from '@/services/api';
 import {
   LayoutDashboard,
   FolderOpen,
@@ -55,28 +55,65 @@ import { useState, useEffect } from 'react';
 import { cn } from '@/utils';
 import { KeyboardShortcutsDialog } from '@/components/ui/KeyboardShortcutsDialog';
 
-const baseNavItems = [
-  { path: '/', label: '概览', icon: LayoutDashboard, exact: true },
-  { path: '/files', label: '文件', icon: FolderOpen, exact: false },
-  { path: '/photos', label: '相册', icon: Images, exact: false },
-  { path: '/videos', label: '视频', icon: Video, exact: false },
-  { path: '/audio', label: '音频', icon: Music, exact: false },
-  { path: '/documents', label: '文档', icon: FileText, exact: false },
-  { path: '/starred', label: '收藏', icon: Star, exact: false },
-  { path: '/tags', label: '标签', icon: Tag, exact: false },
-  { path: '/shares', label: '分享', icon: Share2, exact: false },
-  { path: '/tasks', label: '上传任务', icon: Upload, exact: false },
-  { path: '/downloads', label: '离线下载', icon: Download, exact: false },
-  { path: '/analytics', label: '存储分析', icon: BarChart3, exact: false },
-  { path: '/trash', label: '回收站', icon: Trash2, exact: false },
-  { path: '/buckets', label: '存储桶', icon: Database, exact: false },
-  { path: '/permissions', label: '权限管理', icon: ShieldCheck, exact: false },
-  { path: '/teams', label: '团队', icon: Users, exact: false },
-  { path: '/ai-settings', label: 'AI 配置', icon: Cpu, exact: false },
-  { path: '/settings', label: '设置', icon: Settings, exact: false },
+interface NavItem {
+  path: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  exact: boolean;
+}
+
+interface NavGroup {
+  id: string;
+  label: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    id: 'workspace',
+    label: '文件与媒体',
+    items: [
+      { path: '/', label: '概览', icon: LayoutDashboard, exact: true },
+      { path: '/files', label: '文件', icon: FolderOpen, exact: false },
+      { path: '/photos', label: '相册', icon: Images, exact: false },
+      { path: '/videos', label: '视频', icon: Video, exact: false },
+      { path: '/audio', label: '音频', icon: Music, exact: false },
+      { path: '/documents', label: '文档', icon: FileText, exact: false },
+      { path: '/starred', label: '收藏', icon: Star, exact: false },
+      { path: '/tags', label: '标签', icon: Tag, exact: false },
+    ],
+  },
+  {
+    id: 'collab',
+    label: '协作与分享',
+    items: [
+      { path: '/shares', label: '分享', icon: Share2, exact: false },
+      { path: '/teams', label: '团队', icon: Users, exact: false },
+      { path: '/permissions', label: '权限管理', icon: ShieldCheck, exact: false },
+    ],
+  },
+  {
+    id: 'tasks',
+    label: '任务与存储',
+    items: [
+      { path: '/tasks', label: '上传任务', icon: Upload, exact: false },
+      { path: '/downloads', label: '离线下载', icon: Download, exact: false },
+      { path: '/analytics', label: '存储分析', icon: BarChart3, exact: false },
+      { path: '/trash', label: '回收站', icon: Trash2, exact: false },
+      { path: '/buckets', label: '存储桶', icon: Database, exact: false },
+    ],
+  },
+  {
+    id: 'system',
+    label: '系统',
+    items: [
+      { path: '/ai-settings', label: 'AI 配置', icon: Cpu, exact: false },
+      { path: '/settings', label: '设置', icon: Settings, exact: false },
+    ],
+  },
 ];
 
-const adminNavItem = { path: '/admin', label: '管理', icon: Shield, exact: false };
+const adminNavItem: NavItem = { path: '/admin', label: '管理', icon: Shield, exact: false };
 
 export default function MainLayout() {
   const location = useLocation();
@@ -87,7 +124,10 @@ export default function MainLayout() {
   const [isHovering, setIsHovering] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const navItems = user?.role === 'admin' ? [...baseNavItems, adminNavItem] : baseNavItems;
+  const navGroups = NAV_GROUPS.map((group) =>
+    group.id === 'system' && user?.role === 'admin' ? { ...group, items: [...group.items, adminNavItem] } : group
+  );
+  const allNavItems = navGroups.flatMap((g) => g.items);
 
   // 移动端快捷操作需保留当前所在目录，避免在子目录里点上传/新建时跳回根目录
   const currentFolderId = /^\/files\/([^/?#]+)/.exec(location.pathname)?.[1] ?? null;
@@ -115,17 +155,18 @@ export default function MainLayout() {
 
   const ThemeIcon = getThemeIcon();
 
-  const { data: trashItems = [] } = useQuery({
-    queryKey: ['trash'],
-    queryFn: () => filesApi.listTrash().then((r) => r.data.data ?? []),
+  const { data: stats } = useQuery({
+    queryKey: ['stats'],
+    queryFn: () => authApi.stats().then((r) => r.data.data),
     staleTime: 30000,
   });
-  const trashCount = (trashItems as any[]).length;
+  const trashCount = stats?.trashCount ?? 0;
 
   const { canGoBack, goBack, goForward } = useFileStore();
 
-  const isActive = (item: (typeof navItems)[0]) =>
+  const isActive = (item: NavItem) =>
     item.exact ? location.pathname === item.path : location.pathname.startsWith(item.path);
+  const currentNavLabel = allNavItems.find((item) => !item.exact && location.pathname.startsWith(item.path))?.label;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -155,16 +196,52 @@ export default function MainLayout() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [goBack, goForward, navigate]);
 
+  // 移动端输入框聚焦时标记 body.mobile-keyboard-open，自动隐藏双层固定底栏
+  useEffect(() => {
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+    const isTextInput = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.tagName === 'TEXTAREA') return true;
+      if (el.tagName !== 'INPUT') return false;
+      const type = (el as HTMLInputElement).type;
+      return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file'].includes(type);
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (isTextInput(e.target)) {
+        document.body.classList.add('mobile-keyboard-open');
+      }
+    };
+    const onFocusOut = () => {
+      blurTimer = setTimeout(() => {
+        if (!isTextInput(document.activeElement)) {
+          document.body.classList.remove('mobile-keyboard-open');
+        }
+      }, 100);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+      document.body.classList.remove('mobile-keyboard-open');
+    };
+  }, []);
+
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-[100dvh] bg-background">
       {/* 移动端顶部栏 - 精简版 */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 z-overlay bg-background/95 backdrop-blur border-b px-3 py-2.5 flex items-center justify-between safe-top">
-        <div className="flex items-center gap-2">
+      <div className="lg:hidden fixed top-0 left-0 right-0 z-overlay bg-background/95 backdrop-blur border-b px-3 py-2.5 flex items-center justify-between safe-top safe-x">
+        <div className="flex items-center gap-2 min-w-0">
           {location.pathname.startsWith('/files') && canGoBack() && (
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 -ml-1"
+              className="h-8 w-8 -ml-1 flex-shrink-0"
               onClick={() => {
                 const targetFolderId = goBack();
                 if (targetFolderId !== null) {
@@ -175,10 +252,12 @@ export default function MainLayout() {
               <ChevronLeft className="h-5 w-5" />
             </Button>
           )}
-          <div className="w-6 h-6 rounded bg-primary flex items-center justify-center">
+          <div className="w-6 h-6 rounded bg-primary flex items-center justify-center flex-shrink-0">
             <HardDrive className="h-3.5 w-3.5 text-primary-foreground" />
           </div>
-          <span className="font-bold text-sm">OSSshelf</span>
+          <span className="font-bold text-sm truncate">
+            {currentNavLabel && location.pathname !== '/' ? `${currentNavLabel} · OSSshelf` : 'OSSshelf'}
+          </span>
         </div>
 
         <div className="flex items-center gap-1">
@@ -199,7 +278,7 @@ export default function MainLayout() {
       {/* 桌面端侧边栏 */}
       <aside
         className={cn(
-          'hidden lg:flex fixed inset-y-0 left-0 z-40 bg-card border-r flex-col transition-[width] duration-200 ease-in-out',
+          'hidden lg:flex fixed inset-y-0 left-0 z-sticky bg-card border-r flex-col transition-[width] duration-200 ease-in-out',
           isCollapsed ? 'w-16' : 'w-64',
           // B-09 修复：折叠态 hover 展开为浮层，加阴影明确层级，避免误认为内容区可点击
           isHovering && isCollapsed && 'w-64 shadow-2xl'
@@ -224,43 +303,58 @@ export default function MainLayout() {
           )}
         </div>
 
-        <nav className={cn('flex-1 p-3 space-y-0.5 overflow-y-auto', isCollapsed && !isHovering && 'px-2')}>
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = isActive(item);
-            const badge = item.path === '/trash' && trashCount > 0 ? trashCount : null;
+        <nav className={cn('flex-1 p-3 space-y-3 overflow-y-auto', isCollapsed && !isHovering && 'px-2 space-y-2')}>
+          {navGroups.map((group, groupIdx) => {
             const showLabel = !isCollapsed || isHovering;
-
             return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={cn(
-                  'flex items-center gap-3 rounded-lg transition-colors text-sm',
-                  showLabel ? 'px-3 py-2.5' : 'px-2 py-2.5 justify-center',
-                  active
-                    ? 'bg-primary text-primary-foreground font-medium'
-                    : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+              <div key={group.id} className="space-y-0.5">
+                {showLabel ? (
+                  <p className="px-3 pb-1 text-[11px] font-medium text-muted-foreground/80 tracking-wide">
+                    {group.label}
+                  </p>
+                ) : (
+                  groupIdx > 0 && <div className="mx-2 my-1.5 border-t border-border/60" />
                 )}
-                title={!showLabel ? item.label : undefined}
-              >
-                <Icon className="h-4 w-4 flex-shrink-0" />
-                {showLabel && (
-                  <>
-                    <span className="flex-1">{item.label}</span>
-                    {badge && (
-                      <span
-                        className={cn(
-                          'text-xs px-1.5 py-0.5 rounded-full font-medium min-w-[20px] text-center',
-                          active ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
-                        )}
-                      >
-                        {badge > 99 ? '99+' : badge}
-                      </span>
-                    )}
-                  </>
-                )}
-              </Link>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = isActive(item);
+                  const badge = item.path === '/trash' && trashCount > 0 ? trashCount : null;
+
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      className={cn(
+                        'flex items-center gap-3 rounded-lg transition-colors text-sm',
+                        showLabel ? 'px-3 py-2' : 'px-2 py-2 justify-center',
+                        active
+                          ? 'bg-primary text-primary-foreground font-medium'
+                          : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                      )}
+                      title={!showLabel ? item.label : undefined}
+                    >
+                      <Icon className="h-4 w-4 flex-shrink-0" />
+                      {showLabel && (
+                        <>
+                          <span className="flex-1">{item.label}</span>
+                          {badge && (
+                            <span
+                              className={cn(
+                                'text-xs px-1.5 py-0.5 rounded-full font-medium min-w-[20px] text-center',
+                                active
+                                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                                  : 'bg-muted text-muted-foreground'
+                              )}
+                            >
+                              {badge > 99 ? '99+' : badge}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>

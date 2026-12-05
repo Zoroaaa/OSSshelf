@@ -9,12 +9,13 @@
  * - 支持用户和组的权限继承
  */
 
-import { eq, and, sql, inArray, isNull } from 'drizzle-orm';
-import { files, filePermissions, groupMembers, teams, teamMembers } from '../db';
+import { eq, and, or, sql, inArray } from 'drizzle-orm';
+import { files, filePermissions, groupMembers, teams, teamMembers, getDb } from '../db';
 import type { DrizzleDb } from '../db';
 import type { Env } from '../types/env';
 import { logger } from '@osshelf/shared';
 import { capPermissionByTeamRole, teamRoleToPermission } from './teamPolicy';
+import { pathPrefixCondition } from './pathUtils';
 
 export type PermissionLevel = 'read' | 'write' | 'admin';
 
@@ -199,13 +200,53 @@ export async function checkPermissionWithCache(
   return result;
 }
 
-export async function invalidatePermissionCache(env: Env, fileId: string): Promise<void> {
-  try {
-    const list = await env.KV.list({ prefix: `perm:${fileId}:` });
+async function deletePermissionKeysForFile(env: Env, fileId: string): Promise<void> {
+  let cursor: string | undefined;
+  let listComplete = false;
+
+  do {
+    const list = await env.KV.list({ prefix: `perm:${fileId}:`, limit: 1000, cursor });
     const keys = list.keys.map((k) => k.name);
 
     if (keys.length > 0) {
       await Promise.all(keys.map((key) => env.KV.delete(key)));
+    }
+
+    listComplete = list.list_complete ?? true;
+    cursor = !listComplete && 'cursor' in list ? (list as { cursor?: string }).cursor : undefined;
+    if (!listComplete && !cursor) break;
+  } while (!listComplete);
+}
+
+export async function invalidatePermissionCache(env: Env, fileId: string): Promise<void> {
+  try {
+    await deletePermissionKeysForFile(env, fileId);
+
+    // 若目标为文件夹，级联清理子孙节点的权限缓存，防止继承权限变更后子文件仍命中旧缓存
+    if (env.DB) {
+      const db = getDb(env.DB);
+      const target = await db
+        .select({ isFolder: files.isFolder, path: files.path, teamId: files.teamId })
+        .from(files)
+        .where(eq(files.id, fileId))
+        .get();
+
+      if (target?.isFolder && target.path) {
+        const descendants = await db
+          .select({ id: files.id })
+          .from(files)
+          .where(
+            and(
+              target.teamId ? eq(files.teamId, target.teamId) : sql`${files.teamId} IS NULL`,
+              pathPrefixCondition(files.path, target.path)
+            )
+          )
+          .all();
+
+        for (let i = 0; i < descendants.length; i += 20) {
+          await Promise.all(descendants.slice(i, i + 20).map((d) => deletePermissionKeysForFile(env, d.id)));
+        }
+      }
     }
   } catch (error) {
     logger.error('PERMISSION', '权限缓存失效失败', { fileId }, error);
@@ -217,11 +258,11 @@ export async function invalidatePermissionCacheForUser(env: Env, userId: string)
     const userKeySegment = `:${userId}:`;
     let totalDeleted = 0;
     let listComplete = false;
+    let cursor: string | undefined;
 
-    // Cloudflare KV list 分页：当 list_complete=false 时继续获取下一页
-    // 注意：旧版类型定义可能不包含 cursor，使用 list_complete 判断
+    // Cloudflare KV list 分页：当 list_complete=false 时必须传入 cursor 才能翻页
     do {
-      const result = await env.KV.list({ prefix: `perm:`, limit: 1000 });
+      const result = await env.KV.list({ prefix: `perm:`, limit: 1000, cursor });
       // 匹配 perm:{fileId}:{userId}:{level} 格式
       const keys = result.keys.filter((k) => k.name.includes(userKeySegment)).map((k) => k.name);
 
@@ -231,9 +272,8 @@ export async function invalidatePermissionCacheForUser(env: Env, userId: string)
       }
 
       listComplete = result.list_complete ?? true;
-
-      // 如果类型系统支持 cursor（新版 @cloudflare/workers-types），使用它
-      // 否则依赖 list_complete 标志（KV 内部自动翻页）
+      cursor = !listComplete && 'cursor' in result ? (result as { cursor?: string }).cursor : undefined;
+      if (!listComplete && !cursor) break;
     } while (!listComplete);
 
     if (totalDeleted > 0) {
@@ -370,138 +410,91 @@ async function findTeamPermission(
   return teamPermission ?? null;
 }
 
+const SUBJECT_PRIORITY: Record<string, number> = {
+  user: 0,
+  group: 1,
+  team: 2,
+};
+
+const LEVEL_WEIGHT: Record<string, number> = {
+  admin: 3,
+  write: 2,
+  read: 1,
+};
+
 async function findInheritedPermission(
   db: DrizzleDb,
-  env: Env,
+  _env: Env,
   fileId: string,
   userId: string,
   userGroupIds: string[],
   teamRoles: Map<string, string> = new Map()
 ): Promise<typeof filePermissions.$inferSelect | null> {
-  const ancestors = await getAncestorFiles(db, fileId);
-
+  const ancestors = await getAncestorChain(db, fileId);
   if (ancestors.length === 0) {
     return null;
   }
 
+  const depthMap = new Map(ancestors.map((a) => [a.id, a.depth]));
+  const ancestorIds = ancestors.map((a) => a.id);
   const now = new Date().toISOString();
 
-  for (const ancestor of ancestors) {
-    const userPermission = await db
-      .select()
-      .from(filePermissions)
-      .where(
-        and(
-          eq(filePermissions.fileId, ancestor.id),
-          eq(filePermissions.userId, userId),
-          eq(filePermissions.subjectType, 'user'),
-          eq(filePermissions.inheritToChildren, true),
-          sql`(${filePermissions.expiresAt} IS NULL OR ${filePermissions.expiresAt} > ${now})`
-        )
-      )
-      .get();
-
-    if (userPermission) {
-      return userPermission;
-    }
-  }
-
+  // 一次批量拉取所有祖先节点的继承权限，替代逐层 N+1 查询
+  const subjectClauses = [and(eq(filePermissions.subjectType, 'user'), eq(filePermissions.userId, userId))];
   if (userGroupIds.length > 0) {
-    for (const ancestor of ancestors) {
-      const groupPermission = await db
-        .select()
-        .from(filePermissions)
-        .where(
-          and(
-            eq(filePermissions.fileId, ancestor.id),
-            inArray(filePermissions.groupId, userGroupIds),
-            eq(filePermissions.subjectType, 'group'),
-            eq(filePermissions.inheritToChildren, true),
-            sql`(${filePermissions.expiresAt} IS NULL OR ${filePermissions.expiresAt} > ${now})`
-          )
-        )
-        .orderBy(
-          sql`
-          CASE ${filePermissions.permission}
-            WHEN 'admin' THEN 3
-            WHEN 'write' THEN 2
-            ELSE 1
-          END DESC
-        `
-        )
-        .get();
-
-      if (groupPermission) {
-        return groupPermission;
-      }
-    }
+    subjectClauses.push(and(eq(filePermissions.subjectType, 'group'), inArray(filePermissions.groupId, userGroupIds)));
+  }
+  const userTeamIds = Array.from(teamRoles.keys());
+  if (userTeamIds.length > 0) {
+    subjectClauses.push(and(eq(filePermissions.subjectType, 'team'), inArray(filePermissions.teamId!, userTeamIds)));
   }
 
-  // team 维度继承权限查找
-  if (teamRoles.size > 0) {
-    const userTeamIds = Array.from(teamRoles.keys());
-    for (const ancestor of ancestors) {
-      const teamInheritedPerm = await db
-        .select()
-        .from(filePermissions)
-        .where(
-          and(
-            eq(filePermissions.fileId, ancestor.id),
-            eq(filePermissions.subjectType, 'team'),
-            inArray(filePermissions.teamId!, userTeamIds),
-            eq(filePermissions.inheritToChildren, true),
-            sql`(${filePermissions.expiresAt} IS NULL OR ${filePermissions.expiresAt} > ${now})`
-          )
-        )
-        .orderBy(
-          sql`
-          CASE ${filePermissions.permission}
-            WHEN 'admin' THEN 3
-            WHEN 'write' THEN 2
-            ELSE 1
-          END DESC
-        `
-        )
-        .get();
+  const candidates = await db
+    .select()
+    .from(filePermissions)
+    .where(
+      and(
+        inArray(filePermissions.fileId, ancestorIds),
+        eq(filePermissions.inheritToChildren, true),
+        or(...subjectClauses),
+        sql`(${filePermissions.expiresAt} IS NULL OR ${filePermissions.expiresAt} > ${now})`
+      )
+    )
+    .all();
 
-      if (teamInheritedPerm) {
-        return teamInheritedPerm;
-      }
-    }
+  if (candidates.length === 0) {
+    return null;
   }
 
-  return null;
+  // 严格保持原有优先级：user > group > team；同维度按祖先由近到远；同层按 admin > write > read
+  candidates.sort((a, b) => {
+    const subjDiff = (SUBJECT_PRIORITY[a.subjectType] ?? 9) - (SUBJECT_PRIORITY[b.subjectType] ?? 9);
+    if (subjDiff !== 0) return subjDiff;
+    const depthDiff = (depthMap.get(a.fileId) ?? 999) - (depthMap.get(b.fileId) ?? 999);
+    if (depthDiff !== 0) return depthDiff;
+    return (LEVEL_WEIGHT[b.permission] ?? 0) - (LEVEL_WEIGHT[a.permission] ?? 0);
+  });
+
+  return candidates[0] ?? null;
 }
 
-async function getAncestorFiles(db: DrizzleDb, fileId: string): Promise<(typeof files.$inferSelect)[]> {
-  const file = await db.select().from(files).where(eq(files.id, fileId)).get();
+async function getAncestorChain(db: DrizzleDb, fileId: string): Promise<Array<{ id: string; depth: number }>> {
+  const rows = await db.all<{ id: string; depth: number }>(sql`
+    WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+      SELECT p.id, p.parent_id, 1
+      FROM files f
+      JOIN files p ON p.id = f.parent_id
+      WHERE f.id = ${fileId} AND p.deleted_at IS NULL
+      UNION ALL
+      SELECT p.id, p.parent_id, a.depth + 1
+      FROM ancestors a
+      JOIN files p ON p.id = a.parent_id
+      WHERE a.depth < 20 AND p.deleted_at IS NULL
+    )
+    SELECT id, depth FROM ancestors ORDER BY depth ASC
+  `);
 
-  if (!file || !file.parentId) {
-    return [];
-  }
-
-  const ancestors: (typeof files.$inferSelect)[] = [];
-  let currentParentId: string | null = file.parentId;
-  let depth = 0;
-  const maxDepth = 20;
-
-  while (currentParentId && depth < maxDepth) {
-    const parent = await db
-      .select()
-      .from(files)
-      .where(and(eq(files.id, currentParentId), isNull(files.deletedAt)))
-      .get();
-
-    if (!parent) {
-      break;
-    }
-
-    ancestors.push(parent);
-    currentParentId = parent.parentId;
-    depth++;
-  }
-
-  return ancestors;
+  return rows;
 }
 
 function checkPermissionLevel(actual: PermissionLevel, required: PermissionLevel): boolean {

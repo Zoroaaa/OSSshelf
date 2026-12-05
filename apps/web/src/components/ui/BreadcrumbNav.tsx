@@ -8,6 +8,7 @@
  * - 响应式布局
  */
 
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight, Home } from 'lucide-react';
 import { cn, decodeFileName } from '@/utils';
@@ -24,6 +25,15 @@ interface BreadcrumbNavProps {
 
 export function BreadcrumbNav({ items, className }: BreadcrumbNavProps) {
   const navigate = useNavigate();
+  const navRef = useRef<HTMLElement>(null);
+
+  // 深层目录切换后自动滚到最右端，确保当前目录始终可见
+  useEffect(() => {
+    const el = navRef.current;
+    if (el) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [items]);
 
   const handleClick = (item: BreadcrumbItem) => {
     if (item.id === null) {
@@ -36,6 +46,7 @@ export function BreadcrumbNav({ items, className }: BreadcrumbNavProps) {
   return (
     // C-11 修复：窄屏允许横向滚动，避免深层路径把布局撑破
     <nav
+      ref={navRef}
       aria-label="面包屑"
       className={cn('flex flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap text-sm', className)}
     >

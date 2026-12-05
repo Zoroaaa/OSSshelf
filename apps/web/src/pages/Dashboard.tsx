@@ -15,6 +15,7 @@ import { authApi } from '@/services/api';
 import { useAuthStore } from '@/stores/auth';
 import { FileIcon } from '@/components/files/FileIcon';
 import { StorageBar } from '@/components/files/StorageBar';
+import { ErrorState } from '@/components/ui/AsyncState';
 import { AiSuggestionPanel } from '@/components/ai/suggestions/AiSuggestionPanel';
 import { formatBytes, formatDate, decodeFileName } from '@/utils';
 import { PROVIDER_META } from '@/services/api';
@@ -65,7 +66,7 @@ export default function Dashboard() {
   const { user } = useAuthStore();
   const navigate = useNavigate();
 
-  const { data: statsRes, isLoading } = useQuery({
+  const { data: statsRes, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['stats'],
     queryFn: () => authApi.stats(),
     staleTime: 30000,
@@ -97,6 +98,12 @@ export default function Dashboard() {
             <div key={i} className="h-24 lg:h-28 rounded-xl border bg-card animate-pulse" />
           ))}
         </div>
+      ) : isError ? (
+        <ErrorState
+          title="存储概览加载失败"
+          message={error instanceof Error ? error.message : '请检查网络后重试'}
+          onRetry={() => void refetch()}
+        />
       ) : (
         <>
           {/* ── Stat cards - 移动端2x2布局， PC端4列 ── */}

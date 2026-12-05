@@ -453,9 +453,10 @@ async function multipartUpload(
 
     return result;
   } catch (err) {
-    // 失败或取消都要清掉服务端任务：否则任务列表会留下永远 pending 的僵尸项，
-    // 分片上传还会残留未合并的 multipart parts。
-    await abort();
+    // 仅在用户主动取消时销毁服务端分片任务；网络波动/超时保留任务状态以支持断点续传
+    if (signal?.aborted) {
+      await abort();
+    }
     throw err;
   }
 }
