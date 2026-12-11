@@ -7,7 +7,7 @@
 
 ## 1. 项目与命令
 
-OSSshelf v3.2.0：Cloudflare 上的多厂商 OSS 文件管理系统（文件 / 预览 / 分享 / WebDAV / 团队协作 / AI Agent）。
+OSSshelf v3.3.0：Cloudflare 上的多厂商 OSS 文件管理系统（文件 / 预览 / 分享 / WebDAV / 团队协作 / AI Agent）。
 React 19 + Vite 6 + Tailwind 3 + TanStack Query 5 + Zustand 4；Hono 4 on Workers；D1 + Drizzle；KV + Vectorize + Queues；Agents SDK（DO）。
 **一个 Worker 同时承载 API、WebDAV、Agent WebSocket 与前端静态资源**，没有独立前端站点。
 
@@ -46,6 +46,7 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 | `apps/web/src/{hooks,services,stores}` | 数据编排、API 封装、客户端状态               | 服务端数据进 TanStack Query，不进 store               |
 | `packages/shared`                      | 错误码、MIME、logger、共享类型               | 改这里等于改契约，前后端都要 typecheck                |
 | `mobile/`                              | Capacitor Android 壳（加载已部署站点）        | **独立用 npm**（自带 package-lock.json），不进 pnpm workspace；不要在根目录 pnpm install 它 |
+| `docs/`                                | 项目文档：事实文档 + `plans` / `audits` / `runbooks` | 入口是 `docs/README.md`；目录与命名约定见第 8 节 |
 
 ## 3. 硬约束
 
@@ -84,7 +85,7 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 ### 3.5 SQL 迁移是唯一事实源
 
 表结构看 `migrations/*.sql`，`schema.ts` 只做类型推导。禁止用 `drizzle-kit generate` 覆盖 migrations。
-编号只增不改，当前最大 128，下一个 129。远程迁移由 CI 执行，agent 只写文件与本地验证。
+编号只增不改，写新迁移前以 `apps/api/migrations` 实际最大编号为准（当前 133，下一个 134）。远程迁移由 CI 执行，agent 只写文件与本地验证。
 
 ### 3.6 shared 必须先构建
 
@@ -134,7 +135,7 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 
 ## 7. 数据库迁移
 
-1. 新建 `apps/api/migrations/<下一个编号>_<snake_case>.sql`（`010` / `020` / … / `110` 为模块块，块内递增；写文件前 `ls apps/api/migrations` 确认当前最大编号，当前下一个是 **129**）。
+1. 新建 `apps/api/migrations/<下一个编号>_<snake_case>.sql`（`010` / `020` / … / `110` 为模块块，块内递增；写文件前 `ls apps/api/migrations` 确认实际最大编号，当前最大 **133**，下一个是 **134**）。
 2. 同步修改 `src/db/schema.ts`。
 3. `pnpm db:migrate:local` 验证。
 4. 新表或新关系更新 `docs/architecture.md` 数据模型。
@@ -152,6 +153,18 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 - 禁止：复述代码、留着注释掉的旧代码、无归属的 `// TODO`（写成 `// TODO(模块): 原因 + 触发条件`）。
 - 注释与实现不一致时以代码为准，立刻改或删。
 
+**项目文档随项目实时更新**：任何改变表结构、对外契约、部署方式、AI 能力或协作约束的改动，必须在同一提交内更新对应文档，禁止「先合代码、文档以后补」，也不留「文档待补」的 TODO。文档过期即错误，发现后立刻改或删。
+
+文档统一放在固定位置；新增文件按定位归档，并在 `docs/README.md` 索引登记一行，否则按孤儿文档处理：
+
+| 位置 | 放什么 |
+| --- | --- |
+| 根 `README.md` / `AGENTS.md` / `CHANGELOG.md` | 对外介绍 / 协作规范 / 版本记录 |
+| `docs/*.md` | 当前有效的事实文档 |
+| `docs/runbooks/` | 运维处置手册，文件名用 kebab-case 主题名 |
+| `docs/plans/` | `YYYY-MM-DD-<主题>.md`，落地或废弃后只读 |
+| `docs/audits/` | `YYYY-MM-DD-<范围>-audit.md`，只读 |
+
 文档同步（同一次改动内完成）：
 
 | 改了什么                  | 同步到                                                                                           |
@@ -160,7 +173,9 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 | API 模块或对外契约        | `docs/api.md`；新增对外接口必须补 `routes/docs.ts` 的 `routeMetadata`，否则 `/api/docs` 里看不到 |
 | 部署 / 绑定 / 环境变量    | `docs/deployment.md` + `wrangler.toml`                                                           |
 | AI 能力 / 配额 / 模型接入 | `docs/AI_FEATURES.md`                                                                            |
+| 对外能力 / 命令 / 快速开始 | 根 `README.md`                                                                                   |
 | 发版                      | `CHANGELOG.md` + 根 / api / web 三处 `version`（平时不改）                                       |
+| 新增 / 删除文档           | `docs/README.md` 索引                                                                            |
 
 ## 9. 验证
 

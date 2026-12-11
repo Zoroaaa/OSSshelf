@@ -33,7 +33,7 @@ X-API-Key: osk_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ### 健康检查
 
 ```http
-GET /api/health
+GET /health
 ```
 
 ## API 分组概览

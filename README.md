@@ -24,7 +24,7 @@
 
 | 资源类型    | 链接                                             | 备注                     |
 | ----------- | ------------------------------------------------ | ------------------------ |
-| 📖 项目文档 | 👉 [完整介绍](https://zread.ai/Zoroaaa/OSSshelf) | 详细的项目说明和使用指南 |
+| 📖 项目文档 | 👉 [文档地图](docs/README.md)                    | 全部文档的入口与维护约定 |
 | 🤖 AI 文档  | 👉 [AI 功能说明](docs/AI_FEATURES.md)            | AI Agent 使用指南        |
 | 📝 更新日志 | 👉 [CHANGELOG](CHANGELOG.md)                     | 版本更新历史             |
 
@@ -47,191 +47,7 @@
 
 ## 📢 版本更新
 
-详细的版本更新日志请参阅 [CHANGELOG.md](CHANGELOG.md)。
-
-> 早期版本号跨度较大，已于 2026-11-04 统一重整为连续版本：v1.x 基础文件管理、v2.x 账号安全与 AI 能力、v3.x 团队协作与 Agent 运行时。
-
-### 最新版本 v3.3.0 - 安全协作与 AI 能力增强 🔐
-
-- **TOTP 双因素认证**：登录二次校验、恢复码、设置页自助开启/关闭（管理员强制开启未实现）
-- **文件评论**：文件详情与单文件分享页支持评论/回复/解决，匿名访客不可评论
-- **OCR 与音视频转写**：图片文字提取、音视频转写写入检索文本，文件详情手动触发
-- **离线上传队列**：断网自动入队，文件页可查看、单条/全部重试与删除
-- **存储桶批量巡检**：存储桶页一键巡检并记录健康状态
-- **配额预警**：达到 80% / 95% 时发送通知；回收站显示到期时间
-- **工程**：Playwright E2E、三包覆盖率配置、路由集成测试、lint 门禁改为只拦 error 与新文件问题
-
-> 完整清单请参阅 [CHANGELOG.md](CHANGELOG.md) 的 3.3.0 章节。
-
-### 历史版本 v3.2.0 - Cloudflare Agents SDK 运行时升级 🧠
-
-**核心更新**：
-
-- **Agent 运行时迁移**：AI 会话改由 Cloudflare Agents SDK 的 `AIChatAgent`（Durable Object）承载，支持断线续传、多端同步、审批后同轮继续；旧 AgentEngine、SSE 链路、熔断器已完全移除
-- **模型调用统一**：新增 `modelRuntime.ts`，Agent 与后台功能共用同一 AI SDK provider 解析与调用入口；接入 models.dev 运行时模型快照，视觉模型走原生 image/prompt
-- **真实用量与配额**：每次调用写入 `ai_usage_events`，新增日配额与分钟限流，会话头部支持模型切换
-- **检索与任务队列**：分块正文落 `file_chunks`，支持 FTS5 关键词召回与 rerank；队列改用 `max_concurrency`，索引任务支持逐文件幂等续跑
-- **会话链路修复**：写操作审批、草稿创建、`@` 文件引用、错误提示、消息时间、中断恢复、历史工具卡片、会话删除等 10 余项修复
-- **工程**：CI 改用 Node 22，移除自动 D1 迁移；客户端长请求超时提升至 150 秒
-
-> 完整清单请参阅 [CHANGELOG.md](CHANGELOG.md) 的 v3.2.0 章节。
-
-### 历史版本 v2.7.0 - AI Agent 全面增强：Planning 层、跨会话记忆、交互体验升级 🧠
-
-**核心更新**：
-
-#### 🧠 Agent 能力增强（4 项重大改进）
-
-- **📋 Planning 层——结构化任务规划**
-  - 新增 `ExecutionPlan` 接口：目标、步骤列表、依赖关系、状态追踪
-  - `planPhase()` 方法：复杂任务自动生成结构化执行计划
-  - SSE 新增 `plan` / `plan_step_update` 事件类型，前端实时渲染进度条
-  - 超出 `maxToolCalls` 时优先完成当前步骤再暂停
-  - 技术优势：复杂多步任务不再中途截断，执行过程可视化
-
-- **🧠 跨会话语义记忆系统**
-  - 双存储架构：D1（结构化查询）+ Vectorize（语义检索）
-  - 对话结束时自动提取 3-5 条结构化事实（操作/偏好/路径/文件引用）
-  - 每次对话开始时召回相关历史记忆注入上下文（top-3）
-  - 命名空间隔离：`memory:{userId}` 区别于文件索引
-  - 前端 AISettings 新增「记忆管理」Tab（浏览/筛选/删除）
-  - 技术优势：Agent 具备跨会话上下文记忆能力
-
-- **🔧 工具定义 Few-shot Examples**
-  - ToolDefinition schema 新增 `examples` 字段
-  - 为高频工具补充 2-3 个典型调用示例
-  - 弱模型工具选择准确率显著提升
-  - 工具总数扩展至 **100+**，覆盖 13+ 个功能模块
-
-- **📦 长任务队列打通——批量操作增强**
-  - 新增 `batch_move` / `batch_delete` 工具
-  - BATCH_THRESHOLD = 20：超过阈值自动入队，返回 taskId 追踪进度
-  - 队列失败时自动降级为同步执行
-  - 支持 `agent_batch` 任务类型在 Task Center 展示
-
-#### 💬 交互体验提升（3 项）
-
-- **🖱️ 文件拖拽注入**
-  - 从文件列表拖拽文件到对话框 → 自动填入 contextFileIds
-  - 消息框显示「附带文件」Chip 样式，支持多文件拖拽
-
-- **@️ @文件快捷引用**
-  - 输入 `@` 触发文件搜索下拉框（debounce 300ms）
-  - 键盘导航 + 点击选择，选中后显示 Chip 可移除
-  - 参考 LobeChat 的 @mention 交互设计
-
-- **💭 对话消息引用/追问**
-  - 右键/长按消息 → 选择「引用此消息」
-  - 输入框顶部显示引用预览条，发送时自动拼接 `[引用]` 前缀
-  - Agent 可针对历史消息进行追问和上下文延续
-
-#### ⚙️ 工程优化（3 项）
-
-- **🧠 Reasoning 展示优化**：默认折叠，streaming 时自动展开，完成后显示字数统计
-- **🛡️ 模型熔断器**：连续失败 3 次自动熔断，10 分钟后恢复探测，区分模型错误/网络超时
-- **📐 工具定义统一规范**：标准化 name/description/parameters/examples 字段，启动校验缺失字段
-
-#### 🛡️ 安全性与稳定性修复（22 项 Bug + 中断恢复）
-
-**Critical 安全漏洞修复（4 项）**
-
-- 🔒 **跨用户数据泄露**：`collectFolderFiles` 增加 userId 过滤，防止文件夹遍历越权
-- 💥 **WebDAV OOM 崩溃**：DELETE/MOVE/COPY 改用 SQL 查询，消除全量内存加载
-- ⏱️ **时序攻击防护**：分享密码比对使用 `timingSafeEqual()` 常量时间比较 + KV 限流
-- 🚫 **CSRF 绕过修复**：CORS fallback 拒绝未知 origin 而非回退到白名单首项
-
-**High 严重问题修复（6 项）**
-
-- 🛡️ **Token 缓存泄漏**：Query Token 认证路径添加 `Cache-Control: private, no-store`
-- 🔒 **sortBy SQL 注入**：新增字段白名单 + switch 安全映射
-- 💾 **流式下载 OOM**：share 下载改为 Response body 直接透传
-- 🔄 **TOCTOU 竞态条件**：下载计数改用原子 CAS 单条 SQL 完成
-- 🔐 **WebDAV 暴力破解防护**：IP 维度 KV 速率限制（5min/10次）
-- 🔗 **直链滥用限制**：IP+Token 双维度速率限制（60次/分钟）
-
-**Medium/Low 问题修复（8 项）**
-
-- 广播过滤器逻辑修正、错误码去重、类型安全强化、权限常量提取、缩略图参数校验、ESM 冗余清理、魔术数字常量化
-
-**AI 对话中断恢复**
-
-- ✅ 流式输出中断时保留已输出内容（不再丢失）
-- ✅ 显示"输出已中断"状态提示 + "重新生成"按钮
-- ✅ API 层统一 AbortError 处理 + signal 检查
-
-#### 📊 额外稳定性修复（7 项）
-
-- 🔴 **storageUsed 竞态条件**：tasks.ts/downloads.ts 统一原子方法 `updateUserStorage()`，消除并发丢失更新
-- 🔴 **文件列表分页**：SQL ORDER BY + limit/offset 分页，消除 D1 1000 行截断
-- 🟡 **softDelete 配额释放**：软删除时立即扣减 storageUsed，不再等 cron 硬删除
-- 🟡 **JWT Refresh Token**：新增静默续期机制，移动端体验大幅改善
-- 🟡 **Analytics SQL 聚合**：GROUP BY 替代全量拉取，性能提升 10x+
-- 🟡 **分享上传配额校验**：增加 owner 的 storageUsed 检查，堵住配额绕过漏洞
-- 🔵 **LIKE 搜索转义**：% 和 \_ 自动转义，消除通配符误匹配
-
-#### ⚡ 性能优化（5 项）
-
-- 文件列表排序移至 SQL（配合分页）
-- AI 任务队列 per-user 并发背压控制
-- cleanup.ts 分批硬删除（防 cron 超时）
-- WebDAV 原子化 storageUsed
-- 向量索引断点续传
-
-#### 🆕 新增功能（6 项）
-
-| 功能           | 说明                             |
-| -------------- | -------------------------------- |
-| 文件夹大小统计 | 前端详情面板展示递归占用空间     |
-| 增量向量索引   | 上传自动触发索引，新文件立即可搜 |
-| Zip 打包下载   | 文件夹一键打包下载               |
-| 文件访问日志   | 文件维度访问记录查看             |
-| 标签全局管理页 | 合并/重命名/批量删除             |
-| AI 对话导出    | Markdown 一键导出                |
-
-> 完整修复清单请参阅 [CHANGELOG.md](CHANGELOG.md) 的 v2.7.0 章节。
-
-### 历史版本 v2.6.0 - 用户体验全面优化与AI能力增强 🚀
-
-**核心更新**：
-
-- 🤖 **AI 模型库大幅扩展**：从 16 个厂商约 50 个模型扩展到 **80+ 个模型**，覆盖 2025 年最新推理模型
-- 🧠 **新增主流推理模型**：
-  - OpenAI: o3 Mini、GPT-5
-  - Anthropic: Claude Sonnet 4、Claude Opus 4.1
-  - Google: Gemini 2.5 Pro、Gemini 3
-  - 百度: ERNIE X1 (深度思考)、ERNIE 4.5 Turbo
-  - 阿里: Qwen3 235B (256K上下文)
-  - 字节: 豆包 Seed 1.6/2.0 Pro (深度思考)
-  - MiniMax: M1/M2.5/M2.7 推理模型系列
-  - 月之暗面: Kimi K2 Thinking/K2.5
-  - 智谱: GLM-5 (200K上下文)
-- ⚡ **Agent 引擎增强**：
-  - 新增 `maxContextTokens` 配置（默认 100K tokens）
-  - 智能 Token 预算管理，动态裁剪历史消息
-  - 改进 Native → Prompt-Based 降级机制，容错性更强
-  - 完善的 Token 估算（中英文自适应）
-- 🔧 **模型网关增强**：
-  - 支持 `providerId` 字段，模型可归属特定提供商
-  - 支持 `sortOrder` 字段，自定义模型显示顺序
-  - 新增 `isReadonly` 只读模式标记
-  - 完整的 thinking 配置字段解析
-- 🌐 **API 完善**：
-  - 新增设置默认提供商接口
-  - 提供商管理支持排序和激活状态
-
-**模型能力统计**：
-
-| 能力类型       | 模型数量 | 代表模型                                                                  |
-| -------------- | -------- | ------------------------------------------------------------------------- |
-| **推理/思考**  | 25+      | GPT-5, o3 Mini, Claude Opus 4.1, Gemini 3, DeepSeek R1, GLM-5, Qwen3 235B |
-| **视觉多模态** | 20+      | GPT-4o, Claude Sonnet 4, Gemini 2.5 Pro, Qwen3 235B, ERNIE 4.5 Turbo      |
-| **长上下文**   | 15+      | Gemini 3 (2M), Gemini 2.5 Pro (2M), GLM-5 (200K), Kimi K2.5 (128K)        |
-| **代码专用**   | 5+       | Codestral, QwQ 32B                                                        |
-| **嵌入向量**   | 2        | BGE-M3, Mistral Embed                                                     |
-
-详细说明请参阅 [docs/AI_FEATURES.md](docs/AI_FEATURES.md) 和 [docs/API_AI.md](docs/API_AI.md)。
-
-更多历史版本请参阅 [CHANGELOG.md](CHANGELOG.md)。
+版本记录与更新明细统一维护在 [CHANGELOG.md](CHANGELOG.md)，本文不再重复。
 
 ---
 
@@ -406,7 +222,7 @@
 
 ```bash
 # 1. 克隆项目
-git clone https://github.com/your-repo/ossshelf.git
+git clone https://github.com/Zoroaaa/OSSshelf.git
 cd ossshelf
 
 # 2. 安装依赖
@@ -509,7 +325,7 @@ curl https://your-api.workers.dev/api/auth/registration-config
 | -------------- | ---- | ---------------------------------------------- |
 | `JWT_SECRET`   | ✅   | JWT 签名密钥，建议 32+ 字符随机字符串          |
 | `PUBLIC_URL`   | ⚪   | 应用公网地址，用于生成文件直接访问链接（可选） |
-| `CORS_ORIGINS` | ✅   | CORS 允许域名，多个用逗号分隔                  |
+| `CORS_ORIGINS` | ⚪   | 跨域允许域名，多个用逗号分隔；同源部署留空即可 |
 
 > `JWT_SECRET` 同时用于派生存储桶凭证的加密密钥（AES-GCM），无需单独配置 `ENCRYPTION_KEY`。
 
@@ -653,7 +469,11 @@ ossshelf/
 ├── packages/
 │   └── shared/                 # 共享代码（错误码、类型、logger）
 ├── scripts/                    # dev-setup / smoke-test
-└── docs/                       # 文档
+└── docs/                       # 文档（入口 docs/README.md）
+    ├── *.md                    # 事实文档：架构 / API / 部署 / AI
+    ├── plans/                  # 带日期的方案与评估（只读）
+    ├── audits/                 # 带日期的审计证据（只读）
+    └── runbooks/               # 运维处置手册
 ```
 
 详细架构请参阅 [docs/architecture.md](docs/architecture.md)。
@@ -686,20 +506,24 @@ ossshelf/
 | `/api/keys`            | API Keys 管理                                        |
 | `/api/groups`          | 用户组管理                                           |
 | `/api/teams`           | 团队空间管理（v3.0.0 新增）                          |
-| `/api/permissions/roles/templates` | 角色模板查询（v3.0.0 新增）               |
+| `/api/invite`          | 团队邀请码公开/受保护接口                            |
 | `/api/webhooks`        | Webhook 管理                                         |
 | `/api/ai`              | AI 文件处理（摘要/标签/OCR/转写/批量重试失败任务）   |
+| `/api/ai/usage`        | AI 用量统计                                          |
 | `/api/ai-config`       | AI 配置管理、系统配置                                |
 | `/api/ai-chat`         | AI 对话与 Agent WebSocket                            |
 | `/api/analytics`       | 存储分析                                             |
 | `/api/notifications`   | 通知系统                                             |
 | `/api/v1`              | RESTful v1 API                                       |
-| `/api/v1/docs`         | OpenAPI 文档                                         |
+| `/api/v1/docs`         | OpenAPI 文档（Swagger UI）                           |
+| `/api/docs`            | 统一交互式 API 文档（Scalar）                        |
 | `/api/admin`           | 管理员接口、邮件配置                                 |
 | `/api/migrate`         | 存储桶迁移                                           |
 | `/api/telegram`        | Telegram 存储                                        |
+| `/health`              | 健康检查                                             |
 | `/cron`                | 定时任务                                             |
 | `/dav`                 | WebDAV                                               |
+| `/agents`              | Agent WebSocket（Durable Object 路由）               |
 
 ---
 

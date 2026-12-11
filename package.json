@@ -21,6 +21,7 @@
     "audit:gate": "node scripts/audit-gate.mjs",
     "db:generate": "pnpm --filter api db:generate",
     "db:migrate": "pnpm --filter api db:migrate",
+    "db:migrate:local": "pnpm --filter api db:migrate:local",
     "db:studio": "pnpm --filter api db:studio",
     "lint:raw": "eslint .",
     "lint:baseline:update": "node scripts/lint-baseline.mjs --update",
