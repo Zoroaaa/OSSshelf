@@ -82,3 +82,44 @@ describe('GET /admin/users 聚合', () => {
     expect(res.body.error?.name).toBe('USER_NOT_FOUND');
   });
 });
+
+describe('CORS 跨域白名单配置', () => {
+  it('默认回退环境变量，管理员可保存规范化来源、校验非法值并重置', async () => {
+    const token = await t.tokenFor('admin', 'admin');
+    (t.env as { CORS_ORIGINS?: string }).CORS_ORIGINS = 'https://env.example.com';
+
+    let res = await apiCall(app, t, 'GET', '/cors', { token });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      origins: ['https://env.example.com'],
+      source: 'env',
+      envOrigins: ['https://env.example.com'],
+    });
+
+    res = await apiCall(app, t, 'PUT', '/cors', {
+      token,
+      body: { origins: ['https://app.example.com/', 'https://app.example.com', 'http://localhost:5174'] },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      origins: ['https://app.example.com', 'http://localhost:5174'],
+      source: 'kv',
+    });
+    expect(JSON.parse(t.kv.store.get('admin:cors_origins') ?? '[]')).toEqual([
+      'https://app.example.com',
+      'http://localhost:5174',
+    ]);
+
+    res = await apiCall(app, t, 'PUT', '/cors', { token, body: { origins: ['https://bad.example.com/path'] } });
+    expect(res.status).toBe(400);
+    expect(res.body.error?.name).toBe('VALIDATION_ERROR');
+
+    res = await apiCall(app, t, 'DELETE', '/cors', { token });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      origins: ['https://env.example.com'],
+      source: 'env',
+    });
+    expect(t.kv.store.has('admin:cors_origins')).toBe(false);
+  });
+});

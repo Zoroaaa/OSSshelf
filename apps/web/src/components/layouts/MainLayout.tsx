@@ -21,8 +21,7 @@ import { SWUpdatePrompt } from '@/components/ui/SWUpdatePrompt';
 import { NotificationBell } from '@/components/notifications';
 import { EmailVerificationBanner } from '@/components/auth/EmailVerificationBanner';
 import { AIChatWidget } from '@/components/ai';
-import { useQuery } from '@tanstack/react-query';
-import { authApi } from '@/services/api';
+import { useStats } from '@/hooks/useStats';
 import {
   LayoutDashboard,
   FolderOpen,
@@ -155,11 +154,7 @@ export default function MainLayout() {
 
   const ThemeIcon = getThemeIcon();
 
-  const { data: stats } = useQuery({
-    queryKey: ['stats'],
-    queryFn: () => authApi.stats().then((r) => r.data.data),
-    staleTime: 30000,
-  });
+  const { data: stats } = useStats();
   const trashCount = stats?.trashCount ?? 0;
 
   const { canGoBack, goBack, goForward } = useFileStore();

@@ -50,6 +50,7 @@ import notificationsRoutes from './routes/notifications';
 import commentsRoutes from './routes/comments';
 import { createDocsRoutes } from './routes/docs';
 import { errorHandler, installErrorHandler, onAppError } from './middleware/error';
+import { getCorsConfig, isOriginAllowed } from './lib/corsConfig';
 import { runAllCleanupTasks } from './lib/cleanup';
 import { processAiTaskMessage, checkAndCompleteTask } from './lib/ai/aiTaskQueue';
 import { executeModelProbeMessage } from './lib/ai/probeService';
@@ -62,21 +63,12 @@ app.use('*', prettyJSON());
 app.use(
   '*',
   cors({
-    origin: (origin, c) => {
-      const corsOrigins = c.env.CORS_ORIGINS || '';
-      const allowedOrigins = corsOrigins
-        .split(',')
-        .map((o: string) => o.trim())
-        .filter(Boolean);
-      const defaultOrigins = [
-        'http://localhost:3000',
-        'http://localhost:5173',
-        'http://127.0.0.1:3000',
-        'http://127.0.0.1:5173',
-      ];
-      const allOrigins = [...new Set([...defaultOrigins, ...allowedOrigins])];
-      if (allOrigins.includes(origin)) return origin;
-      return undefined;
+    // 来源白名单以后台 KV 配置优先、环境变量 CORS_ORIGINS 兜底；仅跨域请求才读取配置
+    origin: async (origin, c) => {
+      if (!origin) return undefined;
+      if (origin === new URL(c.req.url).origin) return origin;
+      const config = await getCorsConfig(c.env);
+      return isOriginAllowed(origin, config) ? origin : undefined;
     },
     allowMethods: [
       'GET',

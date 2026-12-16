@@ -62,7 +62,7 @@ GET /health
 | ApiKeys       | `/api/keys`                                                  | API Key 管理                            |
 | Analytics     | `/api/analytics`                                             | 存储分析统计                            |
 | Notifications | `/api/notifications`                                         | 通知系统                                |
-| Admin         | `/api/admin`                                                 | 管理员接口                              |
+| Admin         | `/api/admin`                                                 | 管理员接口（含后台 CORS 白名单配置）    |
 | AI            | `/api/ai`, `/api/ai-config`, `/api/ai-chat`, `/api/ai/usage` | AI 功能（含 OCR、失败任务重试）         |
 | Telegram      | `/api/telegram`                                              | Telegram Bot 集成                       |
 | Migrate       | `/api/migrate`                                               | 跨存储桶数据迁移                        |

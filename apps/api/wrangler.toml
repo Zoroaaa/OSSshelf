@@ -93,8 +93,9 @@ ENVIRONMENT = "production"
 # 同源部署时可留空：未配置时直链按请求 Origin 生成，结果一致。
 # 若使用独立直链域名，请填入该域名。
 PUBLIC_URL = ""
-# 同源部署不需要 CORS；仅外部域名/客户端跨域调用时才填，多个用逗号分隔。
-CORS_ORIGINS = ""
+# 跨域来源白名单（Origin 精确匹配，多个用逗号分隔，不要带尾斜杠）。
+# 墨读 Web 端（https://inkread.wort.uk / workers.dev 备用域名 / 本地 5174）需要从浏览器跨域访问 /dav。
+CORS_ORIGINS = "https://inkread.wort.uk,https://inkread-api.wold.workers.dev,http://localhost:5174,http://127.0.0.1:5174"
 TRASH_RETENTION_DAYS = "30"
 
 # ── Cron 告警（可选）──────────────────────────────────────────────────────

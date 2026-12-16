@@ -40,8 +40,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/utils';
 import { useFileStore } from '@/stores/files';
-import { useQuery } from '@tanstack/react-query';
-import { authApi } from '@/services/api';
+import { useStats } from '@/hooks/useStats';
 import { useState, useEffect } from 'react';
 import { StorageBar } from '@/components/files/StorageBar';
 
@@ -90,11 +89,7 @@ export function MobileBottomNav({ onUpload, onNewFolder, onNavigate }: MobileBot
   const { user, logout } = useAuthStore();
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
 
-  const { data: stats } = useQuery({
-    queryKey: ['stats'],
-    queryFn: () => authApi.stats().then((r) => r.data.data),
-    staleTime: 30000,
-  });
+  const { data: stats } = useStats();
   const trashCount = stats?.trashCount ?? 0;
 
   const isActive = (item: (typeof NAV_ITEMS)[0]) =>

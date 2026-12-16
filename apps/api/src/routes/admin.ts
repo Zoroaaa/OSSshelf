@@ -33,6 +33,7 @@ import { hashPassword } from '../lib/crypto';
 import { createAuditLog, getClientIp, getUserAgent } from '../lib/audit';
 import { purgeUser } from '../lib/accountDeletion';
 import { getRegConfig, type RegConfig } from '../lib/utils';
+import { getCorsConfig, saveCorsConfig, resetCorsConfig, normalizeCorsOrigin } from '../lib/corsConfig';
 import { sendNotification } from '../lib/notificationUtils';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -327,6 +328,74 @@ app.delete('/registration/codes/:code', async (c) => {
   });
 
   return c.json({ success: true, data: { message: '邀请码已撤销' } });
+});
+
+// ── CORS 配置 ─────────────────────────────────────────────────────────────
+
+const corsConfigSchema = z.object({
+  origins: z.array(z.string()).max(100, '最多配置 100 个跨域来源'),
+});
+
+app.get('/cors', async (c) => {
+  const config = await getCorsConfig(c.env, { fresh: true });
+  return c.json({ success: true, data: config });
+});
+
+app.put('/cors', async (c) => {
+  const body = await c.req.json();
+  const result = corsConfigSchema.safeParse(body);
+  if (!result.success) {
+    throwAppError('VALIDATION_ERROR', result.error.issues[0].message);
+  }
+
+  const normalized: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of result.data.origins) {
+    const origin = normalizeCorsOrigin(raw);
+    if (!origin) {
+      invalid.push(raw);
+      continue;
+    }
+    if (!normalized.includes(origin)) normalized.push(origin);
+  }
+  if (invalid.length > 0) {
+    throwAppError(
+      'VALIDATION_ERROR',
+      `无效的跨域来源：${invalid.join('、')}。请填写 http(s)://host[:port]，不要包含路径、查询串或通配符`
+    );
+  }
+
+  const before = await getCorsConfig(c.env, { fresh: true });
+  await saveCorsConfig(c.env.KV, normalized);
+
+  await createAuditLog({
+    env: c.env,
+    userId: c.get('userId'),
+    action: 'admin.config_change',
+    resourceType: 'cors',
+    details: { before: before.origins, after: normalized },
+    ipAddress: getClientIp(c),
+    userAgent: getUserAgent(c),
+  });
+
+  return c.json({ success: true, data: await getCorsConfig(c.env, { fresh: true }) });
+});
+
+app.delete('/cors', async (c) => {
+  const before = await getCorsConfig(c.env, { fresh: true });
+  await resetCorsConfig(c.env.KV);
+
+  await createAuditLog({
+    env: c.env,
+    userId: c.get('userId'),
+    action: 'admin.config_change',
+    resourceType: 'cors',
+    details: { before: before.origins, after: 'env' },
+    ipAddress: getClientIp(c),
+    userAgent: getUserAgent(c),
+  });
+
+  return c.json({ success: true, data: await getCorsConfig(c.env, { fresh: true }) });
 });
 
 // ── GET /api/admin/stats ──────────────────────────────────────────────────

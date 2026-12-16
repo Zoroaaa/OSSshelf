@@ -24,6 +24,7 @@ import { formatBytes, formatDate } from '@/utils';
 import { cn } from '@/utils';
 import { EmailConfig } from '@/components/admin/EmailConfig';
 import { StorageAuditTab } from '@/components/admin/StorageAuditTab';
+import { CorsConfigTab } from '@/components/admin/CorsConfigTab';
 import {
   Users,
   Shield,
@@ -48,9 +49,19 @@ import {
   HardDrive,
   Bell,
   Send,
+  Globe,
 } from 'lucide-react';
 
-type TabKey = 'users' | 'registration' | 'email' | 'audit' | 'stats' | 'ai-trace' | 'storage-audit' | 'alerts';
+type TabKey =
+  | 'users'
+  | 'registration'
+  | 'email'
+  | 'cors'
+  | 'audit'
+  | 'stats'
+  | 'ai-trace'
+  | 'storage-audit'
+  | 'alerts';
 
 export default function Admin() {
   const { user: currentUser } = useAuthStore();
@@ -81,6 +92,7 @@ export default function Admin() {
     { key: 'users', label: '用户管理', icon: Users },
     { key: 'registration', label: '注册控制', icon: Key },
     { key: 'email', label: '邮件配置', icon: Mail },
+    { key: 'cors', label: '跨域配置', icon: Globe },
     { key: 'audit', label: '审计日志', icon: FileText },
     { key: 'stats', label: '系统统计', icon: Server },
     { key: 'ai-trace', label: 'AI 执行日志', icon: Brain },
@@ -119,6 +131,7 @@ export default function Admin() {
       {activeTab === 'users' && <UsersTab />}
       {activeTab === 'registration' && <RegistrationTab />}
       {activeTab === 'email' && <EmailConfig />}
+      {activeTab === 'cors' && <CorsConfigTab />}
       {activeTab === 'audit' && <AuditLogTab />}
       {activeTab === 'stats' && <StatsTab />}
       {activeTab === 'ai-trace' && <AITraceTab />}

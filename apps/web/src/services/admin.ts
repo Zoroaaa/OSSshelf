@@ -53,6 +53,16 @@ export interface RegistrationConfig {
   inviteCodes: Array<{ code: string; usedBy: string | null; createdAt: string | null }>;
 }
 
+/** 跨域来源白名单配置 */
+export interface CorsConfig {
+  /** 当前生效的自定义来源（后台 KV 覆盖值或环境变量值） */
+  origins: string[];
+  source: 'kv' | 'env';
+  envOrigins: string[];
+  /** 始终放行的本地开发来源 */
+  defaultOrigins: string[];
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 类型定义 — AI 追踪相关
 // ─────────────────────────────────────────────────────────────────────────────
@@ -215,6 +225,11 @@ export const adminApi = {
   generateCodes: (count = 1) =>
     api.post<ApiResponse<{ codes: string[]; createdAt: string }>>('/api/admin/registration/codes', { count }),
   revokeCode: (code: string) => api.delete<ApiResponse<{ message: string }>>(`/api/admin/registration/codes/${code}`),
+
+  // ── 跨域配置（CORS） ──
+  getCors: () => api.get<ApiResponse<CorsConfig>>('/api/admin/cors'),
+  setCors: (origins: string[]) => api.put<ApiResponse<CorsConfig>>('/api/admin/cors', { origins }),
+  resetCors: () => api.delete<ApiResponse<CorsConfig>>('/api/admin/cors'),
 
   // ── 统计 & 审计日志 ──
   stats: () => api.get<ApiResponse<AdminStats>>('/api/admin/stats'),

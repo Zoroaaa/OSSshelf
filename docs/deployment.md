@@ -1162,25 +1162,27 @@ zone_name = "your-domain.com"
 > 同源部署（前端与 API 同一个 Worker 域名）时 CORS 不是必需项，留空即可。
 > 仅当你有外部域名/客户端跨域调用 API 时才配置。
 
-如果存在跨域调用，通过 `CORS_ORIGINS` 设置：
+**配置方式（优先级从高到低）**：
 
-**配置方式**：
+1. **管理后台「跨域配置」Tab**（推荐）：修改后写入 KV `admin:cors_origins`，无需重新部署即可生效（多边缘节点可能有短暂缓存延迟）；支持「恢复使用环境变量」清除后台覆盖。
+2. **`wrangler.toml` 的 `[vars]` `CORS_ORIGINS`**（运行时变量，不走 GitHub Secrets）：后台未配置 KV 时生效，作为部署级兜底。
 
-1. **GitHub Secrets**（推荐）：添加 `CORS_ORIGINS` Secret（CI 写入 `[vars]`）
-2. **wrangler.toml**：在 `[vars]` 中添加 `CORS_ORIGINS` 变量
+后台与管理端接口：`GET/PUT/DELETE /api/admin/cors`（仅管理员登录令牌可访问）。
 
 **配置示例**：
 
 ```toml
 # wrangler.toml
 [vars]
-# 回滚期可同时保留新旧域名
+# 多个来源用逗号分隔，精确匹配 Origin，不要带尾斜杠
 CORS_ORIGINS = "https://ossshelf.your-subdomain.workers.dev,https://your-custom-domain.com"
 ```
 
-**多个域名**：用逗号分隔，如 `https://a.com,https://b.com`
+**多个域名**：用逗号分隔，如 `https://a.com,https://b.com`；只填写 `http(s)://host[:port]`，不支持路径、查询串或通配符。
 
-**本地开发**：默认已允许 `localhost:3000`、`127.0.0.1:3000`（Vite）等本地地址，无需额外配置；旧端口 5173 仍兼容。
+**本地开发**：默认始终放行 `localhost:3000`、`localhost:5173`、`127.0.0.1:3000`、`127.0.0.1:5173`，无需额外配置；其余本地端口（如 `5174`）需在后台或 `CORS_ORIGINS` 中显式添加。
+
+**浏览器跨域调用 WebDAV**：外部网页直接 `fetch` `/dav/*` 时，浏览器会先发 `OPTIONS` 预检，必须把该页面的 Origin 加入白名单（后台或 `CORS_ORIGINS`），否则响应缺少 `Access-Control-Allow-Origin` 被浏览器拦截。已放行 WebDAV 方法（`PROPFIND`/`MKCOL`/`MOVE`/`LOCK` 等）与常用头（`Authorization`、`Depth`、`Destination`、`Overwrite`、`If`、`Lock-Token` 等），无需额外配置。
 
 ---
 

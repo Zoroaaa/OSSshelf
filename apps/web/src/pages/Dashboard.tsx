@@ -9,10 +9,9 @@
  * - 系统状态概览
  */
 
-import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { authApi } from '@/services/api';
 import { useAuthStore } from '@/stores/auth';
+import { useStats } from '@/hooks/useStats';
 import { FileIcon } from '@/components/files/FileIcon';
 import { StorageBar } from '@/components/files/StorageBar';
 import { ErrorState } from '@/components/ui/AsyncState';
@@ -38,7 +37,6 @@ import {
   FileCode,
   Package,
 } from 'lucide-react';
-import type { DashboardStats } from '@/services/api';
 
 const CATEGORY_META = {
   image: { label: '图片', icon: Image, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
@@ -66,13 +64,7 @@ export default function Dashboard() {
   const { user } = useAuthStore();
   const navigate = useNavigate();
 
-  const { data: statsRes, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['stats'],
-    queryFn: () => authApi.stats(),
-    staleTime: 30000,
-  });
-
-  const stats: DashboardStats | undefined = statsRes?.data?.data;
+  const { data: stats, isLoading, isError, error, refetch } = useStats();
 
   const greeting = () => {
     const h = new Date().getHours();

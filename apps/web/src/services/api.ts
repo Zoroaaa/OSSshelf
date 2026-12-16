@@ -98,6 +98,7 @@ export type {
   AdminUser,
   AdminStats,
   RegistrationConfig,
+  CorsConfig,
   StorageMismatchItem,
   BucketAuditResult,
   RemediationRecommendation,
