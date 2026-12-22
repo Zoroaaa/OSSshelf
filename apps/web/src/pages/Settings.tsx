@@ -425,7 +425,8 @@ export default function Settings() {
   const [showCurrentPw, setShowCurrentPw] = useState(false);
   const [showNewPw, setShowNewPw] = useState(false);
 
-  const apiBase = import.meta.env.VITE_API_URL || '';
+  // 单 Worker 部署下前端与 API 同源，VITE_API_URL 为空时用当前站点 origin，避免只显示相对路径
+  const apiBase = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/$/, '');
   const webdavUrl = `${apiBase}/dav`;
 
   const updateNameMutation = useMutation({
