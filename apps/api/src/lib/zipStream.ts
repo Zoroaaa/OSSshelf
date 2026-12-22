@@ -18,6 +18,8 @@
  *   return new Response(stream, { headers: { 'Content-Type': 'application/zip' } });
  */
 
+import zlib from 'node:zlib';
+
 /** 写入小端 uint16 */
 function u16(buf: DataView, offset: number, val: number) {
   buf.setUint16(offset, val, true);
@@ -41,8 +43,24 @@ const crcTable = (() => {
   return t;
 })();
 
-/** 增量计算 CRC-32（传入上一次的中间值，初始为 0xffffffff） */
+/**
+ * 原生 CRC-32（node:zlib，Node 与 workerd 均提供）优先。
+ *
+ * Workers 按 CPU 时间计费并受限（Paid 默认 30s），纯 JS 逐字节循环约 100~150MB/s，
+ * 打包几百 MB 会消耗数秒 CPU；原生实现快一个数量级，缺失时再回退查表实现。
+ * 注意两种实现的状态语义不同：原生直接返回最终值（初值 0），查表实现传中间值（初值 0xffffffff）。
+ */
+type NativeCrc32 = (data: Uint8Array, value?: number) => number;
+const nativeCrc32: NativeCrc32 | null =
+  typeof (zlib as { crc32?: unknown }).crc32 === 'function'
+    ? ((zlib as unknown as { crc32: NativeCrc32 }).crc32 as NativeCrc32).bind(zlib)
+    : null;
+
+const CRC_INIT = nativeCrc32 ? 0 : 0xffffffff;
+
+/** 增量计算 CRC-32（传入上一次的结果） */
 function crc32Update(crc: number, data: Uint8Array): number {
+  if (nativeCrc32) return nativeCrc32(data, crc) >>> 0;
   let c = crc;
   for (let i = 0; i < data.length; i++) {
     c = crcTable[(c ^ data[i]) & 0xff] ^ (c >>> 8);
@@ -51,7 +69,7 @@ function crc32Update(crc: number, data: Uint8Array): number {
 }
 
 function crc32Final(crc: number): number {
-  return (crc ^ 0xffffffff) >>> 0;
+  return nativeCrc32 ? crc >>> 0 : (crc ^ 0xffffffff) >>> 0;
 }
 
 /** 将 JS Date 打包为 DOS date/time 格式（uint32 LE，高16=date，低16=time） */
@@ -203,7 +221,7 @@ export function createZipStream(sources: ZipEntrySource[]): ReadableStream<Uint8
 
             const nextMeta: EntryMeta = {
               nameBytes: encoder.encode(source.name),
-              crc: 0xffffffff,
+              crc: CRC_INIT,
               size: 0,
               localHeaderOffset: offset,
               dosDateTime: dosDateTime(source.modDate ?? new Date()),

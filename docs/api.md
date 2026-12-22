@@ -47,7 +47,7 @@ GET /health
 | DirectLink    | `/api/direct`                                                | 文件直链 — 公开访问链接                 |
 | Presign       | `/api/presign`                                               | 预签名上传/下载                         |
 | Search        | `/api/search`                                                | 搜索 — 关键词、FTS5 全文、语义搜索      |
-| Batch         | `/api/batch`                                                 | 批量操作 — 删除/移动/复制/重命名        |
+| Batch         | `/api/batch`                                                 | 批量操作 — 删除/移动/重命名/ZIP 打包下载 |
 | Permissions   | `/api/permissions`                                           | 权限与标签管理                          |
 | Groups        | `/api/groups`                                                | 用户组管理                              |
 | Teams         | `/api/teams`                                                 | 团队协作 (v3.0)                         |

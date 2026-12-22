@@ -34,6 +34,7 @@ import {
   filesApi,
   bucketsApi,
   aiApi,
+  batchApi,
   type FolderSizeStats,
   type FileAccessLogResponse,
 } from '@/services/api';
@@ -78,6 +79,7 @@ export function FileDetailPanel({ file, onClose }: FileDetailPanelProps) {
   const [detail, setDetail] = useState<FileDetailData | null>(null);
   const [loading, setLoading] = useState(true);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const { toast } = useToast();
   const [changingBucket, setChangingBucket] = useState(false);
   const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
 
@@ -159,18 +161,10 @@ export function FileDetailPanel({ file, onClose }: FileDetailPanelProps) {
 
   const handleDownloadZip = async () => {
     try {
-      const response = await filesApi.downloadFolderAsZip(file.id);
-      const blob = new Blob([response.data], { type: 'application/zip' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${decodeFileName(file.name)}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-    } catch (error: any) {
-      console.error('下载ZIP失败:', error?.response?.data?.error?.message || error?.message || '下载失败');
+      // 复用批量下载链路：文件夹由后端递归展开，浏览器原生流式下载
+      await batchApi.zip([file.id], decodeFileName(file.name));
+    } catch (error) {
+      toast({ title: '下载 ZIP 失败', description: getErrorMessage(error), variant: 'destructive' });
     }
   };
 

@@ -32,6 +32,7 @@ import { tgUploadFile, tgDownloadFile, type TelegramBotConfig } from '../lib/tel
 import { isChunkedFileId, tgDownloadChunked, needsChunking, tgUploadChunked } from '../lib/telegramChunked';
 import { decryptSecret } from '../lib/s3client';
 import { createZipStream, assertZipLimits } from '../lib/zipStream';
+import { collectFolderFiles, MAX_ZIP_FILES } from '../lib/zipEntries';
 import { openFileStream } from '../lib/fileContentHelper';
 import { encodeFilename } from '../lib/utils';
 import { buildFilePath, buildTeamFilePath, normalizeEntryName } from '../lib/pathUtils';
@@ -286,34 +287,6 @@ async function fetchFileContent(
     return obj.arrayBuffer();
   }
   throw new Error('存储桶未配置');
-}
-
-/**
- * 递归收集文件夹下的所有非文件夹文件（用于 ZIP 打包）。
- * 返回 [{file, relativePath}]，relativePath 相对于分享文件夹根。
- */
-async function collectFolderFiles(
-  db: ReturnType<typeof getDb>,
-  folderId: string,
-  basePath: string,
-  userId: string
-): Promise<Array<{ file: typeof files.$inferSelect; relativePath: string }>> {
-  const children = await db
-    .select()
-    .from(files)
-    .where(and(eq(files.parentId, folderId), eq(files.userId, userId), isNull(files.deletedAt)))
-    .all();
-
-  const result: Array<{ file: typeof files.$inferSelect; relativePath: string }> = [];
-  for (const child of children) {
-    if (child.isFolder) {
-      const sub = await collectFolderFiles(db, child.id, `${basePath}${child.name}/`, userId);
-      result.push(...sub);
-    } else {
-      result.push({ file: child, relativePath: `${basePath}${child.name}` });
-    }
-  }
-  return result;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1059,15 +1032,14 @@ app.get('/:id/zip', async (c) => {
       .all();
     entries = selectedFiles.filter((f) => !f.isFolder).map((f) => ({ file: f, relativePath: f.name }));
   } else {
-    entries = await collectFolderFiles(db, folder.id, '', share.userId);
+    entries = await collectFolderFiles(db, folder.id, '', { ownerId: share.userId });
   }
 
   if (entries.length === 0) {
     throwAppError('VALIDATION_ERROR', '文件夹为空');
   }
 
-  // 安全限制：单次 ZIP 最多 200 个文件（总量受 ZIP32 4GB 上限约束）
-  const MAX_ZIP_FILES = 200;
+  // 安全限制：文件数上限见 MAX_ZIP_FILES（总量受 ZIP32 4GB 上限约束）
   if (entries.length > MAX_ZIP_FILES) {
     throwAppError('VALIDATION_ERROR', `ZIP 打包最多 ${MAX_ZIP_FILES} 个文件，当前 ${entries.length} 个`);
   }

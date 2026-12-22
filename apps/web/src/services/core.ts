@@ -334,13 +334,6 @@ export const filesApi = {
   getFoldersSize: (folderIds: string[]) =>
     api.post<ApiResponse<Record<string, FolderSizeStats>>>('/api/files/folders/size', { folderIds }),
 
-  // ── 文件夹 Zip 下载 ──
-  /** 文件夹打包下载为 ZIP */
-  downloadFolderAsZip: (folderId: string, fileIds?: string[]) => {
-    const params = fileIds ? `?fileIds=${fileIds.join(',')}` : '';
-    return api.get(`/api/files/${folderId}/zip${params}`, { responseType: 'blob' });
-  },
-
   // ── 文件访问日志 ──
   /** 获取文件的访问日志（分页） */
   getFileLogs: (fileId: string, params?: { limit?: number; offset?: number; action?: string }) =>
@@ -429,6 +422,17 @@ export const downloadsApi = {
 // Batch — 批量操作
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** 交给浏览器原生流式下载：不把整包读进页面内存，也不受 axios 超时控制 */
+function triggerBrowserDownload(href: string, name: string) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = name;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 export const batchApi = {
   delete: (fileIds: string[]) => api.post<ApiResponse<BatchOperationResult>>('/api/batch/delete', { fileIds }),
   move: (fileIds: string[], targetParentId: string | null) =>
@@ -438,15 +442,20 @@ export const batchApi = {
   permanentDelete: (fileIds: string[]) =>
     api.post<ApiResponse<BatchOperationResult & { freedBytes: number }>>('/api/batch/permanent-delete', { fileIds }),
   restore: (fileIds: string[]) => api.post<ApiResponse<BatchOperationResult>>('/api/batch/restore', { fileIds }),
-  zip: (fileIds: string[], zipName?: string) =>
-    api.post('/api/batch/zip', { fileIds, zipName }, { responseType: 'blob' }).then((res) => {
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${zipName || 'download'}.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
-    }),
+  /**
+   * 批量打包下载：先换取短时票据（权限/文件夹展开/限额在这里校验，错误可直接 toast），
+   * 再交给浏览器原生下载流式落盘；避免 Blob 全量缓冲与 axios 60s 超时，支持几百 MB 以上。
+   */
+  zip: async (fileIds: string[], zipName?: string) => {
+    const res = await api.post<ApiResponse<{ ticket: string }>>('/api/batch/zip/ticket', { fileIds, zipName });
+    const ticket = res.data.data?.ticket;
+    if (!ticket) throw new Error('生成下载票据失败');
+    const base = import.meta.env.VITE_API_URL || '';
+    triggerBrowserDownload(
+      `${base}/api/batch/zip/download?ticket=${encodeURIComponent(ticket)}`,
+      `${zipName || 'download'}.zip`
+    );
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -22,11 +22,28 @@ import { normalizeParentId, pathPrefixCondition } from '../lib/pathUtils';
 import { createAuditLog, getClientIp, getUserAgent } from '../lib/audit';
 import { releaseFileRef } from '../lib/dedup';
 import { createZipStream, assertZipLimits } from '../lib/zipStream';
+import { collectFolderFiles, MAX_ZIP_FILES, type ZipEntryFile, type ZipFileRow } from '../lib/zipEntries';
+import { signZipTicket, verifyZipTicket } from '../lib/zipTicket';
 import { openFileStream } from '../lib/fileContentHelper';
 import { restoreFile, softDeleteFile, moveFile, renameFile } from '../lib/fileService';
 import { checkFilePermission } from '../lib/permissionService';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+// ── 票据下载（公开端点）──────────────────────────────────────────────────────
+// 浏览器原生下载无法携带 Authorization 头，凭证由 URL 中的短时签名票据提供。
+// 必须注册在 authMiddleware 之前：Hono 按注册顺序匹配，命中并返回响应后不再进入后续中间件。
+app.get('/zip/download', async (c) => {
+  const ticket = c.req.query('ticket');
+  if (!ticket) throwAppError('VALIDATION_ERROR', '缺少下载票据');
+  const payload = await verifyZipTicket(ticket, c.env.JWT_SECRET);
+  if (!payload) throwAppError('VALIDATION_ERROR', '下载链接已失效，请重新发起批量下载');
+
+  const db = getDb(c.env.DB);
+  const entries = await resolveBatchZipEntries(c.env, db, payload.userId, payload.fileIds);
+  return buildZipResponse(c.env, entries, payload.zipName);
+});
+
 app.use('*', authMiddleware);
 app.use('*', requireApiKeyScope('files:read', 'files:write'));
 
@@ -339,9 +356,122 @@ app.post('/restore', async (c) => {
 });
 
 const batchZipSchema = z.object({
-  fileIds: z.array(z.string().min(1)).min(1).max(100),
+  // 单 ID 限长：票据要放进 URL，100 个 ID 必须能控制在 Workers 16KB URL 上限内
+  fileIds: z.array(z.string().min(1).max(64)).min(1).max(100),
   zipName: z.string().max(100).optional(),
 });
+
+/**
+ * 解析批量 ZIP 的最终条目：
+ * - 与单条下载一致，逐项校验 read 权限（共享给自己的文件也能下载）；
+ * - 文件夹按 parentId 递归展开并保留目录结构（含文件夹名作顶层目录）；
+ * - 同一文件只出现一次（同时勾选文件夹与其子文件时去重）；
+ * - 顶层重名追加 " (n)" 后缀，避免解压时互相覆盖。
+ */
+async function resolveBatchZipEntries(
+  env: Env,
+  db: ReturnType<typeof getDb>,
+  userId: string,
+  fileIds: string[]
+): Promise<ZipEntryFile[]> {
+  const uniqueIds = [...new Set(fileIds)];
+
+  const permittedIds: string[] = [];
+  for (const fileId of uniqueIds) {
+    const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', env);
+    if (hasAccess) permittedIds.push(fileId);
+  }
+  if (permittedIds.length === 0) {
+    throwAppError('FILE_ACCESS_DENIED', '没有可下载的文件');
+  }
+
+  // 分批查询避开 D1 100 绑定参数上限
+  const rows: ZipFileRow[] = [];
+  for (let i = 0; i < permittedIds.length; i += 90) {
+    const chunk = permittedIds.slice(i, i + 90);
+    const found = await db
+      .select()
+      .from(files)
+      .where(and(isNull(files.deletedAt), inArray(files.id, chunk)))
+      .all();
+    rows.push(...found);
+  }
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+
+  const entries: ZipEntryFile[] = [];
+  const seenFileIds = new Set<string>();
+  const usedRootNames = new Set<string>();
+
+  for (const id of permittedIds) {
+    const row = rowById.get(id);
+    if (!row) continue;
+
+    if (row.isFolder) {
+      const rootName = uniqueRootName(usedRootNames, row.name);
+      const descendants = await collectFolderFiles(db, row.id, `${rootName}/`);
+      for (const item of descendants) {
+        if (seenFileIds.has(item.file.id)) continue;
+        seenFileIds.add(item.file.id);
+        entries.push(item);
+      }
+    } else {
+      if (seenFileIds.has(row.id)) continue;
+      seenFileIds.add(row.id);
+      entries.push({ file: row, relativePath: uniqueRootName(usedRootNames, row.name) });
+    }
+  }
+
+  if (entries.length === 0) {
+    throwAppError('VALIDATION_ERROR', '没有可下载的文件');
+  }
+  if (entries.length > MAX_ZIP_FILES) {
+    throwAppError('VALIDATION_ERROR', `ZIP 打包最多 ${MAX_ZIP_FILES} 个文件，当前 ${entries.length} 个`);
+  }
+  try {
+    assertZipLimits(entries.map((entry) => entry.file));
+  } catch (error) {
+    throwAppError('VALIDATION_ERROR', error instanceof Error ? error.message : 'ZIP 打包参数超出限制');
+  }
+
+  return entries;
+}
+
+/** 顶层条目重名时追加 " (n)" 后缀 */
+function uniqueRootName(used: Set<string>, name: string): string {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let i = 1; i <= 999; i++) {
+    const candidate = `${stem} (${i})${ext}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `${name} (${used.size + 1})`;
+  used.add(fallback);
+  return fallback;
+}
+
+function buildZipResponse(env: Env, entries: ZipEntryFile[], zipName: string): Response {
+  const sources = entries.map(({ file, relativePath }) => ({
+    name: relativePath,
+    size: file.size,
+    modDate: new Date(file.updatedAt),
+    open: () => openFileStream(env, file),
+  }));
+
+  return new Response(createZipStream(sources), {
+    headers: {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}.zip`,
+    },
+  });
+}
 
 app.post('/zip', async (c) => {
   const userId = c.get('userId')!;
@@ -353,43 +483,25 @@ app.post('/zip', async (c) => {
 
   const { fileIds, zipName = 'download' } = result.data;
   const db = getDb(c.env.DB);
+  const entries = await resolveBatchZipEntries(c.env, db, userId, fileIds);
+  return buildZipResponse(c.env, entries, zipName);
+});
 
-  // 与单条下载一致：按文件校验 read 权限，而不是只认归属，
-  // 否则共享给自己的文件在批量下载时会被静默丢弃。
-  const permittedFileIds: string[] = [];
-  for (const fileId of fileIds) {
-    const { hasAccess } = await checkFilePermission(db, fileId, userId, 'read', c.env);
-    if (hasAccess) permittedFileIds.push(fileId);
-  }
-  if (permittedFileIds.length === 0) {
-    throwAppError('FILE_ACCESS_DENIED', '没有可下载的文件');
-  }
-
-  const fileRecords = await db
-    .select()
-    .from(files)
-    .where(and(isNull(files.deletedAt), eq(files.isFolder, false), inArray(files.id, permittedFileIds)))
-    .all();
-
-  try {
-    assertZipLimits(fileRecords);
-  } catch (error) {
-    throwAppError('VALIDATION_ERROR', error instanceof Error ? error.message : 'ZIP 打包参数超出限制');
+// 生成短时下载票据：先完整校验权限/展开/限额，失败直接以 JSON 返回给前端 toast；
+// 校验通过后由浏览器原生下载 /api/batch/zip/download，避免 Blob 缓冲与 axios 超时。
+app.post('/zip/ticket', async (c) => {
+  const userId = c.get('userId')!;
+  const body = await c.req.json();
+  const result = batchZipSchema.safeParse(body);
+  if (!result.success) {
+    throwAppError('VALIDATION_ERROR', result.error.issues[0].message);
   }
 
-  const sources = fileRecords.map((file) => ({
-    name: file.name,
-    size: file.size,
-    modDate: new Date(file.updatedAt),
-    open: () => openFileStream(c.env, file),
-  }));
-
-  return new Response(createZipStream(sources), {
-    headers: {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}.zip`,
-    },
-  });
+  const { fileIds, zipName = 'download' } = result.data;
+  const db = getDb(c.env.DB);
+  await resolveBatchZipEntries(c.env, db, userId, fileIds);
+  const ticket = await signZipTicket({ userId, fileIds: [...new Set(fileIds)], zipName }, c.env.JWT_SECRET);
+  return c.json({ success: true, data: { ticket } });
 });
 
 export default app;

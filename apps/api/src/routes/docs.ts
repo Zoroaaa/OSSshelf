@@ -99,6 +99,9 @@ const routeMetadata: Record<string, RouteMeta> = {
   'post /batch/delete': { summary: '批量删除', tags: ['Batch'] },
   'post /batch/move': { summary: '批量移动', tags: ['Batch'] },
   'post /batch/rename': { summary: '批量重命名', tags: ['Batch'] },
+  'post /batch/zip': { summary: '批量打包下载 ZIP（文件夹递归展开）', tags: ['Batch'] },
+  'post /batch/zip/ticket': { summary: '生成批量下载短时票据', tags: ['Batch'] },
+  'get  /batch/zip/download': { summary: '凭票据下载批量 ZIP（公开）', tags: ['Batch'], auth: false },
 
   // ── Permissions ─────────────────────────────────────
   'get  /permissions/all': { summary: '获取所有权限列表', tags: ['Permissions'] },

@@ -68,6 +68,7 @@ import { resolveBucketConfig, checkBucketQuota } from '../lib/bucketResolver';
 import { checkFolderMimeTypeRestriction } from '../lib/folderPolicy';
 import { getEncryptionKey } from '../lib/crypto';
 import { createZipStream, assertZipLimits } from '../lib/zipStream';
+import { collectFolderFiles, MAX_ZIP_FILES } from '../lib/zipEntries';
 import { openFileStream } from '../lib/fileContentHelper';
 import { readFileContent } from '../lib/fileContentHelper';
 import { toWebVtt } from '../lib/subtitles';
@@ -486,9 +487,7 @@ app.get('/:id/zip', async (c) => {
     throwAppError('VALIDATION_ERROR', '文件夹为空或无可下载文件');
   }
 
-  // 安全限制：单次 ZIP 最多 200 个文件（总量受 ZIP32 4GB 上限约束）
-  const MAX_ZIP_FILES = 200;
-
+  // 安全限制：文件数上限见 MAX_ZIP_FILES（总量受 ZIP32 4GB 上限约束）
   if (entries.length > MAX_ZIP_FILES) {
     throwAppError('VALIDATION_ERROR', `ZIP 打包最多 ${MAX_ZIP_FILES} 个文件，当前 ${entries.length} 个`);
   }
@@ -516,34 +515,6 @@ app.get('/:id/zip', async (c) => {
     },
   });
 });
-
-/**
- * 递归收集文件夹下的所有非文件夹文件（已通过父目录读权限校验，允许打包团队/协作者文件）
- */
-async function collectFolderFiles(
-  db: ReturnType<typeof getDb>,
-  folderId: string,
-  basePath: string
-): Promise<Array<{ file: typeof files.$inferSelect; relativePath: string }>> {
-  const children = await db
-    .select()
-    .from(files)
-    .where(and(eq(files.parentId, folderId), isNull(files.deletedAt)))
-    .all();
-
-  const result: Array<{ file: typeof files.$inferSelect; relativePath: string }> = [];
-
-  for (const child of children) {
-    if (child.isFolder) {
-      const sub = await collectFolderFiles(db, child.id, `${basePath}${child.name}/`);
-      result.push(...sub);
-    } else {
-      result.push({ file: child, relativePath: `${basePath}${child.name}` });
-    }
-  }
-
-  return result;
-}
 
 // ── Upload ─────────────────────────────────────────────────────────────────
 app.post('/upload', async (c) => {
