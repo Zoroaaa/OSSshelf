@@ -23,7 +23,7 @@
     "@ai-sdk/openai-compatible": "3.0.80",
     "@cloudflare/ai-chat": "0.12.2",
     "@osshelf/shared": "workspace:*",
-    "@socle/catalog": "link:../../../socle/packages/catalog",
+    "@socle/catalog": "^0.1.0",
     "@scalar/hono-api-reference": "^0.10.20",
     "agents": "0.31.0",
     "ai": "7.0.156",
