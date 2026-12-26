@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveModelMetadata, lookupModelMeta } from './modelCatalog';
-import { MODELS_DEV_SNAPSHOT } from './modelsDevCatalog';
+import { MODELS_DEV_SNAPSHOT } from '@socle/catalog';
 
 describe('modelCatalog', () => {
   it('resolves a known model from the bundled snapshot', () => {

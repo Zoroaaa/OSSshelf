@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm';
 import { getDb, aiCatalogSnapshot } from '../../../db';
 import type { Env } from '../../../types/env';
 import { PROVIDER_PRESETS } from '../providers/providerPresets';
-import { MODELS_DEV_SNAPSHOT } from './modelsDevCatalog';
+import { MODELS_DEV_SNAPSHOT } from '@socle/catalog';
 import { getModelsDevProvider, resolveModelMetadataFromProvider, type ModelMetadata } from './modelCatalog';
 import type { ModelsDevModelMeta, ModelsDevProviderMeta, ModelsDevReasoningOption, ModelsDevSnapshot } from './types';
 

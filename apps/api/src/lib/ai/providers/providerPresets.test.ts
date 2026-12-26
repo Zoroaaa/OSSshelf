@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PROVIDER_PRESETS } from './providerPresets';
-import { MODELS_DEV_SNAPSHOT } from '../catalog/modelsDevCatalog';
+import { MODELS_DEV_SNAPSHOT } from '@socle/catalog';
 
 describe('providerPresets', () => {
   it('uses unique preset ids', () => {

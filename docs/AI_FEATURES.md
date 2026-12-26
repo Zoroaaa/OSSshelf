@@ -524,7 +524,7 @@ AI: 调用 list_expired_permissions() → 逐个 revoke_permission()
 
 ### 预设目录（40 个）
 
-事实源为 `apps/api/src/lib/ai/providers/providerPresets.ts`，下表为速查；新增预设须同步 `sync-models-dev.mjs` 白名单。
+事实源已上收到 `@socle/catalog`（`packages/catalog/src/presets.ts`，本仓 `apps/api/src/lib/ai/providers/providerPresets.ts` 只做转发），下表为速查；新增预设或更新元数据须在 Socle 仓库同步 `scripts/sync-models-dev.mjs` 白名单并运行 `pnpm --filter @socle/catalog sync:models`。
 
 | 地区 | 预设                  | 协议        | 默认 Base URL                                             |
 | ---- | --------------------- | ----------- | --------------------------------------------------------- |
