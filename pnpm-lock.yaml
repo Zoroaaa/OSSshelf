@@ -4207,13 +4207,13 @@ packages:
     dev: true
 
   /@socle/catalog@0.1.0:
-    resolution: {integrity: sha512-tbONSvYwor/zh2OItyo6nVW959FUwDI/+buSP23K+qWmKGeESmu1jE25BpbB7YErat54W0aueVrdV8vogXKDsA==, tarball: https://socle.wort.uk/registry/npm/@socle%2Fcatalog/-/catalog-0.1.0.tgz}
+    resolution: {integrity: sha512-tbONSvYwor/zh2OItyo6nVW959FUwDI/+buSP23K+qWmKGeESmu1jE25BpbB7YErat54W0aueVrdV8vogXKDsA==, tarball: https://socle.wold.workers.dev/registry/npm/@socle%2Fcatalog/-/catalog-0.1.0.tgz}
     dependencies:
       '@socle/spec': 0.1.0
     dev: false
 
   /@socle/spec@0.1.0:
-    resolution: {integrity: sha512-/0k0iQFXZjRpuVvTzYMYgiGrOyuw+lY/05MiMo9tvPml5p9SClnaYYVRlbIsoSX+OlJo+NJmFubUOlWlyeVRAA==, tarball: https://socle.wort.uk/registry/npm/@socle%2Fspec/-/spec-0.1.0.tgz}
+    resolution: {integrity: sha512-/0k0iQFXZjRpuVvTzYMYgiGrOyuw+lY/05MiMo9tvPml5p9SClnaYYVRlbIsoSX+OlJo+NJmFubUOlWlyeVRAA==, tarball: https://socle.wold.workers.dev/registry/npm/@socle%2Fspec/-/spec-0.1.0.tgz}
     dev: false
 
   /@speed-highlight/core@1.2.24:
