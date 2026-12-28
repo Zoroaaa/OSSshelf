@@ -1,14 +1,8 @@
 import { ModelCallError, isModelCallError, withModelCallErrorUsage, } from '@socle/core';
-import { applySystemPrompt, applyThinkingParam, assertChatInput, classifyTransportError, collectUsage, extractProviderErrorDetail, extractTextContent, firstNonEmptyString, mergeErrorUsage, messageOf, normalizeUsage, raceWithSignal, readOpenAiToolCalls, toOpenAiMessages, toOpenAiToolChoice, toOpenAiTools, } from './chat-helpers.js';
+import { applySystemPrompt, applyThinkingParam, assertChatInput, classifyTransportError, collectUsage, extractProviderErrorDetail, extractTextContent, firstNonEmptyString, isParameterUnsupportedError, mergeErrorUsage, messageOf, normalizeUsage, raceWithSignal, readOpenAiToolCalls, toOpenAiMessages, toOpenAiToolChoice, toOpenAiTools, } from './chat-helpers.js';
+import { collectToolCalls, createToolCallAccumulator, extractOpenAiToolCallDeltas, mergeToolCallDeltas, rawDeltaString, } from './stream-accumulator.js';
 import { readSseMessages } from './sse.js';
-function rawDeltaString(...values) {
-    for (const value of values) {
-        if (typeof value === 'string' && value.length > 0)
-            return value;
-    }
-    return undefined;
-}
-function readWorkersAiPayload(response) {
+function readWorkersAiPayload(response, promoteReasoningToContent = false) {
     if (typeof response === 'string')
         return { content: response };
     if (!response || typeof response !== 'object')
@@ -27,7 +21,7 @@ function readWorkersAiPayload(response) {
         if (message) {
             content = extractTextContent(message.content);
             reasoning = firstNonEmptyString(message.reasoning_content, message.reasoning);
-            if (!content.trim() && reasoning)
+            if (!content.trim() && reasoning && promoteReasoningToContent)
                 content = reasoning;
         }
         if (typeof choice?.finish_reason === 'string')
@@ -42,7 +36,9 @@ function readWorkersAiPayload(response) {
         : undefined;
     const toolCalls = readOpenAiToolCalls(messageRecord?.tool_calls);
     if (!content.trim()) {
-        const fallback = firstNonEmptyString(container.response, record.response, record.reasoning_content, record.reasoning, record.text, record.output);
+        const fallback = promoteReasoningToContent
+            ? firstNonEmptyString(container.response, record.response, record.reasoning_content, record.reasoning, record.text, record.output)
+            : firstNonEmptyString(container.response, record.response, record.text, record.output);
         if (fallback)
             content = fallback;
     }
@@ -89,26 +85,7 @@ function readWorkersAiStreamChunk(payload) {
             reasoning = reasoningPiece;
         if (typeof choice?.finish_reason === 'string')
             finishReason = choice.finish_reason;
-        const rawToolCalls = Array.isArray(delta.tool_calls) ? delta.tool_calls : [];
-        const collected = [];
-        rawToolCalls.forEach((item, position) => {
-            if (!item || typeof item !== 'object')
-                return;
-            const call = item;
-            const fn = call.function && typeof call.function === 'object' ? call.function : call;
-            const index = typeof call.index === 'number' ? call.index : position;
-            const id = typeof call.id === 'string' && call.id ? call.id : undefined;
-            const name = typeof fn.name === 'string' && fn.name ? fn.name : undefined;
-            const args = typeof fn.arguments === 'string' ? fn.arguments : undefined;
-            if (id !== undefined || name !== undefined || args !== undefined) {
-                collected.push({
-                    index,
-                    ...(id !== undefined ? { id } : {}),
-                    ...(name !== undefined ? { name } : {}),
-                    ...(args !== undefined ? { arguments: args } : {}),
-                });
-            }
-        });
+        const collected = extractOpenAiToolCallDeltas(delta.tool_calls);
         if (collected.length > 0)
             toolCallDeltas = collected;
     }
@@ -192,6 +169,7 @@ export function createWorkersAiChatDriver(options) {
             messages,
             explicitThinking,
             disableThinking,
+            promoteReasoning: ctx.policy.promoteReasoningToContent === true,
             tools: chatInput.tools,
             toolChoice: chatInput.toolChoice,
         };
@@ -243,7 +221,7 @@ export function createWorkersAiChatDriver(options) {
             let usageAcc;
             const callOnce = async (tokenLimit, plain) => {
                 const response = await runBinding(prepared, ctx, buildBody(prepared, tokenLimit, plain));
-                const payload = readWorkersAiPayload(response);
+                const payload = readWorkersAiPayload(response, prepared.promoteReasoning);
                 usageAcc = collectUsage(usageAcc, payload.usage);
                 return payload;
             };
@@ -254,7 +232,9 @@ export function createWorkersAiChatDriver(options) {
                 catch (error) {
                     const message = messageOf(error);
                     const aborted = isModelCallError(error) && error.code === 'ABORTED';
-                    if (!aborted && /response_format|chat_template|json mode|unsupported|invalid|HTTP 400|HTTP 422/i.test(message)) {
+                    if (!aborted &&
+                        (isParameterUnsupportedError(error) ||
+                            /response_format|chat_template|json mode|unsupported/i.test(message))) {
                         try {
                             return await callOnce(tokenLimit, true);
                         }
@@ -298,7 +278,7 @@ export function createWorkersAiChatDriver(options) {
                 let reasoning = '';
                 let finishReason;
                 let usage;
-                const toolCallAcc = new Map();
+                const toolCallAcc = createToolCallAccumulator();
                 const handleChunk = (payload) => {
                     const delta = readWorkersAiStreamChunk(payload);
                     if (delta.error !== undefined) {
@@ -308,18 +288,8 @@ export function createWorkersAiChatDriver(options) {
                         usage = collectUsage(usage, delta.usage);
                     if (delta.finishReason !== undefined)
                         finishReason = delta.finishReason;
-                    if (delta.toolCallDeltas) {
-                        for (const item of delta.toolCallDeltas) {
-                            const current = toolCallAcc.get(item.index) ?? { id: '', name: '', arguments: '' };
-                            if (item.id)
-                                current.id = item.id;
-                            if (item.name)
-                                current.name += item.name;
-                            if (item.arguments)
-                                current.arguments += item.arguments;
-                            toolCallAcc.set(item.index, current);
-                        }
-                    }
+                    if (delta.toolCallDeltas)
+                        mergeToolCallDeltas(toolCallAcc, delta.toolCallDeltas);
                     if (delta.text !== undefined || delta.reasoning !== undefined) {
                         if (delta.text !== undefined)
                             content += delta.text;
@@ -395,18 +365,18 @@ export function createWorkersAiChatDriver(options) {
                         throw withModelCallErrorUsage(failure, usage);
                     }
                 }
-                const effectiveContent = content.trim() ? content : (reasoning || content);
-                const toolCalls = [];
-                for (const [index, item] of [...toolCallAcc.entries()].sort((a, b) => a[0] - b[0])) {
-                    if (item.name)
-                        toolCalls.push({ id: item.id || `call_${index}`, name: item.name, arguments: item.arguments });
-                }
+                const effectiveContent = content.trim()
+                    ? content
+                    : prepared.promoteReasoning
+                        ? (reasoning || content)
+                        : content;
+                const toolCalls = collectToolCalls(toolCallAcc);
                 return {
                     content: effectiveContent,
                     ...(reasoning ? { reasoning } : {}),
                     ...(finishReason !== undefined ? { finishReason } : {}),
                     ...(usage ? { usage } : {}),
-                    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+                    ...(toolCalls !== undefined ? { toolCalls } : {}),
                 };
             };
             const streamWithPlainFallback = async (tokenLimit, sink) => {

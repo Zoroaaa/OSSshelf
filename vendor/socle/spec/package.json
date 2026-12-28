@@ -1,6 +1,6 @@
 {
   "name": "@socle/spec",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Socle 共享契约：调用策略、operation 与多模态输入输出、driver、Ports 与事件类型（纯类型与常量，无运行时依赖）",
   "type": "module",
   "main": "./dist/index.js",

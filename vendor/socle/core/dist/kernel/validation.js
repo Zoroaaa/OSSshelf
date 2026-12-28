@@ -140,13 +140,30 @@ export function deepEqual(a, b) {
     }
     return false;
 }
+function canonicalKey(value) {
+    if (value === null)
+        return 'null';
+    if (typeof value === 'object') {
+        if (Array.isArray(value))
+            return `[${value.map(canonicalKey).join(',')}]`;
+        const record = value;
+        return `{${Object.keys(record)
+            .sort()
+            .map(key => `${JSON.stringify(key)}:${canonicalKey(record[key])}`)
+            .join(',')}}`;
+    }
+    if (typeof value === 'number' && Object.is(value, -0))
+        return 'num:0';
+    return `${typeof value}:${JSON.stringify(value)}`;
+}
 function childPath(path, key) {
     return /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
 }
 /**
- * JSON Schema 子集校验：type / enum / const / properties / required / additionalProperties /
- * items（单 schema 与元组） / uniqueItems / minItems / maxItems / minLength / maxLength / pattern /
- * minimum / maximum / exclusiveMinimum / exclusiveMaximum / allOf / anyOf / oneOf / not / boolean schema。
+ * JSON Schema 子集校验：type / enum / const / properties / required / additionalProperties / dependentRequired /
+ * items（单 schema 与元组）/ prefixItems / uniqueItems (O(n)) / minItems / maxItems / minLength / maxLength /
+ * pattern / minimum / maximum / exclusiveMinimum / exclusiveMaximum / multipleOf /
+ * allOf / anyOf / oneOf / not / if-then-else / boolean schema。
  * 未知关键字忽略；不依赖 eval，可在 Workers 与 Node 下运行。
  */
 export function validateJsonSchema(schema, value, path = '$') {
@@ -206,6 +223,13 @@ export function validateJsonSchema(schema, value, path = '$') {
         if (typeof s.exclusiveMaximum === 'number' && value >= s.exclusiveMaximum) {
             issues.push({ path, message: `必须小于 ${s.exclusiveMaximum}` });
         }
+        if (typeof s.multipleOf === 'number' && s.multipleOf > 0 && Number.isFinite(s.multipleOf)) {
+            const quotient = value / s.multipleOf;
+            const epsilon = 1e-10 * Math.max(1, Math.abs(quotient));
+            if (Math.abs(quotient - Math.round(quotient)) > epsilon) {
+                issues.push({ path, message: `必须是 ${s.multipleOf} 的倍数` });
+            }
+        }
     }
     if (Array.isArray(value)) {
         if (typeof s.minItems === 'number' && value.length < s.minItems) {
@@ -215,16 +239,34 @@ export function validateJsonSchema(schema, value, path = '$') {
             issues.push({ path, message: `元素个数不能多于 ${s.maxItems}` });
         }
         if (s.uniqueItems === true) {
+            const seen = new Map();
             for (let i = 0; i < value.length; i += 1) {
-                for (let j = i + 1; j < value.length; j += 1) {
-                    if (deepEqual(value[i], value[j])) {
-                        issues.push({ path: `${path}[${j}]`, message: `数组元素不能重复（与下标 ${i} 相同）` });
-                        break;
-                    }
+                const key = canonicalKey(value[i]);
+                const first = seen.get(key);
+                if (first !== undefined) {
+                    issues.push({ path: `${path}[${i}]`, message: `数组元素不能重复（与下标 ${first} 相同）` });
+                }
+                else {
+                    seen.set(key, i);
                 }
             }
         }
-        if (Array.isArray(s.items)) {
+        if (Array.isArray(s.prefixItems)) {
+            const prefixSchemas = s.prefixItems;
+            value.forEach((item, index) => {
+                const itemSchema = prefixSchemas[index];
+                if (itemSchema !== undefined) {
+                    issues.push(...validateJsonSchema(itemSchema, item, `${path}[${index}]`));
+                }
+                else if (s.items === false) {
+                    issues.push({ path: `${path}[${index}]`, message: '不允许超出 prefixItems 长度的额外元素' });
+                }
+                else if (typeof s.items === 'object' || s.items === true) {
+                    issues.push(...validateJsonSchema(s.items, item, `${path}[${index}]`));
+                }
+            });
+        }
+        else if (Array.isArray(s.items)) {
             const tupleSchemas = s.items;
             value.forEach((item, index) => {
                 const itemSchema = tupleSchemas[index];
@@ -251,6 +293,17 @@ export function validateJsonSchema(schema, value, path = '$') {
             for (const key of s.required) {
                 if (typeof key === 'string' && !Object.prototype.hasOwnProperty.call(value, key)) {
                     issues.push({ path: childPath(path, key), message: '缺少必填字段' });
+                }
+            }
+        }
+        if (isRecord(s.dependentRequired)) {
+            for (const [trigger, deps] of Object.entries(s.dependentRequired)) {
+                if (!Object.prototype.hasOwnProperty.call(value, trigger) || !Array.isArray(deps))
+                    continue;
+                for (const dep of deps) {
+                    if (typeof dep === 'string' && !Object.prototype.hasOwnProperty.call(value, dep)) {
+                        issues.push({ path: childPath(path, dep), message: `存在字段「${trigger}」时必须同时提供「${dep}」` });
+                    }
                 }
             }
         }
@@ -293,6 +346,15 @@ export function validateJsonSchema(schema, value, path = '$') {
     if (Object.prototype.hasOwnProperty.call(s, 'not')) {
         if (validateJsonSchema(s.not, value, path).length === 0) {
             issues.push({ path, message: '不得满足 not 描述' });
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(s, 'if')) {
+        const condMatched = validateJsonSchema(s.if, value, path).length === 0;
+        if (condMatched && Object.prototype.hasOwnProperty.call(s, 'then')) {
+            issues.push(...validateJsonSchema(s.then, value, path));
+        }
+        else if (!condMatched && Object.prototype.hasOwnProperty.call(s, 'else')) {
+            issues.push(...validateJsonSchema(s.else, value, path));
         }
     }
     return issues;

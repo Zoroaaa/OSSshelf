@@ -18,6 +18,7 @@ const TOP_LEVEL_KEYS = [
     'limits',
     'requires',
     'agent',
+    'pipeline',
     'tests',
 ];
 const MODEL_CONFIG_KEYS = [
@@ -30,18 +31,29 @@ const MODEL_CONFIG_KEYS = [
     'maxRetriesPerTarget',
     'systemPrompt',
     'thinking',
+    'promoteReasoningToContent',
+    'hedgeAfterMs',
 ];
 const LIMIT_KEYS = ['timeoutMs', 'maxRetriesPerLayer'];
 const REQUIRES_KEYS = ['executor', 'hooks', 'tools', 'retrievers', 'ports'];
 const OUTPUT_KEYS = ['schema', 'format'];
 const PROMPT_KEYS = ['template', 'system', 'images'];
-const AGENT_KEYS = ['maxSteps', 'toolChoice'];
+const AGENT_KEYS = [
+    'maxSteps',
+    'toolChoice',
+    'parallelTools',
+    'maxToolConcurrency',
+    'toolTimeoutMs',
+    'maxToolOutputBytes',
+    'onMaxSteps',
+];
 const TEST_SAMPLE_KEYS = ['name', 'input', 'params', 'modelOutput', 'expected'];
 /** 内置执行器各自绑定的操作契约：声明错操作在 manifest 校验期拒绝 */
 export const BUILTIN_EXECUTOR_OPERATIONS = {
     'single-shot': 'chat',
     agent: 'chat',
     embed: 'embed',
+    rerank: 'rerank',
     transcribe: 'transcribe',
     image: 'image',
 };
@@ -288,7 +300,102 @@ function validateAgentConfig(agent, issues) {
             result.toolChoice = agent.toolChoice;
         }
     }
+    if (agent.parallelTools !== undefined) {
+        if (typeof agent.parallelTools !== 'boolean') {
+            issues.push({ path: '$.agent.parallelTools', message: 'agent.parallelTools 必须是布尔值' });
+        }
+        else
+            result.parallelTools = agent.parallelTools;
+    }
+    if (agent.maxToolConcurrency !== undefined) {
+        if (typeof agent.maxToolConcurrency !== 'number' ||
+            !Number.isInteger(agent.maxToolConcurrency) ||
+            agent.maxToolConcurrency < 1 ||
+            agent.maxToolConcurrency > 16) {
+            issues.push({ path: '$.agent.maxToolConcurrency', message: 'agent.maxToolConcurrency 必须是 1-16 的整数' });
+        }
+        else
+            result.maxToolConcurrency = agent.maxToolConcurrency;
+    }
+    if (agent.toolTimeoutMs !== undefined) {
+        if (typeof agent.toolTimeoutMs !== 'number' || !Number.isFinite(agent.toolTimeoutMs) || agent.toolTimeoutMs <= 0) {
+            issues.push({ path: '$.agent.toolTimeoutMs', message: 'agent.toolTimeoutMs 必须是正数' });
+        }
+        else
+            result.toolTimeoutMs = agent.toolTimeoutMs;
+    }
+    if (agent.maxToolOutputBytes !== undefined) {
+        if (typeof agent.maxToolOutputBytes !== 'number' ||
+            !Number.isInteger(agent.maxToolOutputBytes) ||
+            agent.maxToolOutputBytes < 64) {
+            issues.push({ path: '$.agent.maxToolOutputBytes', message: 'agent.maxToolOutputBytes 必须是 >=64 的整数' });
+        }
+        else
+            result.maxToolOutputBytes = agent.maxToolOutputBytes;
+    }
+    if (agent.onMaxSteps !== undefined) {
+        if (agent.onMaxSteps !== 'fail' && agent.onMaxSteps !== 'summarize') {
+            issues.push({ path: '$.agent.onMaxSteps', message: 'agent.onMaxSteps 仅支持 fail / summarize' });
+        }
+        else
+            result.onMaxSteps = agent.onMaxSteps;
+    }
     return result;
+}
+function validatePipelineConfig(raw, issues) {
+    if (raw === undefined)
+        return undefined;
+    if (!isPlainObject(raw)) {
+        issues.push({ path: '$.pipeline', message: 'pipeline 必须是对象' });
+        return undefined;
+    }
+    checkUnknownKeys(raw, ['steps'], '$.pipeline', issues);
+    if (!Array.isArray(raw.steps) || raw.steps.length === 0) {
+        issues.push({ path: '$.pipeline.steps', message: 'pipeline.steps 必须是非空数组' });
+        return undefined;
+    }
+    if (raw.steps.length > 32) {
+        issues.push({ path: '$.pipeline.steps', message: 'pipeline.steps 不能超过 32 步' });
+        return undefined;
+    }
+    const seen = new Set();
+    const steps = [];
+    raw.steps.forEach((entry, index) => {
+        const base = `$.pipeline.steps[${index}]`;
+        if (!isPlainObject(entry)) {
+            issues.push({ path: base, message: '步骤必须是对象' });
+            return;
+        }
+        checkUnknownKeys(entry, ['id', 'componentId', 'inputMap', 'optional'], base, issues);
+        if (typeof entry.id !== 'string' || !ID_RE.test(entry.id)) {
+            issues.push({ path: `${base}.id`, message: '步骤 id 无效' });
+            return;
+        }
+        if (seen.has(entry.id)) {
+            issues.push({ path: `${base}.id`, message: `步骤 id 重复：${entry.id}` });
+            return;
+        }
+        seen.add(entry.id);
+        if (typeof entry.componentId !== 'string' || !entry.componentId.trim()) {
+            issues.push({ path: `${base}.componentId`, message: 'componentId 必须是非空字符串' });
+            return;
+        }
+        if (entry.inputMap !== undefined && !isPlainObject(entry.inputMap)) {
+            issues.push({ path: `${base}.inputMap`, message: 'inputMap 必须是对象' });
+            return;
+        }
+        if (entry.optional !== undefined && typeof entry.optional !== 'boolean') {
+            issues.push({ path: `${base}.optional`, message: 'optional 必须是布尔值' });
+            return;
+        }
+        steps.push({
+            id: entry.id,
+            componentId: entry.componentId.trim(),
+            ...(entry.inputMap !== undefined ? { inputMap: { ...entry.inputMap } } : {}),
+            ...(entry.optional !== undefined ? { optional: entry.optional } : {}),
+        });
+    });
+    return { steps };
 }
 function validateTests(tests, issues) {
     if (tests === undefined)
@@ -469,6 +576,7 @@ export function validateComponentManifest(value) {
     const limits = validateLimits(record.limits, issues);
     const requires = validateRequires(record.requires, issues);
     const agentConfig = validateAgentConfig(record.agent, issues);
+    const pipelineConfig = validatePipelineConfig(record.pipeline, issues);
     const tests = validateTests(record.tests, issues);
     // 内置执行器绑定各自的操作契约：声明错误操作在加载期拒绝
     const effectiveExecutor = requires?.executor ?? (typeof record.kind === 'string' ? record.kind.trim() : undefined);
@@ -512,6 +620,7 @@ export function validateComponentManifest(value) {
         ...(limits !== undefined ? { limits } : {}),
         ...(requires !== undefined ? { requires } : {}),
         ...(agentConfig !== undefined ? { agent: agentConfig } : {}),
+        ...(pipelineConfig !== undefined ? { pipeline: pipelineConfig } : {}),
         ...(tests !== undefined ? { tests } : {}),
     };
     return { ok: true, manifest };

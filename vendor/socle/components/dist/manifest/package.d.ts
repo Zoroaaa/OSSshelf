@@ -12,6 +12,11 @@ export interface ComponentPackagePluginDeclaration {
     /** 声明权限（可为空数组，但字段必须显式给出），全部被宿主授予后才允许加载 */
     permissions: string[];
 }
+export interface ComponentPackageProvenance {
+    publisher?: string;
+    commit?: string;
+    builtAt?: string;
+}
 /** 组件包描述符：由 package.json 的 name / version / description 与 socle 字段组装 */
 export interface ComponentPackageDescriptor {
     name: string;
@@ -21,6 +26,9 @@ export interface ComponentPackageDescriptor {
     /** 相对包根目录的 manifest JSON 路径（已规范化，不含前导 ./） */
     components: string[];
     plugin?: ComponentPackagePluginDeclaration;
+    /** 可选内容完整性摘要（如 sha512-...）与来源元数据 */
+    integrity?: string;
+    provenance?: ComponentPackageProvenance;
 }
 export type PackageValidationResult = {
     ok: true;

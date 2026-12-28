@@ -73,6 +73,9 @@ importers:
       '@socle/catalog':
         specifier: file:../../vendor/socle/catalog
         version: file:vendor/socle/catalog
+      '@socle/client-sdk':
+        specifier: file:../../vendor/socle/client-sdk
+        version: file:vendor/socle/client-sdk
       '@socle/components':
         specifier: file:../../vendor/socle/components
         version: file:vendor/socle/components
@@ -10450,6 +10453,14 @@ packages:
     name: '@socle/catalog'
     dependencies:
       '@socle/spec': file:vendor/socle/spec
+    dev: false
+
+  file:vendor/socle/client-sdk:
+    resolution: {directory: vendor/socle/client-sdk, type: directory}
+    name: '@socle/client-sdk'
+    dependencies:
+      '@socle/components': file:vendor/socle/components
+      '@socle/core': file:vendor/socle/core
     dev: false
 
   file:vendor/socle/components:

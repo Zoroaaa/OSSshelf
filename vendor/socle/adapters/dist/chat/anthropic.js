@@ -1,4 +1,4 @@
-import { ModelCallError, withModelCallErrorUsage, } from '@socle/core';
+import { ModelCallError, parseBase64DataUrl as parseCoreBase64DataUrl, parseRetryAfterMs, withModelCallErrorUsage, } from '@socle/core';
 import { applySystemPrompt, assertChatInput, classifyTransportError, collectUsage, extractProviderErrorDetail, firstNonEmptyString, flattenMessageText, mergeErrorUsage, normalizeUsage, } from './chat-helpers.js';
 import { readSseMessages } from './sse.js';
 const DEFAULT_ANTHROPIC_MAX_TOKENS = 4096;
@@ -14,17 +14,6 @@ function parseToolArguments(argumentsText) {
     catch {
         return {};
     }
-}
-function parseRetryAfterMs(header) {
-    if (!header)
-        return undefined;
-    const seconds = Number(header);
-    if (Number.isFinite(seconds) && seconds >= 0)
-        return seconds * 1000;
-    const at = Date.parse(header);
-    if (!Number.isNaN(at))
-        return Math.max(0, at - Date.now());
-    return undefined;
 }
 function createHttpError(status, body, retryAfterMs) {
     const detail = extractProviderErrorDetail(body);
@@ -60,15 +49,6 @@ function createStreamEventError(record) {
     }
     return new ModelCallError('SERVER', message, { retryable: true });
 }
-function parseBase64DataUrl(dataUrl, path, label) {
-    const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl);
-    const mediaType = match?.[1];
-    const data = match?.[2];
-    if (!mediaType || !data) {
-        throw new ModelCallError('INVALID_INPUT', `${path} 需要 base64 ${label} data URL`, { retryable: false });
-    }
-    return { mediaType, data };
-}
 function toAnthropicBlocks(message, path) {
     if (typeof message.content === 'string') {
         return message.content ? [{ type: 'text', text: message.content }] : [];
@@ -76,25 +56,27 @@ function toAnthropicBlocks(message, path) {
     const blocks = [];
     for (const part of message.content) {
         if (part.type === 'text') {
-            if (part.text)
-                blocks.push({ type: 'text', text: part.text });
+            if (part.text) {
+                blocks.push({
+                    type: 'text',
+                    text: part.text,
+                    ...(part.cacheHint === 'ephemeral' ? { cache_control: { type: 'ephemeral' } } : {}),
+                });
+            }
             continue;
         }
         if (part.type === 'file') {
-            const parsedFile = parseBase64DataUrl(part.dataUrl, path, '文件');
-            if (parsedFile.mediaType !== 'application/pdf') {
-                throw new ModelCallError('INVALID_INPUT', `${path} 的文件附件仅支持 application/pdf`, { retryable: false });
-            }
+            const parsedFile = parseCoreBase64DataUrl(part.dataUrl, path, { exactMime: 'application/pdf' });
             blocks.push({
                 type: 'document',
-                source: { type: 'base64', media_type: parsedFile.mediaType, data: parsedFile.data },
+                source: { type: 'base64', media_type: parsedFile.mimeType, data: parsedFile.base64 },
             });
             continue;
         }
-        const parsed = parseBase64DataUrl(part.dataUrl, path, '图片');
+        const parsed = parseCoreBase64DataUrl(part.dataUrl, path);
         blocks.push({
             type: 'image',
-            source: { type: 'base64', media_type: parsed.mediaType, data: parsed.data },
+            source: { type: 'base64', media_type: parsed.mimeType, data: parsed.base64 },
         });
     }
     return blocks;
@@ -118,7 +100,7 @@ function mapStopReason(stopReason) {
         return 'tool_calls';
     return stopReason;
 }
-function readAnthropicPayload(payload) {
+function readAnthropicPayload(payload, promoteReasoningToContent = false, structuredToolName) {
     if (!payload || typeof payload !== 'object')
         return { content: '' };
     const record = payload;
@@ -135,16 +117,28 @@ function readAnthropicPayload(payload) {
         if (item.type === 'thinking' && typeof item.thinking === 'string')
             thinkingParts.push(item.thinking);
         if (item.type === 'tool_use' && typeof item.name === 'string' && item.name) {
-            toolCalls.push({
-                id: typeof item.id === 'string' && item.id ? item.id : `call_${toolCalls.length}`,
-                name: item.name,
-                arguments: JSON.stringify(item.input && typeof item.input === 'object' ? item.input : {}),
-            });
+            const serialized = JSON.stringify(item.input && typeof item.input === 'object' ? item.input : {});
+            if (structuredToolName && item.name === structuredToolName) {
+                text = serialized;
+            }
+            else {
+                toolCalls.push({
+                    id: typeof item.id === 'string' && item.id ? item.id : `call_${toolCalls.length}`,
+                    name: item.name,
+                    arguments: serialized,
+                });
+            }
         }
     }
     const reasoning = firstNonEmptyString(thinkingParts.join(''));
-    // 推理模型可能只返回 thinking 块（text 为空），按正文兜底
-    const content = text.trim() ? text : toolCalls.length > 0 ? '' : (reasoning ?? '');
+    // 默认不把 thinking 块静默冒充为正文；仅显式启用 promoteReasoningToContent 时回落
+    const content = text.trim()
+        ? text
+        : toolCalls.length > 0
+            ? ''
+            : promoteReasoningToContent
+                ? (reasoning ?? '')
+                : '';
     const stopReason = typeof record.stop_reason === 'string' ? record.stop_reason : undefined;
     const finishReason = mapStopReason(stopReason);
     const usage = normalizeUsage(record.usage);
@@ -261,6 +255,7 @@ export function createAnthropicChatDriver(options = {}) {
         const body = { model, messages, max_tokens: ctx.policy.maxTokens ?? defaultMaxTokens };
         if (systemParts.length > 0)
             body.system = systemParts.join('\n\n');
+        let structuredToolName;
         if (chatInput.tools && chatInput.tools.length > 0) {
             body.tools = chatInput.tools.map(tool => ({
                 name: tool.name,
@@ -275,6 +270,20 @@ export function createAnthropicChatDriver(options = {}) {
                 body.tool_choice = { type: 'any' };
             else if (chatInput.toolChoice === 'none')
                 body.tool_choice = { type: 'none' };
+        }
+        else if (ctx.policy.output?.strict === true &&
+            ctx.policy.output.schema &&
+            typeof ctx.policy.output.schema === 'object') {
+            // 无外部工具且开启严格结构化输出时，使用强制 tool_use 保证 schema 形状稳定
+            structuredToolName = ctx.policy.output.schemaName ?? 'socle_structured_output';
+            body.tools = [
+                {
+                    name: structuredToolName,
+                    description: 'Return the structured output matching the schema.',
+                    input_schema: ctx.policy.output.schema,
+                },
+            ];
+            body.tool_choice = { type: 'tool', name: structuredToolName };
         }
         const thinking = ctx.policy.thinking;
         if (thinking?.enabled === true) {
@@ -295,7 +304,15 @@ export function createAnthropicChatDriver(options = {}) {
         };
         if (apiKey)
             headers['x-api-key'] = apiKey;
-        return { provider, model, url, headers, body };
+        return {
+            provider,
+            model,
+            url,
+            headers,
+            body,
+            structuredToolName,
+            promoteReasoning: ctx.policy.promoteReasoningToContent === true,
+        };
     };
     const post = async (prepared, ctx, requestBody) => {
         try {
@@ -343,7 +360,7 @@ export function createAnthropicChatDriver(options = {}) {
                         cause: error,
                     });
                 }
-                const payload = readAnthropicPayload(parsedBody);
+                const payload = readAnthropicPayload(parsedBody, prepared.promoteReasoning, prepared.structuredToolName);
                 usageAcc = collectUsage(usageAcc, payload.usage);
                 return payload;
             };
@@ -542,8 +559,14 @@ export function createAnthropicChatDriver(options = {}) {
                             : '{}');
                     toolCalls.push({ id: item.id || `call_${index}`, name: item.name, arguments: args });
                 }
-                // 与一次性响应一致：仅有 thinking 块时按正文兜底
-                const content = text.trim() ? text : toolCalls.length > 0 ? '' : (reasoning ?? '');
+                // 默认不把 thinking 块静默冒充为正文；仅显式启用 promoteReasoningToContent 时回落
+                const content = text.trim()
+                    ? text
+                    : toolCalls.length > 0
+                        ? ''
+                        : prepared.promoteReasoning
+                            ? (reasoning ?? '')
+                            : '';
                 const finishReason = mapStopReason(stopReason);
                 return {
                     content,

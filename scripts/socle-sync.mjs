@@ -16,7 +16,7 @@
  * 只写入 out / components-out 目录；不调用 npm / .npmrc，也不需要注册中心写入密钥（分发口公开只读）
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
@@ -30,6 +30,7 @@ const BUILTIN_SHORT_NAMES = [
   'adapters',
   'catalog',
   'components',
+  'client-sdk',
   'loader',
   'server',
   'registry',
@@ -544,32 +545,51 @@ async function main() {
   };
 
   for (const { name, entry, sha1, sha512, files } of downloaded) {
-    const targetDir = join(outDir, shortNameOf(name));
-    rmSync(targetDir, { recursive: true, force: true });
-    for (const file of files) {
-      if (file.path === 'package.json') {
-        const packageJson = JSON.parse(file.data.toString('utf8'));
-        if (packageJson.dependencies && typeof packageJson.dependencies === 'object') {
-          for (const dep of Object.keys(packageJson.dependencies)) {
-            if (dep.startsWith('@socle/')) {
-              packageJson.dependencies[dep] = `file:../${shortNameOf(dep)}`;
+    const shortName = shortNameOf(name);
+    const targetDir = join(outDir, shortName);
+    const stagingDir = join(outDir, `.staging-${shortName}-${process.pid}-${Date.now()}`);
+    const backupDir = join(outDir, `.backup-${shortName}-${process.pid}-${Date.now()}`);
+    rmSync(stagingDir, { recursive: true, force: true });
+    mkdirSync(stagingDir, { recursive: true });
+    try {
+      for (const file of files) {
+        if (file.path === 'package.json') {
+          const packageJson = JSON.parse(file.data.toString('utf8'));
+          if (packageJson.dependencies && typeof packageJson.dependencies === 'object') {
+            for (const dep of Object.keys(packageJson.dependencies)) {
+              if (dep.startsWith('@socle/')) {
+                packageJson.dependencies[dep] = `file:../${shortNameOf(dep)}`;
+              }
             }
           }
+          writeFileSync(join(stagingDir, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`);
+        } else {
+          const targetFile = join(stagingDir, file.path);
+          const normalized = normalize(targetFile);
+          if (!normalized.startsWith(normalize(stagingDir))) fail(`非法文件路径：${file.path}`);
+          mkdirSync(dirname(normalized), { recursive: true });
+          writeFileSync(normalized, file.data);
         }
-        writeFileSync(join(targetDir, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`);
-      } else {
-        const targetFile = join(targetDir, file.path);
-        const normalized = normalize(targetFile);
-        if (!normalized.startsWith(normalize(targetDir))) fail(`非法文件路径：${file.path}`);
-        mkdirSync(dirname(normalized), { recursive: true });
-        writeFileSync(normalized, file.data);
       }
+      // 先解包至临时目录再原子切换，避免写入中断破坏现有 vendor 目录
+      const hadTarget = existsSync(targetDir);
+      if (hadTarget) renameSync(targetDir, backupDir);
+      try {
+        renameSync(stagingDir, targetDir);
+      } catch (swapError) {
+        if (hadTarget && existsSync(backupDir)) renameSync(backupDir, targetDir);
+        throw swapError;
+      }
+      if (hadTarget && existsSync(backupDir)) rmSync(backupDir, { recursive: true, force: true });
+    } catch (error) {
+      rmSync(stagingDir, { recursive: true, force: true });
+      throw error;
     }
     lock.packages[name] = {
       version: entry.version,
       sha1,
       sha512,
-      dir: shortNameOf(name),
+      dir: shortName,
     };
     console.log(`synced ${name}@${entry.version} -> ${relative(process.cwd(), targetDir)}`);
   }

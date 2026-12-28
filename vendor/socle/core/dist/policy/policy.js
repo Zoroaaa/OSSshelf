@@ -22,11 +22,18 @@ export function mergePolicyLayers(layers) {
             if (value === undefined)
                 continue;
             if (key === 'thinking' && merged.thinking !== undefined) {
-                // 先出现的层优先级更高：以它为准，低层只补缺
-                merged.thinking = {
-                    ...value,
-                    ...merged.thinking,
-                };
+                if (value !== null &&
+                    typeof value === 'object' &&
+                    !Array.isArray(value) &&
+                    merged.thinking !== null &&
+                    typeof merged.thinking === 'object' &&
+                    !Array.isArray(merged.thinking)) {
+                    // 先出现的层优先级更高：以它为准，低层只补缺
+                    merged.thinking = {
+                        ...value,
+                        ...merged.thinking,
+                    };
+                }
                 continue;
             }
             if (merged[key] === undefined)
@@ -140,6 +147,12 @@ export function assertTargetSettings(value, path) {
     if (record.thinking !== undefined) {
         settings.thinking = assertThinking(record.thinking, `${path}.thinking`);
     }
+    if (record.promoteReasoningToContent !== undefined) {
+        if (typeof record.promoteReasoningToContent !== 'boolean') {
+            throw new PolicyError(`${path}.promoteReasoningToContent 必须是布尔值`);
+        }
+        settings.promoteReasoningToContent = record.promoteReasoningToContent;
+    }
     return settings;
 }
 function assertTarget(target, index) {
@@ -205,6 +218,13 @@ export function resolveModelPolicy(input, fallbackOperation = DEFAULT_OPERATION)
     let thinking;
     if (merged.thinking !== undefined)
         thinking = assertThinking(merged.thinking, 'thinking');
+    if (merged.promoteReasoningToContent !== undefined && typeof merged.promoteReasoningToContent !== 'boolean') {
+        throw new PolicyError('promoteReasoningToContent 必须是布尔值');
+    }
+    if (merged.hedgeAfterMs !== undefined &&
+        (typeof merged.hedgeAfterMs !== 'number' || !Number.isFinite(merged.hedgeAfterMs) || merged.hedgeAfterMs <= 0)) {
+        throw new PolicyError('hedgeAfterMs 必须是正数');
+    }
     const output = merged.output;
     const json = merged.json ?? Boolean(output && (output.schema !== undefined || output.validate !== undefined));
     const resolved = { operation, targets, json, maxRetriesPerTarget };
@@ -218,19 +238,27 @@ export function resolveModelPolicy(input, fallbackOperation = DEFAULT_OPERATION)
         resolved.systemPrompt = systemPrompt;
     if (thinking !== undefined)
         resolved.thinking = thinking;
+    if (merged.promoteReasoningToContent !== undefined) {
+        resolved.promoteReasoningToContent = merged.promoteReasoningToContent;
+    }
+    if (merged.hedgeAfterMs !== undefined)
+        resolved.hedgeAfterMs = merged.hedgeAfterMs;
     if (output !== undefined)
         resolved.output = output;
     return resolved;
 }
 /**
- * 计算单个目标的生效策略：target.settings 覆盖 host/component 默认，但 user/call 覆盖仍优先。
- * 这样「模型默认参数」可以压过全局默认值，而调试台等单次调用覆盖不会被模型默认吃掉。
+ * 计算单个目标的生效策略：
+ * - target.settings 覆盖 host 默认（模型推荐参数高于全局默认值）
+ * - 但 component 显式声明且 host 未覆盖的字段不被 target.settings 静默冲掉（如确定性分类器的 temperature: 0）
+ * - user / call 显式覆盖始终最高优先；thinking 子字段继续跨层合并
  */
 export function resolvePolicyForTarget(input, fallbackOperation, settings) {
     if (!settings || Object.keys(settings).length === 0)
         return resolveModelPolicy(input, fallbackOperation);
     const layers = isPolicyLayers(input) ? input : input ? { call: input } : {};
     const host = layers.host;
+    const component = layers.component;
     const hostMerged = { ...(host ?? {}) };
     // 跳过 undefined 键，避免 { temperature: undefined } 把 host 默认值冲掉
     for (const [key, value] of Object.entries(settings)) {
@@ -238,11 +266,23 @@ export function resolvePolicyForTarget(input, fallbackOperation, settings) {
             continue;
         if (key === 'thinking') {
             const thinkingMerged = { ...(host?.thinking ?? {}) };
+            const componentThinking = component?.thinking;
             for (const [tKey, tValue] of Object.entries(value)) {
-                if (tValue !== undefined)
-                    thinkingMerged[tKey] = tValue;
+                if (tValue === undefined)
+                    continue;
+                // 若 component 明确设置了 enabled/budgetTokens 且 host 未设置，保留 component 语义，仅补齐 param 等缺省字段
+                if (tKey !== 'param' &&
+                    host?.thinking?.[tKey] === undefined &&
+                    componentThinking?.[tKey] !== undefined) {
+                    continue;
+                }
+                thinkingMerged[tKey] = tValue;
             }
             hostMerged.thinking = thinkingMerged;
+            continue;
+        }
+        if (host?.[key] === undefined &&
+            component?.[key] !== undefined) {
             continue;
         }
         hostMerged[key] = value;

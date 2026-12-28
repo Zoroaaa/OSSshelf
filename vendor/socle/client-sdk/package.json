@@ -1,0 +1,30 @@
+{
+  "name": "@socle/client-sdk",
+  "version": "0.1.0",
+  "description": "Socle 宿主客户端 SDK：消除跨仓库重复的组件包管理、控制面快照同步与脱敏用量回报",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@socle/components": "file:../components",
+    "@socle/core": "file:../core"
+  },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  }
+}

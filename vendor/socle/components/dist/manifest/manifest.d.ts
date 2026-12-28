@@ -14,16 +14,36 @@ export interface ComponentPromptConfig {
     /** 图片附件模板：渲染结果须为 base64 data URL，按声明顺序附加到用户消息 */
     images?: string[];
 }
-/** Agent 执行器配置：工具调用循环的最大步数与工具选择策略 */
+/** Agent 执行器配置：工具调用循环的最大步数、并行并发、超时截断、收尾策略与工具选择策略 */
 export interface ComponentAgentConfig {
     maxSteps?: number;
     toolChoice?: 'auto' | 'none' | 'required';
+    /** 同一轮多个工具调用是否并行执行（默认 false，保持严格顺序兼容） */
+    parallelTools?: boolean;
+    /** 并行工具执行最大并发数（1-16，默认 4） */
+    maxToolConcurrency?: number;
+    /** 单个工具执行超时毫秒数 */
+    toolTimeoutMs?: number;
+    /** 单条工具输出最大字节/字符长度（超出自动截断并提示） */
+    maxToolOutputBytes?: number;
+    /** 达到最大步数后的行为：fail 报错（默认）/ summarize 最后一次禁用工具输出总结 */
+    onMaxSteps?: 'fail' | 'summarize';
+}
+export interface ComponentPipelineStep {
+    id: string;
+    componentId: string;
+    /** 输入字段映射：字符串值为 $input.x / $steps.prev.output.y 引用，其余为常量 */
+    inputMap?: Record<string, unknown>;
+    optional?: boolean;
+}
+export interface ComponentPipelineConfig {
+    steps: ComponentPipelineStep[];
 }
 export interface ComponentManifest {
     specVersion: string;
     id: string;
     version: string;
-    /** 组件类型；内置 single-shot / embed / transcribe / image / agent，插件可注册自定义 executor 并以 kind 引用 */
+    /** 组件类型；内置 single-shot / embed / rerank / transcribe / image / agent / pipeline，插件可注册自定义 executor */
     kind: string;
     title: string;
     description?: string;
@@ -39,6 +59,7 @@ export interface ComponentManifest {
     limits?: ComponentLimits;
     requires?: ComponentRequires;
     agent?: ComponentAgentConfig;
+    pipeline?: ComponentPipelineConfig;
     tests?: ComponentTestSample[];
 }
 /** 与内核 ModelPolicyOverrides 对齐；output 恒为 manifest.output.schema，不允许在 model 里覆盖 */

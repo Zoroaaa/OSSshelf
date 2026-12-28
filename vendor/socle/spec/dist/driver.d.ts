@@ -1,7 +1,7 @@
 import type { ChatUsage } from './chat.js';
 import type { InvocationChunk } from './invocation.js';
 import type { ExternalProviderConfig, ModelTarget, OperationId, ProviderProtocol, ResolvedModelPolicy } from './model.js';
-import type { ClockPort, LoggerPort } from './ports.js';
+import type { CapabilityCachePort, ClockPort, LoggerPort } from './ports.js';
 /** provider 家族：与 ModelTarget.kind 对应；扩展新家族时与新 ModelTarget 一起增量加入 */
 export type ModelProviderKind = 'external' | 'workers' | (string & {});
 export interface DriverContext {
@@ -19,6 +19,8 @@ export interface DriverContext {
     throttle<T>(fn: () => Promise<T>): Promise<T>;
     clock: ClockPort;
     logger: LoggerPort;
+    /** 可选协议能力缓存（按 providerId:model 持久化参数支持性） */
+    capabilityCache?: CapabilityCachePort;
 }
 export interface DriverResult<TValue = unknown> {
     /** 操作输出（chat 为 ChatOperationOutput，embed / transcribe / image 为各自 Output 类型） */

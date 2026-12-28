@@ -1,12 +1,13 @@
 import { ModelCallError, } from '@socle/core';
-import { normalizeUsage } from '../chat/chat-helpers.js';
+import { collectUsage, normalizeUsage } from '../chat/chat-helpers.js';
 import { normalizeEmbedInput, openAiHeaders, parseBase64DataUrl, postOpenAi, readOpenAiJsonResponse, resolveOpenAiTarget, sniffImageMime, toImageDataUrl, withV1Fallback, } from './operation-helpers.js';
 function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-/** OpenAI 兼容 `/embeddings` driver：向量输入、顺序与用量解析；错误分类与 chat 一致 */
+/** OpenAI 兼容 `/embeddings` driver：支持自动分批、向量顺序还原与用量累计 */
 export function createOpenAiCompatibleEmbedDriver(options = {}) {
     const fetchImpl = options.fetch ?? globalThis.fetch;
+    const maxBatchSize = Math.max(1, options.maxBatchSize ?? 64);
     return {
         operation: 'embed',
         providerKind: 'external',
@@ -14,43 +15,51 @@ export function createOpenAiCompatibleEmbedDriver(options = {}) {
             const target = resolveOpenAiTarget(ctx);
             const textInput = normalizeEmbedInput(input);
             const headers = openAiHeaders(target, { contentType: 'application/json' });
-            const body = JSON.stringify({ model: target.model, input: textInput });
-            const payload = await withV1Fallback(target.baseUrl, '/embeddings', async (url) => {
-                const response = await postOpenAi(fetchImpl, target, url, { headers, body }, ctx);
-                return readOpenAiJsonResponse(response, ctx);
-            });
-            if (!isRecord(payload)) {
-                throw new ModelCallError('EMPTY_RESPONSE', '外部嵌入模型返回空响应', { retryable: true });
-            }
-            const rawData = payload.data;
-            if (!Array.isArray(rawData) || rawData.length === 0) {
-                throw new ModelCallError('EMPTY_RESPONSE', '外部嵌入模型返回空结果', { retryable: true });
-            }
-            const indexed = rawData.map((item, position) => {
-                const record = isRecord(item) ? item : undefined;
-                const embedding = record?.embedding;
-                if (!Array.isArray(embedding) ||
-                    embedding.length === 0 ||
-                    !embedding.every(value => typeof value === 'number' && Number.isFinite(value))) {
-                    throw new ModelCallError('INVALID_RESPONSE', '外部嵌入模型返回的 embedding 结构不合法', {
-                        retryable: true,
-                    });
+            const items = Array.isArray(textInput) ? textInput : [textInput];
+            const allEmbeddings = [];
+            let usageAcc;
+            for (let start = 0; start < items.length; start += maxBatchSize) {
+                const slice = items.slice(start, start + maxBatchSize);
+                const batchInput = Array.isArray(textInput) ? slice : slice[0];
+                const body = JSON.stringify({ model: target.model, input: batchInput });
+                const payload = await withV1Fallback(target.baseUrl, '/embeddings', async (url) => {
+                    const response = await postOpenAi(fetchImpl, target, url, { headers, body }, ctx);
+                    return readOpenAiJsonResponse(response, ctx);
+                });
+                if (!isRecord(payload)) {
+                    throw new ModelCallError('EMPTY_RESPONSE', '外部嵌入模型返回空响应', { retryable: true });
                 }
-                const index = typeof record?.index === 'number' && Number.isInteger(record.index) ? record.index : position;
-                return { index, embedding: embedding };
-            });
-            indexed.sort((a, b) => a.index - b.index);
-            const embeddings = indexed.map(item => item.embedding);
+                const rawData = payload.data;
+                if (!Array.isArray(rawData) || rawData.length === 0) {
+                    throw new ModelCallError('EMPTY_RESPONSE', '外部嵌入模型返回空结果', { retryable: true });
+                }
+                const indexed = rawData.map((item, position) => {
+                    const record = isRecord(item) ? item : undefined;
+                    const embedding = record?.embedding;
+                    if (!Array.isArray(embedding) ||
+                        embedding.length === 0 ||
+                        !embedding.every(value => typeof value === 'number' && Number.isFinite(value))) {
+                        throw new ModelCallError('INVALID_RESPONSE', '外部嵌入模型返回的 embedding 结构不合法', {
+                            retryable: true,
+                        });
+                    }
+                    const index = typeof record?.index === 'number' && Number.isInteger(record.index) ? record.index : position;
+                    return { index, embedding: embedding };
+                });
+                indexed.sort((a, b) => a.index - b.index);
+                for (const item of indexed)
+                    allEmbeddings.push(item.embedding);
+                usageAcc = collectUsage(usageAcc, normalizeUsage(payload.usage));
+            }
             const value = {
-                embeddings,
+                embeddings: allEmbeddings,
                 model: target.model,
                 providerKind: 'external',
                 providerId: target.provider.id,
             };
-            const result = { value, text: JSON.stringify(embeddings) };
-            const usage = normalizeUsage(payload.usage);
-            if (usage)
-                result.usage = usage;
+            const result = { value, text: JSON.stringify(allEmbeddings) };
+            if (usageAcc)
+                result.usage = usageAcc;
             return result;
         },
     };
@@ -244,6 +253,87 @@ export function createOpenAiCompatibleImageDriver(options = {}) {
             const result = { value, text: '' };
             if (generated.usage)
                 result.usage = generated.usage;
+            return result;
+        },
+    };
+}
+/** OpenAI 兼容 / Cohere / Jina / SiliconFlow `/rerank` driver */
+export function createOpenAiCompatibleRerankDriver(options = {}) {
+    const fetchImpl = options.fetch ?? globalThis.fetch;
+    return {
+        operation: 'rerank',
+        providerKind: 'external',
+        async invoke(input, ctx) {
+            const target = resolveOpenAiTarget(ctx);
+            const record = isRecord(input) ? input : undefined;
+            const query = typeof record?.query === 'string' ? record.query.trim() : '';
+            const documents = Array.isArray(record?.documents)
+                ? record.documents.filter((doc) => typeof doc === 'string')
+                : null;
+            if (!query || !documents || documents.length === 0) {
+                throw new ModelCallError('INVALID_INPUT', 'rerank 输入需要非空 query 与 documents 数组', { retryable: false });
+            }
+            const topN = typeof record?.topN === 'number' && Number.isInteger(record.topN) && record.topN > 0
+                ? record.topN
+                : undefined;
+            const headers = openAiHeaders(target, { contentType: 'application/json' });
+            const body = JSON.stringify({
+                model: target.model,
+                query,
+                documents,
+                ...(topN !== undefined ? { top_n: topN } : {}),
+            });
+            const payload = await withV1Fallback(target.baseUrl, '/rerank', async (url) => {
+                const response = await postOpenAi(fetchImpl, target, url, { headers, body }, ctx);
+                return readOpenAiJsonResponse(response, ctx);
+            });
+            if (!isRecord(payload)) {
+                throw new ModelCallError('EMPTY_RESPONSE', '外部重排模型返回空响应', { retryable: true });
+            }
+            const rawResults = payload.results ?? payload.data;
+            if (!Array.isArray(rawResults) || rawResults.length === 0) {
+                throw new ModelCallError('EMPTY_RESPONSE', '外部重排模型返回空结果', { retryable: true });
+            }
+            const results = rawResults
+                .map((item, fallbackIndex) => {
+                if (!isRecord(item))
+                    return null;
+                const index = typeof item.index === 'number' && Number.isInteger(item.index) ? item.index : fallbackIndex;
+                const score = typeof item.relevance_score === 'number'
+                    ? item.relevance_score
+                    : typeof item.score === 'number'
+                        ? item.score
+                        : Number.NaN;
+                if (!Number.isFinite(score))
+                    return null;
+                const docText = typeof item.document === 'string'
+                    ? item.document
+                    : isRecord(item.document) && typeof item.document.text === 'string'
+                        ? item.document.text
+                        : documents[index];
+                return {
+                    index,
+                    relevanceScore: score,
+                    ...(docText !== undefined ? { document: docText } : {}),
+                };
+            })
+                .filter((item) => item !== null)
+                .sort((a, b) => b.relevanceScore - a.relevanceScore);
+            const value = {
+                results,
+                model: target.model,
+                providerKind: 'external',
+                providerId: target.provider.id,
+            };
+            const result = { value, text: JSON.stringify(results) };
+            const rawUsage = normalizeUsage(payload.usage ?? payload.meta);
+            if (rawUsage) {
+                // 部分 rerank 网关仅返回 total_tokens，归一化为 inputTokens 供统一计费引擎计算
+                result.usage =
+                    rawUsage.inputTokens === 0 && (rawUsage.totalTokens ?? 0) > 0
+                        ? { ...rawUsage, inputTokens: rawUsage.totalTokens ?? 0 }
+                        : rawUsage;
+            }
             return result;
         },
     };

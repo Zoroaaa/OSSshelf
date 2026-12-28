@@ -1,5 +1,6 @@
-import { ModelCallError, isModelCallError, } from '@socle/core';
+import { ModelCallError, base64ToBytes, bytesToBase64, isModelCallError, parseBase64DataUrl, } from '@socle/core';
 import { classifyTransportError, createOpenAiHttpError, parseRetryAfterMs, } from '../chat/chat-helpers.js';
+export { base64ToBytes, bytesToBase64, parseBase64DataUrl };
 /** 校验并解析 external 目标（provider 配置、地址、Key、模型），失败抛不可重试 CONFIG */
 export function resolveOpenAiTarget(ctx) {
     const provider = ctx.provider;
@@ -98,52 +99,6 @@ export function normalizeEmbedInput(input) {
         return raw;
     }
     throw new ModelCallError('INVALID_INPUT', 'embed 输入需要非空字符串或非空字符串数组 input', { retryable: false });
-}
-export function bytesToBase64(bytes) {
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-        const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
-        binary += String.fromCharCode(...chunk);
-    }
-    return btoa(binary);
-}
-export function base64ToBytes(base64) {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-        bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes;
-}
-/** 解析 base64 data URL；mimePrefix 限定媒体类型（如 audio/） */
-export function parseBase64DataUrl(value, field, options = {}) {
-    if (typeof value !== 'string') {
-        throw new ModelCallError('INVALID_INPUT', `${field} 必须是 base64 data URL 字符串`, { retryable: false });
-    }
-    const compact = value.trim().replace(/\s+/g, '');
-    const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=]+)$/.exec(compact);
-    const mimeType = match?.[1]?.toLowerCase();
-    const base64 = match?.[2];
-    if (!mimeType || !base64) {
-        throw new ModelCallError('INVALID_INPUT', `${field} 必须是 base64 data URL`, { retryable: false });
-    }
-    if (options.mimePrefix && !mimeType.startsWith(options.mimePrefix)) {
-        throw new ModelCallError('INVALID_INPUT', `${field} 需要 ${options.mimePrefix}* 类型的 data URL`, {
-            retryable: false,
-        });
-    }
-    let bytes;
-    try {
-        bytes = base64ToBytes(base64);
-    }
-    catch (error) {
-        throw new ModelCallError('INVALID_INPUT', `${field} 的 base64 数据无效`, { retryable: false, cause: error });
-    }
-    if (bytes.length === 0) {
-        throw new ModelCallError('INVALID_INPUT', `${field} 不能为空`, { retryable: false });
-    }
-    return { mimeType, base64, bytes };
 }
 export function sniffImageMime(base64) {
     if (base64.startsWith('/9j/'))

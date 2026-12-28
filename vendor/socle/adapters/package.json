@@ -1,6 +1,6 @@
 {
   "name": "@socle/adapters",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Socle 适配器：chat 与 embed / transcribe / image 的 OpenAI 兼容、Anthropic Messages 与 Workers AI driver",
   "type": "module",
   "main": "./dist/index.js",

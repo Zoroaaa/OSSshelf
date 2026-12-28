@@ -2,33 +2,39 @@
   "console": "https://socle.wold.workers.dev",
   "packages": {
     "@socle/adapters": {
-      "version": "0.2.0",
-      "sha1": "20c0857085a663602eb5d9f6bf49c1e91776acca",
-      "sha512": "fe2e028d790295199d7d288dea0fe44936111846b03aa0550a3574c2facaacf14dbdcedbbead907f56c4f03103167d701cfdbcc9c4638e07f66a3582f3857738",
+      "version": "0.3.0",
+      "sha1": "2f51ba2821004b79f139660fd28cdd9cfd7edd75",
+      "sha512": "d9e83d9d8c0c1707efdb672747bfea34688e234dde5325d9a846de93f53f2cc036386ac6741b4b099fdb0a0490d8cc87a3a086143d2ca2fc58f5a0bbee329244",
       "dir": "adapters"
     },
     "@socle/catalog": {
-      "version": "0.2.0",
-      "sha1": "b56eb2e88612b83b02342100ca82c472cbba681b",
-      "sha512": "198fb978d8746b99ea02524705c491257751e72a57de9c799a8d3d11f70507da749348f023e94a50ff4d97399f1c09b4db6ad9f9ac1a212e23ee14a885128224",
+      "version": "0.3.0",
+      "sha1": "6f633f6d82b8400e5fc612b3e20482e889955ec0",
+      "sha512": "b1f202e6e41cf0b494174c16bf2916b8b03e37c86d3b7f4a303aee5eaba642b6213b0730741ae319c51511700f42a2faa50c57a596c360b296d9f039abdbf10a",
       "dir": "catalog"
     },
+    "@socle/client-sdk": {
+      "version": "0.1.0",
+      "sha1": "25e0f5dbfe7dd8bc2d19740f82b51f4053eab5ff",
+      "sha512": "a368f4e342fb1154259ca8919f512ab1f940ed71245e5b1229bc62ce4aa90957481711ea335977461d6c2d0e86a9d3e3fa2ce0bc901d513eb2e7487cc254a51c",
+      "dir": "client-sdk"
+    },
     "@socle/components": {
-      "version": "0.3.0",
-      "sha1": "8d61a1aad6504de34fa8841b6e389707b5560ebc",
-      "sha512": "549e29a8256a6a75d6a069654b8747843271c2cb47a39702d40a737f9156a8b6247730a42416b7788db4ef4a835c9c8ea2bc89df7a56a83d27cb1e5f4e3b1dfc",
+      "version": "0.4.0",
+      "sha1": "f0b3eb2eae1fdaa089ed4d7a381598df60dcc0fe",
+      "sha512": "9016cc6aff3e152ad7713d88483269dba0eef1de37c8d3f3b6a4f807c6d7a29f9fb58fd260ba41d070fe84f7c6e8af6abe99a4b47fe4c803190d5c7dcd62f21d",
       "dir": "components"
     },
     "@socle/core": {
-      "version": "0.3.0",
-      "sha1": "e49e89bdc0b7a039c0b31193c98bd608d61f6558",
-      "sha512": "e01347a1f68471c44820ef6107ee7b77305533f83750e2e6bd3e5278ff9f3b5cbbb4721d7930735fbf8ad7e3194e66b5894fec3f562155d5843e5db33d5305df",
+      "version": "0.4.0",
+      "sha1": "3db254475d93ad27c74919efa06f73d64cd81681",
+      "sha512": "e06d677dd2efd4b76fcf51124d31a898ca3b9fd40a68a7fe90ddf2e36a23ef5188b24697a9b5d07f3a155d89ebd072881c51656d0368e741ec8875eabb0b08fc",
       "dir": "core"
     },
     "@socle/spec": {
-      "version": "0.2.0",
-      "sha1": "1cd3f5fd9e552ec13a67fdf9d2a174df8e9a83cd",
-      "sha512": "c0efa18e5d7c14cc2744177310e9bd9dc7e0c0b8541bc61a6090f3d38b031b32c8e22535b90830a9ba217502966e7fe731675097721d1334f68b453964e997f1",
+      "version": "0.3.0",
+      "sha1": "b834b765544045595734bfcfebbf76f9b992d58d",
+      "sha512": "281918e49969719f02d1d994b64a20540d290c25f1c7d526f903cae8dbdb989106fb85b09316137797c89702f1d9fc70735bdc64dd22a0c4c498d33dfb2d9b74",
       "dir": "spec"
     }
   }

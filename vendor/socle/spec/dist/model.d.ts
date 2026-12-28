@@ -2,8 +2,8 @@
 export type JsonSchema = boolean | {
     [key: string]: unknown;
 };
-/** 操作标识：内核按操作分派 driver；内置 chat / embed / transcribe / image，其余为扩展。 */
-export type OperationId = 'chat' | 'embed' | 'transcribe' | 'image' | (string & {});
+/** 操作标识：内核按操作分派 driver；内置 chat / embed / transcribe / image / rerank，其余为扩展。 */
+export type OperationId = 'chat' | 'embed' | 'transcribe' | 'image' | 'rerank' | (string & {});
 export declare const DEFAULT_OPERATION: OperationId;
 /** 每个目标首次失败后的默认最大重试次数（2 次重试 = 最多 3 次尝试）。 */
 export declare const DEFAULT_MAX_RETRIES_PER_TARGET = 2;
@@ -11,7 +11,7 @@ export declare const DEFAULT_MAX_RETRIES_PER_TARGET = 2;
  * 外部供应商协议：决定内核按哪个 driver 处理 external 目标。
  * 新增协议 = 扩展该联合类型并注册带 providerProtocol 的 driver，不改内核管线。
  */
-export type ProviderProtocol = 'openai_compatible' | 'anthropic' | (string & {});
+export type ProviderProtocol = 'openai_compatible' | 'openai_responses' | 'anthropic' | 'gemini' | (string & {});
 export declare const DEFAULT_PROVIDER_PROTOCOL: ProviderProtocol;
 /** 思考参数注入方式：object（可选嵌套键）/ boolean / string 三种厂商约定 */
 export type ThinkingParamFormat = 'object' | 'boolean' | 'string';
@@ -44,6 +44,7 @@ export interface TargetSettings {
     timeoutMs?: number;
     systemPrompt?: string;
     thinking?: ThinkingPolicy;
+    promoteReasoningToContent?: boolean;
 }
 /**
  * 有序降级链中的一个调用目标。
@@ -75,12 +76,24 @@ export interface ExternalProviderConfig {
     /** 默认 true；为 false 时允许无 Key 调用（如本地 OpenAI 兼容服务） */
     requiresApiKey?: boolean;
 }
-/** 输出期望：内核据此开启 JSON 模式并在返回前解析、校验。 */
+/** 结构化输出自动修复配置：JSON 解析或 schema 校验失败时携带 issues 反馈尝试轻量修复 */
+export interface OutputRepairConfig {
+    enabled?: boolean;
+    /** 最大修复尝试次数（默认 1，上限 2） */
+    maxAttempts?: number;
+}
+/** 输出期望：内核据此开启 JSON / 结构化模式并在返回前解析、校验。 */
 export interface OutputExpectation {
     /** 要求模型输出 JSON（response_format）；提供 schema/validate 且未显式设置时默认 true */
     json?: boolean;
     /** 输出 JSON Schema（内核支持的子集） */
     schema?: JsonSchema;
+    /** 结构化输出严格模式（OpenAI json_schema / Anthropic forced tool_use） */
+    strict?: boolean;
+    /** 结构化输出 schema 名称（部分厂商要求合法标识符） */
+    schemaName?: string;
+    /** 可选：输出不合法时先用错误信息反馈修复，再决定降级 */
+    repair?: OutputRepairConfig;
     /** 额外校验，返回 true 视为有效；抛错视为校验失败 */
     validate?: (value: unknown) => boolean;
 }
@@ -104,6 +117,10 @@ export interface ModelPolicyOverrides {
     systemPrompt?: string;
     /** 思考模式控制（优先级同上，子字段按层合并） */
     thinking?: ThinkingPolicy;
+    /** 当正文为空且存在 reasoning 时是否将 reasoning 提升为 content（默认 false，防止思考过程污染正文/JSON） */
+    promoteReasoningToContent?: boolean;
+    /** 可选：首目标超过该毫秒数未产出时并发发起下一备选目标（默认关闭） */
+    hedgeAfterMs?: number;
     output?: OutputExpectation;
 }
 export interface ModelPolicyLayers {
@@ -124,5 +141,7 @@ export interface ResolvedModelPolicy {
     maxRetriesPerTarget: number;
     systemPrompt?: string;
     thinking?: ThinkingPolicy;
+    promoteReasoningToContent?: boolean;
+    hedgeAfterMs?: number;
     output?: OutputExpectation;
 }

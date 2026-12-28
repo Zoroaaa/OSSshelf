@@ -12,7 +12,9 @@ export declare function dedupeTargets(targets: readonly ModelTarget[]): ModelTar
 export declare function assertTargetSettings(value: unknown, path: string): TargetSettings;
 export declare function resolveModelPolicy(input?: ModelPolicyInput, fallbackOperation?: OperationId): ResolvedModelPolicy;
 /**
- * 计算单个目标的生效策略：target.settings 覆盖 host/component 默认，但 user/call 覆盖仍优先。
- * 这样「模型默认参数」可以压过全局默认值，而调试台等单次调用覆盖不会被模型默认吃掉。
+ * 计算单个目标的生效策略：
+ * - target.settings 覆盖 host 默认（模型推荐参数高于全局默认值）
+ * - 但 component 显式声明且 host 未覆盖的字段不被 target.settings 静默冲掉（如确定性分类器的 temperature: 0）
+ * - user / call 显式覆盖始终最高优先；thinking 子字段继续跨层合并
  */
 export declare function resolvePolicyForTarget(input: ModelPolicyInput | undefined, fallbackOperation: OperationId, settings: TargetSettings | undefined): ResolvedModelPolicy;

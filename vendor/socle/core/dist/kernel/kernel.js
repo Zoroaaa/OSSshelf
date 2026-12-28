@@ -29,6 +29,31 @@ function messageOf(error) {
 function addUsage(target, usage) {
     target.inputTokens += usage.inputTokens;
     target.outputTokens += usage.outputTokens;
+    if (usage.cachedInputTokens !== undefined) {
+        target.cachedInputTokens = (target.cachedInputTokens ?? 0) + usage.cachedInputTokens;
+    }
+    if (usage.cacheCreationTokens !== undefined) {
+        target.cacheCreationTokens = (target.cacheCreationTokens ?? 0) + usage.cacheCreationTokens;
+    }
+    if (usage.reasoningTokens !== undefined) {
+        target.reasoningTokens = (target.reasoningTokens ?? 0) + usage.reasoningTokens;
+    }
+    if (usage.totalTokens !== undefined) {
+        target.totalTokens = (target.totalTokens ?? 0) + usage.totalTokens;
+    }
+    if (usage.estimatedCostUsd !== undefined) {
+        target.estimatedCostUsd = (target.estimatedCostUsd ?? 0) + usage.estimatedCostUsd;
+    }
+}
+function targetHealthKey(operation, target, model) {
+    return target.kind === 'external'
+        ? `${operation}:external:${target.providerId}:${model}`
+        : `${operation}:workers:${model}`;
+}
+function isChatLikeInput(value) {
+    return (value !== null &&
+        typeof value === 'object' &&
+        Array.isArray(value.messages));
 }
 function hasOutputExpectation(output) {
     return output !== undefined && (output.schema !== undefined || output.validate !== undefined || output.json === true);
@@ -63,11 +88,16 @@ function checkOutput(output, text) {
 }
 export function createKernel(options) {
     const driverMap = new Map();
+    const registeredOperations = new Set();
+    const externalDriverOperations = new Set();
     for (const driver of options.drivers) {
         const key = `${driver.operation}:${driver.providerKind}${driver.providerProtocol ? `:${driver.providerProtocol}` : ''}`;
         if (driverMap.has(key))
             throw new Error(`重复注册的 driver：${key}`);
         driverMap.set(key, driver);
+        registeredOperations.add(driver.operation);
+        if (driver.providerKind === 'external')
+            externalDriverOperations.add(driver.operation);
     }
     /** external 目标先按协议找专用 driver，再回落到该家族的通用 driver */
     const selectDriver = (operation, target, provider) => {
@@ -78,8 +108,12 @@ export function createKernel(options) {
         return driverMap.get(`${operation}:${target.kind}`);
     };
     const ports = createDefaultPorts(options.ports);
+    const health = options.ports?.health;
+    const capabilityCache = options.ports?.capabilityCache;
+    const telemetry = options.ports?.telemetry;
     const providers = normalizeProviders(options.providers);
     const retry = { ...DEFAULT_RETRY, ...options.retry };
+    const rng = options.rng ?? Math.random;
     return {
         invoke(operation, input, policyInput, ctx = {}) {
             const events = new AsyncEventQueue();
@@ -116,8 +150,25 @@ export function createKernel(options) {
                 usage: { ...state.usage },
                 startedAt,
                 durationMs: Math.max(0, ports.clock.now() - startedAt),
+                ...(ctx.traceId !== undefined ? { traceId: ctx.traceId } : {}),
+                ...(ctx.spanId !== undefined ? { spanId: ctx.spanId } : {}),
             });
+            let reservation;
+            let reservationFinalized = false;
+            const finalizeReservation = (ok) => {
+                if (!reservation || reservationFinalized)
+                    return;
+                reservationFinalized = true;
+                const total = state.usage.totalTokens ?? state.usage.inputTokens + state.usage.outputTokens;
+                if (ok || total > 0) {
+                    void Promise.resolve(reservation.settle(total)).catch(error => ports.logger.warn('AI 预算结算失败', { operation: traceOperation }, error));
+                }
+                else if (reservation.release) {
+                    void Promise.resolve(reservation.release()).catch(error => ports.logger.warn('AI 预算释放失败', { operation: traceOperation }, error));
+                }
+            };
             const finish = (ok, extra = {}) => {
+                finalizeReservation(ok);
                 const trace = buildTrace();
                 const result = { ok, trace };
                 if (ok && 'value' in extra)
@@ -126,6 +177,14 @@ export function createKernel(options) {
                     result.error = extra.error;
                 if (!settled) {
                     settled = true;
+                    telemetry?.emit({
+                        type: 'invocation_end',
+                        operation: traceOperation,
+                        timestampMs: ports.clock.now(),
+                        ...(ctx.traceId !== undefined ? { traceId: ctx.traceId } : {}),
+                        ...(ctx.spanId !== undefined ? { spanId: ctx.spanId } : {}),
+                        meta: { ok, durationMs: trace.durationMs, attempts: trace.attempts.length },
+                    });
                     events.push({ type: 'final', ok, ...(extra.error ? { error: extra.error } : {}), trace });
                     events.close();
                     ctx.signal?.removeEventListener('abort', onExternalAbort);
@@ -145,7 +204,7 @@ export function createKernel(options) {
             const retryDelay = (attemptNumber, retryAfterMs) => {
                 const backoff = retry.baseDelayMs * 2 ** (attemptNumber - 1);
                 const base = Math.max(retryAfterMs ?? 0, backoff);
-                const jitter = retry.jitterMs > 0 ? Math.random() * retry.jitterMs : 0;
+                const jitter = retry.jitterMs > 0 ? rng() * retry.jitterMs : 0;
                 return Math.min(retry.maxDelayMs, base + jitter);
             };
             const execute = async () => {
@@ -157,6 +216,13 @@ export function createKernel(options) {
                     return finish(false, { error: { code: 'INVALID_POLICY', message: messageOf(error) } });
                 }
                 traceOperation = policy.operation;
+                telemetry?.emit({
+                    type: 'invocation_start',
+                    operation: policy.operation,
+                    timestampMs: startedAt,
+                    ...(ctx.traceId !== undefined ? { traceId: ctx.traceId } : {}),
+                    ...(ctx.spanId !== undefined ? { spanId: ctx.spanId } : {}),
+                });
                 if (policy.targets.length === 0) {
                     return finish(false, { error: { code: 'AI_DISABLED', message: 'AI 已关闭或策略 targets 为空，未发起模型调用' } });
                 }
@@ -164,24 +230,27 @@ export function createKernel(options) {
                     return finish(false, { error: abortedFailure() });
                 if (deadlinePassed())
                     return finish(false, { error: { code: 'DEADLINE_EXCEEDED', message: '已超出调用截止时间' } });
-                const operationHasDriver = [...driverMap.values()].some(driver => driver.operation === policy.operation);
-                if (!operationHasDriver) {
+                if (!registeredOperations.has(policy.operation)) {
                     return finish(false, {
                         error: { code: 'UNSUPPORTED_OPERATION', message: `没有为操作「${policy.operation}」注册 driver` },
                     });
                 }
                 const scopeValue = ctx.scope ?? ctx.principal;
-                // 预算检查：一次调用只查一次，拒绝时不发起任何模型调用
-                const budgetDecision = await ports.budget.check({
+                // 预算检查：支持可选两阶段预留（reserve → settle / release），否则回落单次 check
+                const budgetInput = {
                     operation: policy.operation,
                     principal: ctx.principal,
                     scope: scopeValue,
-                });
+                };
+                const budgetDecision = typeof ports.budget.reserve === 'function'
+                    ? await ports.budget.reserve(budgetInput)
+                    : await ports.budget.check(budgetInput);
                 if (!budgetDecision.allowed) {
                     return finish(false, {
                         error: { code: 'BUDGET_EXCEEDED', message: budgetDecision.reason ?? 'AI 预算已用尽，已跳过本次模型调用' },
                     });
                 }
+                reservation = budgetDecision.reservation;
                 if (cancelled)
                     return finish(false, { error: abortedFailure() });
                 if (deadlinePassed())
@@ -235,7 +304,7 @@ export function createKernel(options) {
                     return { model, provider };
                 };
                 const runAttempt = async (params) => {
-                    const { driver, target, targetIndex, model, provider, attempt, targetPolicy } = params;
+                    const { driver, target, targetIndex, model, provider, attempt, targetPolicy, attemptInput } = params;
                     const attemptController = new AbortController();
                     // 超时/取消/截止后立即关闭片段转发，不等驱动在途 Promise 结算
                     let streamOpen = false;
@@ -276,6 +345,7 @@ export function createKernel(options) {
                         throttle: (fn) => ports.throttle.run(throttleKey, fn),
                         clock: ports.clock,
                         logger: ports.logger,
+                        ...(capabilityCache ? { capabilityCache } : {}),
                     };
                     // 流式：内核持有完整文本缓冲（供输出校验）与事件归属；超时/取消/截止后不再转发迟到片段
                     const streaming = ctx.stream === true && typeof driver.invokeStream === 'function';
@@ -312,8 +382,8 @@ export function createKernel(options) {
                     };
                     const rawPromise = Promise.resolve()
                         .then(() => streaming && driver.invokeStream
-                        ? driver.invokeStream(input, driverContext, onChunk)
-                        : driver.invoke(input, driverContext))
+                        ? driver.invokeStream(attemptInput, driverContext, onChunk)
+                        : driver.invoke(attemptInput, driverContext))
                         .then(result => ({ ok: true, result }), error => ({ ok: false, error }));
                     const evaluate = (raw) => {
                         const streamComplete = streamOpen;
@@ -323,8 +393,16 @@ export function createKernel(options) {
                         if (raw.ok) {
                             const usage = raw.result.usage;
                             if (hasOutputExpectation(targetPolicy.output)) {
-                                const streamed = streamComplete && streamedAny ? streamedText || streamedReasoning : '';
-                                const checked = checkOutput(targetPolicy.output, streamed || raw.result.text);
+                                // 仅当正文含非空白字符时优先用正文，否则按 promoteReasoningToContent 决定是否回落 reasoning
+                                const streamed = streamComplete && streamedAny
+                                    ? streamedText.trim().length > 0
+                                        ? streamedText
+                                        : targetPolicy.promoteReasoningToContent
+                                            ? streamedReasoning
+                                            : ''
+                                    : '';
+                                const candidateText = streamed || raw.result.text;
+                                const checked = checkOutput(targetPolicy.output, candidateText);
                                 if (!checked.ok) {
                                     const record = {
                                         ...base,
@@ -333,7 +411,13 @@ export function createKernel(options) {
                                         errorCode: 'INVALID_OUTPUT',
                                         ...(usage ? { usage } : {}),
                                     };
-                                    return { status: 'invalid_output', message: checked.message, record, ...(usage ? { usage } : {}) };
+                                    return {
+                                        status: 'invalid_output',
+                                        message: checked.message,
+                                        value: candidateText,
+                                        record,
+                                        ...(usage ? { usage } : {}),
+                                    };
                                 }
                             }
                             const record = { ...base, outcome: 'success', ...(usage ? { usage } : {}) };
@@ -422,6 +506,21 @@ export function createKernel(options) {
                     }
                     if (deadlineWon) {
                         streamOpen = false;
+                        if (!ctx.onLateAttempts) {
+                            // 宿主未注册迟到结算回收时立即中止上游请求并清理计时器；
+                            // 若上游已计费并返回，仍异步补记 late 用量以防全局预算漏记
+                            attemptController.abort();
+                            cleanupAttempt();
+                            void rawPromise
+                                .then(async (raw) => {
+                                const lateSettlement = evaluate(raw);
+                                if (lateSettlement.usage) {
+                                    await recordUsage(buildUsageRecord(lateSettlement, lateSettlement.usage), true);
+                                }
+                            })
+                                .catch(error => ports.logger.warn('AI 迟到用量补记失败', {}, error));
+                            return { kind: 'deadline' };
+                        }
                         // 超时不等在途调用：把迟到结算拼成 Promise 交给宿主保活，结算时补记迟到用量
                         const latePromise = rawPromise.then(async (raw) => {
                             const lateSettlement = evaluate(raw);
@@ -432,7 +531,7 @@ export function createKernel(options) {
                         });
                         void latePromise.catch(error => ports.logger.warn('AI 迟到调用结算失败', {}, error));
                         try {
-                            const maybe = ctx.onLateAttempts?.(latePromise);
+                            const maybe = ctx.onLateAttempts(latePromise);
                             if (maybe && typeof maybe.then === 'function') {
                                 void Promise.resolve(maybe).catch(() => undefined);
                             }
@@ -444,11 +543,44 @@ export function createKernel(options) {
                     }
                     if (!settlement)
                         return { kind: 'deadline' };
+                    const hKey = targetHealthKey(targetPolicy.operation, target, model);
+                    if (health) {
+                        if (settlement.status === 'success') {
+                            health.recordSuccess(hKey, settlement.record.latencyMs, ports.clock.now());
+                        }
+                        else if (settlement.status === 'error' || settlement.status === 'timeout') {
+                            health.recordFailure(hKey, {
+                                latencyMs: settlement.record.latencyMs,
+                                ...(settlement.errorCode !== undefined ? { errorCode: settlement.errorCode } : {}),
+                                ...(settlement.retryAfterMs !== undefined ? { retryAfterMs: settlement.retryAfterMs } : {}),
+                                retryable: settlement.retryable === true,
+                            }, ports.clock.now());
+                        }
+                    }
+                    telemetry?.emit({
+                        type: 'attempt',
+                        operation: targetPolicy.operation,
+                        timestampMs: ports.clock.now(),
+                        ...(ctx.traceId !== undefined ? { traceId: ctx.traceId } : {}),
+                        ...(ctx.spanId !== undefined ? { spanId: ctx.spanId } : {}),
+                        meta: {
+                            targetIndex,
+                            model,
+                            attempt,
+                            outcome: settlement.status,
+                            latencyMs: settlement.record.latencyMs,
+                            ...(settlement.errorCode ? { errorCode: settlement.errorCode } : {}),
+                        },
+                    });
                     switch (settlement.status) {
                         case 'success':
                             return { kind: 'success', value: settlement.value };
                         case 'invalid_output':
-                            return { kind: 'invalid_output', message: settlement.message ?? '输出不符合预期' };
+                            return {
+                                kind: 'invalid_output',
+                                message: settlement.message ?? '输出不符合预期',
+                                ...(typeof settlement.value === 'string' ? { rawText: settlement.value } : {}),
+                            };
                         case 'aborted':
                             return { kind: 'aborted', message: settlement.message ?? '调用已取消' };
                         case 'timeout':
@@ -477,6 +609,13 @@ export function createKernel(options) {
                     if (!target)
                         continue;
                     if (previous) {
+                        telemetry?.emit({
+                            type: 'fallback',
+                            operation: policy.operation,
+                            timestampMs: ports.clock.now(),
+                            ...(ctx.traceId !== undefined ? { traceId: ctx.traceId } : {}),
+                            meta: { from: previous.target, to: target, reason: previous.reason },
+                        });
                         events.push({ type: 'fallback', from: previous.target, to: target, reason: previous.reason });
                         previous = undefined;
                     }
@@ -485,8 +624,7 @@ export function createKernel(options) {
                     if (deadlinePassed())
                         return finish(false, { error: deadlineFailure(target) });
                     // provider 缺失时无法确定协议，先确认该家族至少注册了 driver，避免把未注册驱动误报成跳过
-                    if (target.kind === 'external' &&
-                        ![...driverMap.values()].some(driver => driver.operation === policy.operation && driver.providerKind === 'external')) {
+                    if (target.kind === 'external' && !externalDriverOperations.has(policy.operation)) {
                         return finish(false, {
                             error: { code: 'DRIVER_NOT_FOUND', message: `未注册 ${policy.operation}:external 的 driver`, target },
                         });
@@ -499,6 +637,12 @@ export function createKernel(options) {
                         continue;
                     }
                     const { model, provider } = resolvedTarget;
+                    if (health && !health.canRequest(targetHealthKey(policy.operation, target, model), ports.clock.now())) {
+                        state.skipped.push({ targetIndex: index, target, reason: 'circuit_open' });
+                        events.push({ type: 'skip', targetIndex: index, target, reason: 'circuit_open' });
+                        previous = { target, reason: '目标熔断打开：circuit_open' };
+                        continue;
+                    }
                     const driver = selectDriver(policy.operation, target, provider);
                     if (!driver) {
                         return finish(false, {
@@ -513,13 +657,26 @@ export function createKernel(options) {
                         return finish(false, { error: { code: 'INVALID_POLICY', message: messageOf(error), target } });
                     }
                     const maxAttempts = 1 + targetPolicy.maxRetriesPerTarget;
+                    const repairConfig = targetPolicy.output?.repair;
+                    const maxRepairAttempts = repairConfig?.enabled === true && targetPolicy.operation === 'chat' && isChatLikeInput(input)
+                        ? Math.min(2, Math.max(1, repairConfig.maxAttempts ?? 1))
+                        : 0;
                     let targetFailure;
                     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
                         if (cancelled)
                             return finish(false, { error: abortedFailure(target) });
                         if (deadlinePassed())
                             return finish(false, { error: deadlineFailure(target) });
-                        const outcome = await runAttempt({ driver, target, targetIndex: index, model, provider, attempt, targetPolicy });
+                        const outcome = await runAttempt({
+                            driver,
+                            target,
+                            targetIndex: index,
+                            model,
+                            provider,
+                            attempt,
+                            targetPolicy,
+                            attemptInput: input,
+                        });
                         if (outcome.kind === 'success') {
                             return finish(true, { value: outcome.value });
                         }
@@ -530,7 +687,64 @@ export function createKernel(options) {
                             return finish(false, { error: { code: 'ABORTED', message: outcome.message, target } });
                         }
                         if (outcome.kind === 'invalid_output') {
-                            // 输出不满足校验：不重试同一目标，直接进入下一层
+                            if (maxRepairAttempts > 0 && isChatLikeInput(input)) {
+                                let lastBadText = outcome.rawText ?? '';
+                                let lastIssues = outcome.message;
+                                let repaired = false;
+                                for (let repairAttempt = 1; repairAttempt <= maxRepairAttempts; repairAttempt += 1) {
+                                    if (cancelled)
+                                        return finish(false, { error: abortedFailure(target) });
+                                    if (deadlinePassed())
+                                        return finish(false, { error: deadlineFailure(target) });
+                                    events.push({ type: 'repair', targetIndex: index, attempt, repairAttempt, issues: lastIssues });
+                                    const repairInput = {
+                                        ...input,
+                                        messages: [
+                                            ...input.messages,
+                                            ...(lastBadText ? [{ role: 'assistant', content: lastBadText }] : []),
+                                            {
+                                                role: 'user',
+                                                content: `你上一条输出未通过校验：${lastIssues}。请仅输出修正后的严格合法 JSON，不要附加任何解释或代码块标记。`,
+                                            },
+                                        ],
+                                    };
+                                    const repairOutcome = await runAttempt({
+                                        driver,
+                                        target,
+                                        targetIndex: index,
+                                        model,
+                                        provider,
+                                        attempt: attempt + repairAttempt,
+                                        targetPolicy,
+                                        attemptInput: repairInput,
+                                    });
+                                    if (repairOutcome.kind === 'success') {
+                                        return finish(true, { value: repairOutcome.value });
+                                    }
+                                    if (repairOutcome.kind === 'deadline')
+                                        return finish(false, { error: deadlineFailure(target) });
+                                    if (repairOutcome.kind === 'aborted') {
+                                        return finish(false, { error: { code: 'ABORTED', message: repairOutcome.message, target } });
+                                    }
+                                    if (repairOutcome.kind === 'invalid_output') {
+                                        lastBadText = repairOutcome.rawText ?? '';
+                                        lastIssues = repairOutcome.message;
+                                        continue;
+                                    }
+                                    repaired = true;
+                                    targetFailure = {
+                                        code: 'MODEL_ERROR',
+                                        message: repairOutcome.message,
+                                        target,
+                                        cause: repairOutcome.errorCode,
+                                    };
+                                    previous = { target, reason: repairOutcome.message };
+                                    break;
+                                }
+                                if (repaired)
+                                    break;
+                            }
+                            // 输出不满足校验（且未开启/耗尽修复）：不重试同一目标，直接进入下一层
                             targetFailure = { code: 'INVALID_OUTPUT', message: outcome.message, target, cause: 'INVALID_OUTPUT' };
                             previous = { target, reason: outcome.message };
                             break;

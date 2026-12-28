@@ -1,5 +1,5 @@
 /** 内置操作标识：chat 为文本对话，其余为非文本模态（扩展操作仍可用任意非空字符串） */
-export type BuiltinOperation = 'chat' | 'embed' | 'transcribe' | 'image';
+export type BuiltinOperation = 'chat' | 'embed' | 'transcribe' | 'image' | 'rerank';
 export declare const BUILTIN_OPERATIONS: readonly BuiltinOperation[];
 /** driver 结果中的 provider 家族标识 */
 export type OperationProviderKind = 'external' | 'workers';
@@ -47,6 +47,22 @@ export interface GeneratedImage {
 }
 export interface ImageOperationOutput {
     images: GeneratedImage[];
+    model: string;
+    providerKind: OperationProviderKind;
+    providerId?: string;
+}
+export interface RerankOperationInput {
+    query: string;
+    documents: string[];
+    topN?: number;
+}
+export interface RerankResultItem {
+    index: number;
+    relevanceScore: number;
+    document?: string;
+}
+export interface RerankOperationOutput {
+    results: RerankResultItem[];
     model: string;
     providerKind: OperationProviderKind;
     providerId?: string;

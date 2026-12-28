@@ -1,6 +1,7 @@
-import { DEFAULT_OPERATION, createDefaultPorts, createKernel, deepEqual, } from '@socle/core';
+import { AsyncEventQueue, DEFAULT_OPERATION, createDefaultPorts, createKernel, deepEqual, } from '@socle/core';
 import { ComponentError, describeIssues, makeFailure, messageOf, } from './errors.js';
-import { createAgentExecutor, createEmbedExecutor, createImageExecutor, createSingleShotExecutor, createTranscribeExecutor, previewComponent, } from './executor.js';
+import { createAgentExecutor, createEmbedExecutor, createImageExecutor, createRerankExecutor, createSingleShotExecutor, createTranscribeExecutor, previewComponent, runAgent, } from './executor.js';
+import { createPipelineExecutor } from './pipeline.js';
 import { unsupportedSpecVersionMessage, validateComponentManifest, } from '../manifest/manifest.js';
 import { isPlainObject } from '../manifest/schema.js';
 const KERNEL_PORT_KEYS = Object.keys(createDefaultPorts());
@@ -179,12 +180,17 @@ export function createComponentRuntime(options) {
     if (!kernel || typeof kernel.invoke !== 'function') {
         throw new ComponentError('INVALID_DEFINITION', 'createComponentRuntime 需要传入内核');
     }
-    const logger = createDefaultPorts(options.ports ?? {}).logger;
+    const defaultPorts = createDefaultPorts(options.ports ?? {});
+    const logger = defaultPorts.logger;
+    const clock = defaultPorts.clock;
     const executors = new Map();
     const hooks = new Map();
     const tools = new Map();
     const retrievers = new Map();
     const registrations = new Map();
+    const versionStore = new Map();
+    const aliasTargets = new Map();
+    const middlewares = [];
     const availablePorts = new Set([...KERNEL_PORT_KEYS, ...(options.providedPorts ?? [])]);
     const addHostDefinition = (map, id, def, label) => {
         const idError = definitionIdError(id, label);
@@ -196,9 +202,11 @@ export function createComponentRuntime(options) {
     };
     addHostDefinition(executors, 'single-shot', createSingleShotExecutor(), '执行器');
     addHostDefinition(executors, 'embed', createEmbedExecutor(), '执行器');
+    addHostDefinition(executors, 'rerank', createRerankExecutor(), '执行器');
     addHostDefinition(executors, 'transcribe', createTranscribeExecutor(), '执行器');
     addHostDefinition(executors, 'image', createImageExecutor(), '执行器');
     addHostDefinition(executors, 'agent', createAgentExecutor(), '执行器');
+    addHostDefinition(executors, 'pipeline', createPipelineExecutor((subId, req) => runtime.run(subId, req)), '执行器');
     for (const executor of options.executors ?? []) {
         addHostDefinition(executors, executor.id, executor, '执行器');
     }
@@ -314,20 +322,73 @@ export function createComponentRuntime(options) {
         const execContext = {
             kernel: kernelOverride ?? kernel,
             logger,
+            clock,
             hooks,
             tools,
             retrievers,
         };
-        try {
-            return await executor.run({ manifest, ...request }, execContext);
+        const invokeExecutor = async () => {
+            try {
+                return await executor.run({ manifest, ...request }, execContext);
+            }
+            catch (error) {
+                return {
+                    ok: false,
+                    ...base,
+                    error: makeFailure('EXECUTOR_FAILED', `执行器「${executor.id}」异常：${messageOf(error)}`),
+                };
+            }
+        };
+        if (middlewares.length === 0)
+            return invokeExecutor();
+        let index = -1;
+        const dispatch = async (cursor) => {
+            if (cursor <= index)
+                throw new Error('middleware next() 只能调用一次');
+            index = cursor;
+            const mw = middlewares[cursor];
+            if (!mw)
+                return invokeExecutor();
+            return mw({
+                componentId: manifest.id,
+                componentVersion: manifest.version,
+                manifest,
+                request,
+                ...(request.ctx !== undefined ? { ctx: request.ctx } : {}),
+            }, () => dispatch(cursor + 1));
+        };
+        return dispatch(0);
+    };
+    const pickRegistration = (id, version, principal) => {
+        const versions = versionStore.get(id);
+        if (version !== undefined)
+            return versions?.get(version);
+        const aliases = aliasTargets.get(id);
+        if (aliases && aliases.length > 0 && versions) {
+            if (aliases.length === 1)
+                return versions.get(aliases[0].version);
+            const totalWeight = aliases.reduce((sum, item) => sum + Math.max(0, item.weight ?? 1), 0);
+            if (totalWeight > 0) {
+                // 按 principal 稳定哈希分流（同一用户命中一致灰度桶），未传 principal 时随机分流
+                let bucket;
+                if (principal) {
+                    let hash = 0;
+                    for (let i = 0; i < principal.length; i += 1)
+                        hash = (hash * 31 + principal.charCodeAt(i)) >>> 0;
+                    bucket = hash % totalWeight;
+                }
+                else {
+                    bucket = Math.floor(Math.random() * totalWeight);
+                }
+                let acc = 0;
+                for (const item of aliases) {
+                    acc += Math.max(0, item.weight ?? 1);
+                    if (bucket < acc)
+                        return versions.get(item.version) ?? registrations.get(id);
+                }
+            }
         }
-        catch (error) {
-            return {
-                ok: false,
-                ...base,
-                error: makeFailure('EXECUTOR_FAILED', `执行器「${executor.id}」异常：${messageOf(error)}`),
-            };
-        }
+        return registrations.get(id);
     };
     const applySampleOverrides = (sample, testOptions) => {
         if (testOptions.params === undefined && testOptions.modelOutput === undefined)
@@ -427,13 +488,54 @@ export function createComponentRuntime(options) {
             }
             const registration = buildRegistration(manifest);
             registrations.set(manifest.id, registration);
+            const versions = versionStore.get(manifest.id) ?? new Map();
+            versions.set(manifest.version, registration);
+            versionStore.set(manifest.id, versions);
             return registration;
         },
         replace(manifestInput) {
             const manifest = validateManifestForRegistration(manifestInput);
             const registration = buildRegistration(manifest);
             registrations.set(manifest.id, registration);
+            const versions = versionStore.get(manifest.id) ?? new Map();
+            versions.set(manifest.version, registration);
+            versionStore.set(manifest.id, versions);
             return registration;
+        },
+        registerVersion(manifestInput) {
+            const manifest = validateManifestForRegistration(manifestInput);
+            const registration = buildRegistration(manifest);
+            const versions = versionStore.get(manifest.id) ?? new Map();
+            versions.set(manifest.version, registration);
+            versionStore.set(manifest.id, versions);
+            if (!registrations.has(manifest.id))
+                registrations.set(manifest.id, registration);
+            return registration;
+        },
+        setAlias(id, versionOrTargets) {
+            const versions = versionStore.get(id);
+            if (!versions || versions.size === 0) {
+                throw new ComponentError('COMPONENT_NOT_FOUND', `未注册组件「${id}」`);
+            }
+            const list = typeof versionOrTargets === 'string' ? [{ version: versionOrTargets, weight: 1 }] : versionOrTargets;
+            if (list.length === 0)
+                throw new ComponentError('INVALID_DEFINITION', 'alias 目标不能为空');
+            for (const item of list) {
+                if (!versions.has(item.version)) {
+                    throw new ComponentError('COMPONENT_NOT_FOUND', `组件「${id}」未注册版本 ${item.version}`);
+                }
+            }
+            aliasTargets.set(id, list.map(item => ({ ...item })));
+            const primary = versions.get(list[0].version);
+            if (primary)
+                registrations.set(id, primary);
+        },
+        listVersions(id) {
+            const versions = versionStore.get(id);
+            return versions ? Array.from(versions.values()) : [];
+        },
+        use(middleware) {
+            middlewares.push(middleware);
         },
         preview(id, request) {
             const registration = registrations.get(id);
@@ -454,10 +556,12 @@ export function createComponentRuntime(options) {
             };
         },
         unregister(id) {
+            versionStore.delete(id);
+            aliasTargets.delete(id);
             return registrations.delete(id);
         },
-        get(id) {
-            return registrations.get(id);
+        get(id, version) {
+            return pickRegistration(id, version);
         },
         list() {
             return Array.from(registrations.values());
@@ -475,7 +579,7 @@ export function createComponentRuntime(options) {
             };
         },
         async run(id, request) {
-            const registration = registrations.get(id);
+            const registration = pickRegistration(id, undefined, request.ctx?.principal);
             if (!registration) {
                 return {
                     ok: false,
@@ -485,6 +589,75 @@ export function createComponentRuntime(options) {
                 };
             }
             return executeRequest(registration, request);
+        },
+        stream(id, request) {
+            const events = new AsyncEventQueue();
+            const controller = new AbortController();
+            if (request.ctx?.signal) {
+                if (request.ctx.signal.aborted)
+                    controller.abort();
+                else
+                    request.ctx.signal.addEventListener('abort', () => controller.abort(), { once: true });
+            }
+            const registration = pickRegistration(id, undefined, request.ctx?.principal);
+            const resultPromise = (async () => {
+                if (!registration) {
+                    const failure = {
+                        ok: false,
+                        componentId: id,
+                        componentVersion: '',
+                        error: makeFailure('COMPONENT_NOT_FOUND', `未注册组件「${id}」`),
+                    };
+                    events.push({ type: 'final', result: failure });
+                    events.close();
+                    return failure;
+                }
+                events.push({
+                    type: 'start',
+                    componentId: registration.manifest.id,
+                    componentVersion: registration.manifest.version,
+                    operation: registration.manifest.model?.operation ?? DEFAULT_OPERATION,
+                });
+                const mergedCtx = { ...(request.ctx ?? {}), signal: controller.signal };
+                const result = await executeRequest(registration, {
+                    ...request,
+                    ctx: mergedCtx,
+                    onEvent: event => {
+                        request.onEvent?.(event);
+                        events.push(event);
+                    },
+                });
+                events.push({ type: 'final', result });
+                events.close();
+                return result;
+            })();
+            return {
+                events,
+                result: resultPromise,
+                cancel() {
+                    controller.abort();
+                },
+            };
+        },
+        async resume(checkpoint, decision, requestOptions = {}) {
+            const registration = pickRegistration(checkpoint.componentId, checkpoint.componentVersion);
+            if (!registration) {
+                return {
+                    ok: false,
+                    componentId: checkpoint.componentId,
+                    componentVersion: checkpoint.componentVersion,
+                    error: makeFailure('COMPONENT_NOT_FOUND', `未注册组件「${checkpoint.componentId}」`),
+                };
+            }
+            if (!registration.enabled) {
+                return {
+                    ok: false,
+                    componentId: checkpoint.componentId,
+                    componentVersion: checkpoint.componentVersion,
+                    error: makeFailure('COMPONENT_DISABLED', `组件「${checkpoint.componentId}」已被禁用`),
+                };
+            }
+            return runAgent({ manifest: registration.manifest, input: checkpoint.input, ...requestOptions }, { kernel, logger, clock, hooks, tools, retrievers }, { checkpoint, decision });
         },
         async test(id, testOptions = {}) {
             const registration = registrations.get(id);

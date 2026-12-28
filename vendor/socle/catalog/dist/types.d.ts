@@ -3,8 +3,10 @@
  *
  * 纯类型，无运行时依赖：模型能力/价格/元数据、models.dev 快照形状、Workers AI 目录形状。
  */
-/** 模型默认操作（由能力派生：chat 优先，其次 embed / transcribe / image） */
-export type ModelOperation = 'chat' | 'embed' | 'transcribe' | 'image';
+/** 模型默认操作（由能力派生：chat 优先，其次 embed / rerank / transcribe / image） */
+export type ModelOperation = 'chat' | 'embed' | 'transcribe' | 'image' | 'rerank';
+/** 逻辑模型层级（用于组件声明偏好档位而非写死模型名） */
+export type ModelTier = 'fast' | 'balanced' | 'reasoning' | 'vision' | 'embed' | 'rerank';
 export type ModelCapability = 'chat' | 'completion' | 'embedding' | 'vision' | 'function_calling' | 'image_generation' | 'text_to_speech' | 'speech_to_text' | 'translation' | 'rerank' | 'summarization' | 'classification' | 'image_analysis' | 'video_generation';
 export interface ModelPricing {
     /** 输入价格（美元 / 百万 tokens，models.dev 口径） */
@@ -12,6 +14,13 @@ export interface ModelPricing {
     output?: number;
     reasoning?: number;
     cacheRead?: number;
+    cacheWrite?: number;
+    /** 分阶梯价格阈值（如 200_000 tokens 以上切换高阶单价） */
+    tierThresholdTokens?: number;
+    tierInput?: number;
+    tierOutput?: number;
+    /** 按次计费（生图等非 token 操作，美元 / 次） */
+    perRequest?: number;
 }
 export interface ModelMetadata {
     displayName?: string;

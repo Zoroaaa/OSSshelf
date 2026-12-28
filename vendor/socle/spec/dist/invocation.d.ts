@@ -18,11 +18,11 @@ export interface AttemptRecord {
     error?: string;
     errorCode?: DriverErrorCode | 'INVALID_OUTPUT';
 }
-/** 未发起调用的目标（provider 未配置、缺密钥、缺模型等），不算错误 */
+/** 未发起调用的目标（provider 未配置、缺密钥、缺模型、熔断打开等），不算错误 */
 export interface SkippedTarget {
     targetIndex: number;
     target: ModelTarget;
-    reason: 'provider_missing' | 'provider_unconfigured' | 'model_missing';
+    reason: 'provider_missing' | 'provider_unconfigured' | 'model_missing' | 'circuit_open';
 }
 export interface InvocationTrace {
     operation: OperationId;
@@ -31,6 +31,8 @@ export interface InvocationTrace {
     usage: ChatUsage;
     startedAt: number;
     durationMs: number;
+    traceId?: string;
+    spanId?: string;
 }
 export interface InvocationFailure {
     code: InvocationErrorCode;
@@ -67,6 +69,12 @@ export type InvocationEvent = ({
 } & InvocationChunk) | {
     type: 'attempt';
     attempt: AttemptRecord;
+} | {
+    type: 'repair';
+    targetIndex: number;
+    attempt: number;
+    repairAttempt: number;
+    issues: string;
 } | {
     type: 'skip';
     targetIndex: number;
@@ -108,6 +116,9 @@ export interface InvocationContext {
     signal?: AbortSignal;
     /** 开启流式：driver 支持 invokeStream 时通过 events 推送 chunk；省略保持一次性调用行为不变 */
     stream?: boolean;
+    /** 分布式追踪标识（如 W3C traceparent 解析出的 traceId） */
+    traceId?: string;
+    spanId?: string;
     /** 宿主领域数据，内核不读取、不记录 */
     meta?: Record<string, unknown>;
     /**

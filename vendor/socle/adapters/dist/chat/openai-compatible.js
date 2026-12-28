@@ -1,11 +1,23 @@
 import { ModelCallError, extractJson, isModelCallError, withModelCallErrorUsage, } from '@socle/core';
-import { applySystemPrompt, applyThinkingParam, assertChatInput, classifyTransportError, collectUsage, createOpenAiHttpError, extractProviderErrorDetail, extractTextContent, firstNonEmptyString, mergeErrorUsage, normalizeUsage, parseRetryAfterMs, readOpenAiToolCalls, toOpenAiMessages, toOpenAiToolChoice, toOpenAiTools, } from './chat-helpers.js';
+import { applySystemPrompt, applyThinkingParam, assertChatInput, classifyTransportError, collectUsage, createOpenAiHttpError, extractProviderErrorDetail, extractTextContent, firstNonEmptyString, isParameterUnsupportedError, mergeErrorUsage, normalizeUsage, parseRetryAfterMs, readOpenAiToolCalls, toOpenAiMessages, toOpenAiToolChoice, toOpenAiTools, } from './chat-helpers.js';
+import { collectToolCalls, createToolCallAccumulator, extractOpenAiToolCallDeltas, mergeToolCallDeltas, rawDeltaString, } from './stream-accumulator.js';
 import { readSseMessages } from './sse.js';
-function buildRequestModes(json, withThinkingParam) {
+function buildRequestModes(json, withThinkingParam, useStrictSchema, cached) {
+    const allowThinking = withThinkingParam && cached?.supportsThinkingParam !== false;
+    const allowSchema = json && useStrictSchema && cached?.supportsJsonSchema !== false;
+    const allowJson = json && cached?.supportsJsonObject !== false;
     const modes = [];
-    if (withThinkingParam)
-        modes.push(json ? 'full' : 'thinking');
-    if (json)
+    if (allowThinking) {
+        if (allowSchema)
+            modes.push('full_schema');
+        if (allowJson)
+            modes.push('full');
+        if (!allowSchema && !allowJson)
+            modes.push('thinking');
+    }
+    if (allowSchema)
+        modes.push('json_schema');
+    if (allowJson)
         modes.push('json');
     modes.push('plain');
     return modes;
@@ -33,7 +45,7 @@ function createStreamPayloadError(payload) {
     }
     return new ModelCallError('SERVER', message, { ...common, retryable: true });
 }
-function readChatCompletionPayload(payload) {
+function readChatCompletionPayload(payload, promoteReasoningToContent = false) {
     if (!payload || typeof payload !== 'object')
         return { content: '' };
     const record = payload;
@@ -45,8 +57,8 @@ function readChatCompletionPayload(payload) {
         : {};
     const reasoning = firstNonEmptyString(message.reasoning_content, message.reasoning);
     let content = extractTextContent(message.content);
-    // 推理模型可能只返回 reasoning 字段（content 为空），按正文兜底
-    if (!content.trim() && reasoning)
+    // 默认不把 reasoning 静默冒充为正文；仅调用方显式启用 promoteReasoningToContent 时回落
+    if (!content.trim() && reasoning && promoteReasoningToContent)
         content = reasoning;
     const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined;
     const usage = normalizeUsage(record.usage);
@@ -58,13 +70,6 @@ function readChatCompletionPayload(payload) {
         ...(usage !== undefined ? { usage } : {}),
         ...(toolCalls !== undefined ? { toolCalls } : {}),
     };
-}
-function rawDeltaString(...values) {
-    for (const value of values) {
-        if (typeof value === 'string' && value.length > 0)
-            return value;
-    }
-    return undefined;
 }
 function readOpenAiStreamDelta(payload) {
     if (!payload || typeof payload !== 'object')
@@ -82,28 +87,7 @@ function readOpenAiStreamDelta(payload) {
     const reasoning = rawDeltaString(delta.reasoning_content, delta.reasoning);
     const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined;
     const usage = normalizeUsage(record.usage);
-    const rawToolCalls = Array.isArray(delta.tool_calls) ? delta.tool_calls : [];
-    const toolCallDeltas = [];
-    rawToolCalls.forEach((item, position) => {
-        if (!item || typeof item !== 'object')
-            return;
-        const call = item;
-        const fn = call.function && typeof call.function === 'object'
-            ? call.function
-            : call;
-        const index = typeof call.index === 'number' ? call.index : position;
-        const id = typeof call.id === 'string' && call.id ? call.id : undefined;
-        const name = typeof fn.name === 'string' && fn.name ? fn.name : undefined;
-        const args = typeof fn.arguments === 'string' ? fn.arguments : undefined;
-        if (id !== undefined || name !== undefined || args !== undefined) {
-            toolCallDeltas.push({
-                index,
-                ...(id !== undefined ? { id } : {}),
-                ...(name !== undefined ? { name } : {}),
-                ...(args !== undefined ? { arguments: args } : {}),
-            });
-        }
-    });
+    const toolCallDeltas = extractOpenAiToolCallDeltas(delta.tool_calls);
     return {
         ...(text.length > 0 ? { text } : {}),
         ...(reasoning !== undefined ? { reasoning } : {}),
@@ -111,32 +95,6 @@ function readOpenAiStreamDelta(payload) {
         ...(usage !== undefined ? { usage } : {}),
         ...(toolCallDeltas.length > 0 ? { toolCallDeltas } : {}),
     };
-}
-/** 合并流式 tool_calls 片段：按 index 聚合 id/name/arguments */
-function mergeToolCallDeltas(accumulator, deltas) {
-    for (const delta of deltas) {
-        const current = accumulator.get(delta.index) ?? { id: '', name: '', arguments: '' };
-        if (delta.id)
-            current.id = delta.id;
-        if (delta.name)
-            current.name += delta.name;
-        if (delta.arguments)
-            current.arguments += delta.arguments;
-        accumulator.set(delta.index, current);
-    }
-}
-function collectedToolCalls(accumulator) {
-    const calls = [];
-    for (const [index, item] of [...accumulator.entries()].sort((a, b) => a[0] - b[0])) {
-        if (!item.name)
-            continue;
-        calls.push({
-            id: item.id || `call_${index}`,
-            name: item.name,
-            arguments: item.arguments,
-        });
-    }
-    return calls.length > 0 ? calls : undefined;
 }
 /**
  * OpenAI 兼容的外部 chat driver。
@@ -176,9 +134,15 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
         const explicitThinking = thinkingPolicy?.param !== undefined
             ? { param: thinkingPolicy.param, enabled: thinkingPolicy.enabled ?? true }
             : undefined;
-        // Nemotron/Qwen 默认开启思考会把 token 耗在 reasoning 上；未显式配置思考参数时沿用自动关闭
+        // 优先使用显式 thinking.param；仅在未配置且命中已知推理系列前缀时兼容关闭思考
         const autoDisableThinking = explicitThinking ? false : /nemotron|qwen/i.test(model);
-        const modes = buildRequestModes(jsonMode, autoDisableThinking || Boolean(explicitThinking));
+        const cacheKey = `${provider.id}:${model}`;
+        const cachedCaps = ctx.capabilityCache?.get(cacheKey);
+        const outputStrict = ctx.policy.output?.strict === true &&
+            ctx.policy.output.schema !== undefined &&
+            typeof ctx.policy.output.schema === 'object';
+        const promoteReasoning = ctx.policy.promoteReasoningToContent === true;
+        const modes = buildRequestModes(jsonMode, autoDisableThinking || Boolean(explicitThinking), outputStrict, cachedCaps);
         const tools = chatInput.tools;
         const toolChoice = chatInput.toolChoice;
         return {
@@ -194,6 +158,11 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
             modes,
             tools,
             toolChoice,
+            cacheKey,
+            cachedCaps,
+            outputSchema: outputStrict ? ctx.policy.output?.schema : undefined,
+            outputSchemaName: ctx.policy.output?.schemaName ?? 'socle_output',
+            promoteReasoning,
         };
     };
     const buildHeaders = (prepared) => {
@@ -216,9 +185,20 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
             body.max_tokens = tokenLimit;
         if (stream && includeStreamOptions)
             body.stream_options = { include_usage: true };
-        if (mode === 'full' || mode === 'json')
+        if (mode === 'full_schema' || mode === 'json_schema') {
+            body.response_format = {
+                type: 'json_schema',
+                json_schema: {
+                    name: prepared.outputSchemaName,
+                    schema: prepared.outputSchema,
+                    strict: true,
+                },
+            };
+        }
+        else if (mode === 'full' || mode === 'json') {
             body.response_format = { type: 'json_object' };
-        if (mode === 'full' || mode === 'thinking') {
+        }
+        if (mode === 'full' || mode === 'full_schema' || mode === 'thinking') {
             if (prepared.explicitThinking) {
                 applyThinkingParam(body, prepared.explicitThinking.param, prepared.explicitThinking.enabled);
             }
@@ -284,9 +264,22 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
                         cause: error,
                     });
                 }
-                const payload = readChatCompletionPayload(parsedBody);
+                const payload = readChatCompletionPayload(parsedBody, prepared.promoteReasoning);
                 usageAcc = collectUsage(usageAcc, payload.usage);
                 return payload;
+            };
+            const recordModeMiss = (mode) => {
+                if (!ctx.capabilityCache)
+                    return;
+                if (mode === 'full_schema' || mode === 'json_schema') {
+                    ctx.capabilityCache.set(prepared.cacheKey, { supportsJsonSchema: false });
+                }
+                else if (mode === 'full' || mode === 'json') {
+                    ctx.capabilityCache.set(prepared.cacheKey, { supportsJsonObject: false });
+                }
+                else if (mode === 'thinking') {
+                    ctx.capabilityCache.set(prepared.cacheKey, { supportsThinkingParam: false });
+                }
             };
             const requestWithModes = async (url, tokenLimit) => {
                 let lastError;
@@ -295,9 +288,10 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
                         return await callOnce(url, mode, tokenLimit);
                     }
                     catch (error) {
-                        // 扩展参数（response_format / chat_template_kwargs）不被支持时降级到更普通的请求模式
-                        if (isModelCallError(error) && (error.httpStatus === 400 || error.httpStatus === 422)) {
+                        // 仅在错误详情明确指向扩展参数不被支持时降级并写入能力缓存，避免上下文超长等 400 打出请求风暴
+                        if (isParameterUnsupportedError(error)) {
                             lastError = error;
+                            recordModeMiss(mode);
                             continue;
                         }
                         throw withModelCallErrorUsage(error, usageAcc);
@@ -305,14 +299,15 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
                 }
                 throw withModelCallErrorUsage(lastError, usageAcc);
             };
-            const primaryUrl = primaryUrlOf(baseUrl);
-            const fallbackUrl = fallbackUrlOf(baseUrl);
+            const primaryUrl = prepared.cachedCaps?.needsV1Prefix && fallbackUrlOf(baseUrl) ? fallbackUrlOf(baseUrl) : primaryUrlOf(baseUrl);
+            const fallbackUrl = primaryUrl === primaryUrlOf(baseUrl) ? fallbackUrlOf(baseUrl) : undefined;
             const requestWithUrlFallback = async (tokenLimit) => {
                 try {
                     return { payload: await requestWithModes(primaryUrl, tokenLimit), usedUrl: primaryUrl };
                 }
                 catch (error) {
                     if (isModelCallError(error) && error.httpStatus === 404 && fallbackUrl) {
+                        ctx.capabilityCache?.set(prepared.cacheKey, { needsV1Prefix: true });
                         return { payload: await requestWithModes(fallbackUrl, tokenLimit), usedUrl: fallbackUrl };
                     }
                     throw error;
@@ -356,8 +351,9 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
             const prepared = prepare(input, ctx);
             const { provider, model, baseUrl, jsonMode, maxTokens, modes } = prepared;
             let usageAcc;
+            const allowStreamOptions = prepared.cachedCaps?.supportsStreamOptions !== false;
             const streamSpecs = [
-                ...modes.map(mode => ({ mode, includeStreamOptions: true })),
+                ...(allowStreamOptions ? modes.map(mode => ({ mode, includeStreamOptions: true })) : []),
                 { mode: 'plain', includeStreamOptions: false },
             ];
             const streamOnce = async (url, spec, tokenLimit, sink) => {
@@ -393,7 +389,7 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
                             cause: error,
                         });
                     }
-                    const payload = readChatCompletionPayload(parsedBody);
+                    const payload = readChatCompletionPayload(parsedBody, prepared.promoteReasoning);
                     if (payload.content)
                         sink({ text: payload.content });
                     if (payload.reasoning)
@@ -408,7 +404,7 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
                 let finishReason;
                 let usage;
                 let sawDone = false;
-                const toolCallAcc = new Map();
+                const toolCallAcc = createToolCallAccumulator();
                 try {
                     for await (const message of readSseMessages(response.body, ctx.signal)) {
                         if (message.data === '[DONE]') {
@@ -458,8 +454,12 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
                         ...(usage ? { usage } : {}),
                     });
                 }
-                const effectiveContent = content.trim() ? content : (reasoning || content);
-                const toolCalls = collectedToolCalls(toolCallAcc);
+                const effectiveContent = content.trim()
+                    ? content
+                    : prepared.promoteReasoning
+                        ? (reasoning || content)
+                        : content;
+                const toolCalls = collectToolCalls(toolCallAcc);
                 return {
                     content: effectiveContent,
                     ...(reasoning ? { reasoning } : {}),
@@ -482,9 +482,23 @@ export function createOpenAiCompatibleChatDriver(options = {}) {
                         return payload;
                     }
                     catch (error) {
-                        // 兼容网关可能不支持 stream_options / response_format / 思考参数：逐级去掉后重试
-                        if (isModelCallError(error) && (error.httpStatus === 400 || error.httpStatus === 422)) {
+                        // 仅在错误明确指向 stream_options / response_format / 思考参数不被支持时降级并缓存
+                        if (isParameterUnsupportedError(error)) {
                             lastError = error;
+                            if (ctx.capabilityCache) {
+                                if (spec.includeStreamOptions && /stream_options/i.test(error instanceof Error ? error.message : '')) {
+                                    ctx.capabilityCache.set(prepared.cacheKey, { supportsStreamOptions: false });
+                                }
+                                else if (spec.mode === 'full_schema' || spec.mode === 'json_schema') {
+                                    ctx.capabilityCache.set(prepared.cacheKey, { supportsJsonSchema: false });
+                                }
+                                else if (spec.mode === 'full' || spec.mode === 'json') {
+                                    ctx.capabilityCache.set(prepared.cacheKey, { supportsJsonObject: false });
+                                }
+                                else if (spec.mode === 'thinking') {
+                                    ctx.capabilityCache.set(prepared.cacheKey, { supportsThinkingParam: false });
+                                }
+                            }
                             if (emitted)
                                 sink({ reset: true });
                             continue;

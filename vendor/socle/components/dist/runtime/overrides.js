@@ -6,7 +6,15 @@ import { validatePromptTemplate } from '../manifest/template.js';
 const LAYER_NAMES = ['host', 'user', 'call'];
 const OVERRIDE_KEYS = ['params', 'prompt', 'model', 'agent'];
 const PROMPT_KEYS = ['template', 'system', 'images'];
-const AGENT_KEYS = ['maxSteps', 'toolChoice'];
+const AGENT_KEYS = [
+    'maxSteps',
+    'toolChoice',
+    'parallelTools',
+    'maxToolConcurrency',
+    'toolTimeoutMs',
+    'maxToolOutputBytes',
+    'onMaxSteps',
+];
 const MODEL_OVERRIDE_KEYS = [
     'targets',
     'maxTokens',
@@ -16,6 +24,8 @@ const MODEL_OVERRIDE_KEYS = [
     'maxRetriesPerTarget',
     'systemPrompt',
     'thinking',
+    'promoteReasoningToContent',
+    'hedgeAfterMs',
 ];
 function sanitizeLayers(layers, issues) {
     if (layers === undefined)
@@ -127,6 +137,46 @@ function sanitizeLayers(layers, issues) {
                     else {
                         agent.toolChoice = raw.agent.toolChoice;
                     }
+                }
+                if (raw.agent.parallelTools !== undefined) {
+                    if (typeof raw.agent.parallelTools !== 'boolean') {
+                        issues.push({ path: `$.${layerName}.agent.parallelTools`, message: 'parallelTools 必须是布尔值' });
+                    }
+                    else
+                        agent.parallelTools = raw.agent.parallelTools;
+                }
+                if (raw.agent.maxToolConcurrency !== undefined) {
+                    if (typeof raw.agent.maxToolConcurrency !== 'number' ||
+                        !Number.isInteger(raw.agent.maxToolConcurrency) ||
+                        raw.agent.maxToolConcurrency < 1 ||
+                        raw.agent.maxToolConcurrency > 16) {
+                        issues.push({ path: `$.${layerName}.agent.maxToolConcurrency`, message: 'maxToolConcurrency 必须是 1-16 的整数' });
+                    }
+                    else
+                        agent.maxToolConcurrency = raw.agent.maxToolConcurrency;
+                }
+                if (raw.agent.toolTimeoutMs !== undefined) {
+                    if (typeof raw.agent.toolTimeoutMs !== 'number' || !Number.isFinite(raw.agent.toolTimeoutMs) || raw.agent.toolTimeoutMs <= 0) {
+                        issues.push({ path: `$.${layerName}.agent.toolTimeoutMs`, message: 'toolTimeoutMs 必须是正数' });
+                    }
+                    else
+                        agent.toolTimeoutMs = raw.agent.toolTimeoutMs;
+                }
+                if (raw.agent.maxToolOutputBytes !== undefined) {
+                    if (typeof raw.agent.maxToolOutputBytes !== 'number' ||
+                        !Number.isInteger(raw.agent.maxToolOutputBytes) ||
+                        raw.agent.maxToolOutputBytes < 64) {
+                        issues.push({ path: `$.${layerName}.agent.maxToolOutputBytes`, message: 'maxToolOutputBytes 必须是 >=64 的整数' });
+                    }
+                    else
+                        agent.maxToolOutputBytes = raw.agent.maxToolOutputBytes;
+                }
+                if (raw.agent.onMaxSteps !== undefined) {
+                    if (raw.agent.onMaxSteps !== 'fail' && raw.agent.onMaxSteps !== 'summarize') {
+                        issues.push({ path: `$.${layerName}.agent.onMaxSteps`, message: 'onMaxSteps 仅支持 fail / summarize' });
+                    }
+                    else
+                        agent.onMaxSteps = raw.agent.onMaxSteps;
                 }
                 override.agent = agent;
             }
@@ -315,6 +365,16 @@ export function resolveComponentConfig(manifest, layers) {
             agentMerged.maxSteps = layerAgent.maxSteps;
         if (layerAgent.toolChoice !== undefined)
             agentMerged.toolChoice = layerAgent.toolChoice;
+        if (layerAgent.parallelTools !== undefined)
+            agentMerged.parallelTools = layerAgent.parallelTools;
+        if (layerAgent.maxToolConcurrency !== undefined)
+            agentMerged.maxToolConcurrency = layerAgent.maxToolConcurrency;
+        if (layerAgent.toolTimeoutMs !== undefined)
+            agentMerged.toolTimeoutMs = layerAgent.toolTimeoutMs;
+        if (layerAgent.maxToolOutputBytes !== undefined)
+            agentMerged.maxToolOutputBytes = layerAgent.maxToolOutputBytes;
+        if (layerAgent.onMaxSteps !== undefined)
+            agentMerged.onMaxSteps = layerAgent.onMaxSteps;
     }
     // ── model policy ──
     const operation = manifest.model?.operation ?? DEFAULT_OPERATION;
@@ -337,6 +397,11 @@ export function resolveComponentConfig(manifest, layers) {
             componentPolicy.systemPrompt = model.systemPrompt;
         if (model.thinking !== undefined)
             componentPolicy.thinking = model.thinking;
+        if (model.promoteReasoningToContent !== undefined) {
+            componentPolicy.promoteReasoningToContent = model.promoteReasoningToContent;
+        }
+        if (model.hedgeAfterMs !== undefined)
+            componentPolicy.hedgeAfterMs = model.hedgeAfterMs;
     }
     if (componentPolicy.timeoutMs === undefined && manifest.limits?.timeoutMs !== undefined) {
         componentPolicy.timeoutMs = manifest.limits.timeoutMs;

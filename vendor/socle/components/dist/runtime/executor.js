@@ -1,11 +1,10 @@
-import { extractJson, validateJsonSchema, } from '@socle/core';
+import { extractJson, normalizeChatMessageContent, systemClock, validateJsonSchema, } from '@socle/core';
 import { describeIssues, makeFailure, messageOf, } from './errors.js';
 import { runHookChain } from './hooks.js';
 import { resolveComponentConfig } from './overrides.js';
 import { isPlainObject } from '../manifest/schema.js';
 import { renderPromptTemplate } from '../manifest/template.js';
 const DATA_URL_RE = /^data:[\w.+-]+\/[\w.+-]+;base64,/i;
-const PDF_DATA_URL_RE = /^data:application\/pdf;base64,/i;
 function extractOutputText(value) {
     if (typeof value === 'string')
         return value;
@@ -207,7 +206,39 @@ export async function runSingleShot(request, context) {
     const kernelLayers = request.outputValidator && config.outputFormat === 'json'
         ? withHostValidator(config.policyLayers, request.outputValidator)
         : config.policyLayers;
-    const handle = context.kernel.invoke(config.operation, { messages }, kernelLayers, request.ctx ?? {});
+    const handle = context.kernel.invoke(config.operation, { messages }, kernelLayers, request.onEvent ? { ...(request.ctx ?? {}), stream: true } : (request.ctx ?? {}));
+    if (request.onEvent) {
+        void (async () => {
+            for await (const event of handle.events) {
+                if (event.type === 'chunk') {
+                    if (event.text !== undefined || event.reset) {
+                        request.onEvent?.({
+                            type: 'text_delta',
+                            text: event.text ?? '',
+                            targetIndex: event.targetIndex,
+                            attempt: event.attempt,
+                            ...(event.reset ? { reset: true } : {}),
+                        });
+                    }
+                    if (event.reasoning !== undefined) {
+                        request.onEvent?.({
+                            type: 'reasoning_delta',
+                            reasoning: event.reasoning,
+                            targetIndex: event.targetIndex,
+                            attempt: event.attempt,
+                            ...(event.reset ? { reset: true } : {}),
+                        });
+                    }
+                }
+                else if (event.type === 'fallback') {
+                    request.onEvent?.({ type: 'fallback', reason: event.reason });
+                }
+                else if (event.type === 'repair') {
+                    request.onEvent?.({ type: 'repair', repairAttempt: event.repairAttempt, issues: event.issues });
+                }
+            }
+        })();
+    }
     const result = await handle.result;
     if (!result.ok)
         return invocationFailure(manifest, result, { params: config.params });
@@ -274,6 +305,9 @@ async function runOperationExecutor(request, context, expectedOperation) {
 export async function runEmbed(request, context) {
     return runOperationExecutor(request, context, 'embed');
 }
+export async function runRerank(request, context) {
+    return runOperationExecutor(request, context, 'rerank');
+}
 export async function runTranscribe(request, context) {
     return runOperationExecutor(request, context, 'transcribe');
 }
@@ -328,62 +362,6 @@ export function previewComponent(manifest, request) {
         ...(config.agent !== undefined ? { agent: config.agent } : {}),
     };
 }
-function normalizeAgentContentParts(raw, basePath, issues) {
-    if (!Array.isArray(raw)) {
-        issues.push({ path: basePath, message: 'content 必须是字符串或内容数组' });
-        return undefined;
-    }
-    const parts = [];
-    raw.forEach((part, index) => {
-        const partPath = `${basePath}[${index}]`;
-        if (!isPlainObject(part)) {
-            issues.push({ path: partPath, message: '内容项必须是对象' });
-            return;
-        }
-        if (part.type === 'text') {
-            if (typeof part.text !== 'string') {
-                issues.push({ path: `${partPath}.text`, message: 'text 必须是字符串' });
-                return;
-            }
-            parts.push({ type: 'text', text: part.text });
-            return;
-        }
-        if (part.type === 'image') {
-            if (typeof part.dataUrl !== 'string' || !DATA_URL_RE.test(part.dataUrl)) {
-                issues.push({ path: `${partPath}.dataUrl`, message: '图片 dataUrl 必须是 base64 data URL' });
-                return;
-            }
-            if (part.detail !== undefined && part.detail !== 'auto' && part.detail !== 'low' && part.detail !== 'high') {
-                issues.push({ path: `${partPath}.detail`, message: 'detail 仅支持 auto / low / high' });
-                return;
-            }
-            parts.push({
-                type: 'image',
-                dataUrl: part.dataUrl,
-                ...(part.detail !== undefined ? { detail: part.detail } : {}),
-            });
-            return;
-        }
-        if (part.type === 'file') {
-            if (typeof part.dataUrl !== 'string' || !PDF_DATA_URL_RE.test(part.dataUrl)) {
-                issues.push({ path: `${partPath}.dataUrl`, message: '文件 dataUrl 必须是 base64 PDF data URL' });
-                return;
-            }
-            if (part.filename !== undefined && (typeof part.filename !== 'string' || !part.filename.trim())) {
-                issues.push({ path: `${partPath}.filename`, message: 'filename 必须是非空字符串' });
-                return;
-            }
-            parts.push({
-                type: 'file',
-                dataUrl: part.dataUrl,
-                ...(part.filename !== undefined ? { filename: part.filename } : {}),
-            });
-            return;
-        }
-        issues.push({ path: `${partPath}.type`, message: 'type 仅支持 text / image / file' });
-    });
-    return parts;
-}
 function normalizeAgentInputMessages(raw, issues) {
     if (!Array.isArray(raw)) {
         issues.push({ path: '$.messages', message: 'messages 必须是数组' });
@@ -405,9 +383,14 @@ function normalizeAgentInputMessages(raw, issues) {
             messages.push({ role, content });
             return;
         }
-        const parts = normalizeAgentContentParts(content, `$.messages[${index}].content`, issues);
-        if (parts !== undefined)
-            messages.push({ role, content: parts });
+        // 复用 @socle/core 的统一消息内容校验，避免与 adapter 规则漂移
+        try {
+            const normalized = normalizeChatMessageContent(content, `$.messages[${index}]`);
+            messages.push({ role, content: normalized });
+        }
+        catch (error) {
+            issues.push({ path: `$.messages[${index}].content`, message: messageOf(error) });
+        }
     });
     return messages;
 }
@@ -445,15 +428,120 @@ function serializeToolResult(value) {
         return String(value);
     }
 }
+async function executeSingleToolCall(params) {
+    const { call, manifest, requiredToolNames, allowedToolMap, context, request, clock } = params;
+    const tool = allowedToolMap.get(call.name);
+    const toolStartedAt = clock.now();
+    let resultText;
+    let toolOk = false;
+    let toolError;
+    if (!tool) {
+        toolError =
+            requiredToolNames.length > 0 && context.tools.has(call.name)
+                ? `工具「${call.name}」未在组件 requires.tools 授权`
+                : `未注册工具「${call.name}」`;
+        resultText = JSON.stringify({ error: toolError });
+    }
+    else {
+        let parsedArgs;
+        let argsValid = true;
+        try {
+            parsedArgs = call.arguments.trim() ? JSON.parse(call.arguments) : {};
+        }
+        catch {
+            argsValid = false;
+            parsedArgs = undefined;
+        }
+        if (!argsValid) {
+            toolError = '工具参数不是合法 JSON';
+            resultText = JSON.stringify({ error: toolError });
+        }
+        else {
+            const argIssues = tool.inputSchema !== undefined ? validateJsonSchema(tool.inputSchema, parsedArgs) : [];
+            if (argIssues.length > 0) {
+                toolError = `工具参数不满足 schema：${describeIssues(argIssues)}`;
+                resultText = JSON.stringify({ error: toolError, issues: argIssues });
+            }
+            else {
+                const timeoutMs = tool.timeoutMs ?? params.defaultToolTimeoutMs;
+                try {
+                    const execPromise = Promise.resolve().then(() => tool.execute(parsedArgs, {
+                        componentId: manifest.id,
+                        logger: context.logger,
+                        ...(request.ctx?.signal !== undefined ? { signal: request.ctx.signal } : {}),
+                        ...(request.ctx?.meta !== undefined ? { meta: request.ctx.meta } : {}),
+                    }));
+                    const output = timeoutMs !== undefined && timeoutMs > 0
+                        ? await new Promise((resolve, reject) => {
+                            const timer = setTimeout(() => reject(new Error(`工具执行超时（${timeoutMs}ms）`)), timeoutMs);
+                            execPromise.then(val => {
+                                clearTimeout(timer);
+                                resolve(val);
+                            }, err => {
+                                clearTimeout(timer);
+                                reject(err);
+                            });
+                        })
+                        : await execPromise;
+                    resultText = serializeToolResult(output);
+                    toolOk = true;
+                }
+                catch (error) {
+                    toolError = `工具执行失败：${messageOf(error)}`;
+                    resultText = JSON.stringify({ error: toolError });
+                }
+            }
+        }
+    }
+    if (params.maxOutputBytes !== undefined && resultText.length > params.maxOutputBytes) {
+        resultText = `${resultText.slice(0, params.maxOutputBytes)}\n...[输出已截断，原始长度 ${resultText.length}]`;
+    }
+    const durationMs = Math.max(0, clock.now() - toolStartedAt);
+    const record = {
+        id: call.id,
+        name: call.name,
+        arguments: call.arguments,
+        result: resultText,
+        ok: toolOk,
+        durationMs,
+        ...(toolError !== undefined ? { error: toolError } : {}),
+    };
+    request.onEvent?.({
+        type: 'tool_result',
+        id: call.id,
+        name: call.name,
+        ok: toolOk,
+        durationMs,
+        ...(toolError !== undefined ? { error: toolError } : {}),
+    });
+    return record;
+}
+async function runWithConcurrency(items, concurrency, fn) {
+    const results = new Array(items.length);
+    let cursor = 0;
+    const worker = async () => {
+        for (;;) {
+            const idx = cursor;
+            cursor += 1;
+            const item = items[idx];
+            if (item === undefined)
+                return;
+            results[idx] = await fn(item, idx);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), items.length) }, () => worker()));
+    return results;
+}
 /**
  * 内置 agent 执行器：
  * 渲染系统提示词与输入消息 → 把宿主注册的工具转成 chat tools → 循环调用内核 chat
- * → 模型返回 toolCalls 时依次执行工具并回填 tool 消息 → 无 toolCalls 时按 output 约定产出最终值。
- * requires.tools 声明工具名时只暴露这些工具；省略时暴露宿主注册的全部工具。
+ * → 支持并行工具执行、单工具超时、输出截断、HITL 审批暂停/恢复、onMaxSteps 总结收尾与流式事件。
+ * 全部时间读取统一走 context.clock（消除裸 Date.now() 不可测问题）。
  */
-export async function runAgent(request, context) {
+export async function runAgent(request, context, resumeState) {
     const { manifest, input } = request;
     const base = baseResult(manifest);
+    const clock = context.clock ?? systemClock;
     const prepared = prepareExecution(request);
     if (!prepared.ok)
         return prepared.result;
@@ -461,31 +549,36 @@ export async function runAgent(request, context) {
     if (config.operation !== 'chat') {
         return failResult(base, makeFailure('EXECUTOR_FAILED', `agent 执行器仅支持 chat 操作，实际为「${config.operation}」`));
     }
-    let rendered;
-    try {
-        rendered = renderPromptContent(config, input);
-    }
-    catch (error) {
-        return failResult(base, makeFailure('TEMPLATE_ERROR', messageOf(error)), { params: config.params });
-    }
     let messages;
-    const inputRecord = isPlainObject(input) ? input : {};
-    const inputMessages = inputRecord.messages;
-    if (Array.isArray(inputMessages) && inputMessages.length > 0) {
-        const messageIssues = [];
-        const normalized = normalizeAgentInputMessages(inputMessages, messageIssues);
-        if (messageIssues.length > 0) {
-            return failResult(base, makeFailure('INVALID_INPUT', `agent 输入消息无效：${describeIssues(messageIssues)}`, { issues: messageIssues }), { params: config.params });
-        }
-        messages = normalized;
-        if (rendered.systemContent !== undefined &&
-            rendered.systemContent.trim() &&
-            !messages.some(message => message.role === 'system')) {
-            messages = [{ role: 'system', content: rendered.systemContent }, ...messages];
-        }
+    if (resumeState) {
+        messages = [...resumeState.checkpoint.messages];
     }
     else {
-        messages = buildChatMessages(rendered);
+        let rendered;
+        try {
+            rendered = renderPromptContent(config, input);
+        }
+        catch (error) {
+            return failResult(base, makeFailure('TEMPLATE_ERROR', messageOf(error)), { params: config.params });
+        }
+        const inputRecord = isPlainObject(input) ? input : {};
+        const inputMessages = inputRecord.messages;
+        if (Array.isArray(inputMessages) && inputMessages.length > 0) {
+            const messageIssues = [];
+            const normalized = normalizeAgentInputMessages(inputMessages, messageIssues);
+            if (messageIssues.length > 0) {
+                return failResult(base, makeFailure('INVALID_INPUT', `agent 输入消息无效：${describeIssues(messageIssues)}`, { issues: messageIssues }), { params: config.params });
+            }
+            messages = normalized;
+            if (rendered.systemContent !== undefined &&
+                rendered.systemContent.trim() &&
+                !messages.some(message => message.role === 'system')) {
+                messages = [{ role: 'system', content: rendered.systemContent }, ...messages];
+            }
+        }
+        else {
+            messages = buildChatMessages(rendered);
+        }
     }
     const requiredToolNames = manifest.requires?.tools ?? [];
     const selectedTools = [];
@@ -501,7 +594,6 @@ export async function runAgent(request, context) {
     else {
         selectedTools.push(...context.tools.values());
     }
-    // 执行期严格限定在 allowedToolMap：防止模型幻觉或提示词注入越权调用 requires.tools 之外的宿主工具
     const allowedToolMap = new Map(selectedTools.map(tool => [tool.name, tool]));
     const toolDefinitions = selectedTools.map(tool => ({
         name: tool.name,
@@ -510,27 +602,98 @@ export async function runAgent(request, context) {
     }));
     const maxSteps = config.agent?.maxSteps ?? manifest.agent?.maxSteps ?? 8;
     const toolChoice = config.agent?.toolChoice ?? manifest.agent?.toolChoice ?? 'auto';
-    // agent 中间步骤可能返回 toolCalls（无正文），不能把输出 schema 交给内核预校验
+    const parallelTools = config.agent?.parallelTools ?? manifest.agent?.parallelTools ?? false;
+    const maxToolConcurrency = config.agent?.maxToolConcurrency ?? manifest.agent?.maxToolConcurrency ?? 4;
+    const toolTimeoutMs = config.agent?.toolTimeoutMs ?? manifest.agent?.toolTimeoutMs;
+    const maxToolOutputBytes = config.agent?.maxToolOutputBytes ?? manifest.agent?.maxToolOutputBytes;
+    const onMaxSteps = config.agent?.onMaxSteps ?? manifest.agent?.onMaxSteps ?? 'fail';
     const callLayer = { ...(config.policyLayers.call ?? {}) };
     delete callLayer.output;
     const layers = { ...config.policyLayers, call: callLayer };
-    const toolCallRecords = [];
-    let steps = 0;
+    const toolCallRecords = resumeState ? [...resumeState.checkpoint.toolCallRecords] : [];
+    let steps = resumeState ? resumeState.checkpoint.step : 0;
     let finalText = '';
-    let totalTrace;
+    let totalTrace = resumeState?.checkpoint.trace;
+    // 若从 HITL checkpoint 恢复，先执行被批准的挂起工具（或回填拒绝原因），再继续主循环
+    if (resumeState) {
+        const approvedSet = new Set(resumeState.decision.approvedIds ?? []);
+        for (const pending of resumeState.checkpoint.pendingToolCalls) {
+            const allowed = resumeState.decision.approveAll === true || approvedSet.has(pending.id);
+            if (!allowed) {
+                const denyMsg = resumeState.decision.deniedReasons?.[pending.id] ?? '人工审批拒绝执行该工具';
+                const deniedRecord = {
+                    id: pending.id,
+                    name: pending.name,
+                    arguments: pending.arguments,
+                    result: JSON.stringify({ error: denyMsg }),
+                    ok: false,
+                    durationMs: 0,
+                    error: denyMsg,
+                };
+                toolCallRecords.push(deniedRecord);
+                messages.push({ role: 'tool', toolCallId: pending.id, name: pending.name, content: deniedRecord.result ?? '' });
+                continue;
+            }
+            const record = await executeSingleToolCall({
+                call: { id: pending.id, name: pending.name, arguments: pending.arguments },
+                manifest,
+                requiredToolNames,
+                allowedToolMap,
+                context,
+                request,
+                clock,
+                ...(maxToolOutputBytes !== undefined ? { maxOutputBytes: maxToolOutputBytes } : {}),
+                ...(toolTimeoutMs !== undefined ? { defaultToolTimeoutMs: toolTimeoutMs } : {}),
+            });
+            toolCallRecords.push(record);
+            messages.push({ role: 'tool', toolCallId: pending.id, name: pending.name, content: record.result ?? '' });
+        }
+    }
     while (steps < maxSteps) {
         steps += 1;
+        request.onEvent?.({ type: 'step_start', step: steps });
+        const isFinalSummaryTurn = steps === maxSteps && onMaxSteps === 'summarize' && toolCallRecords.length > 0;
         const payload = {
             messages,
             ...(toolDefinitions.length > 0
-                ? { tools: toolDefinitions, ...(toolChoice !== undefined ? { toolChoice } : {}) }
+                ? { tools: toolDefinitions, toolChoice: isFinalSummaryTurn ? 'none' : toolChoice }
                 : {}),
         };
-        const handle = context.kernel.invoke('chat', payload, layers, request.ctx ?? {});
+        const handle = context.kernel.invoke('chat', payload, layers, request.onEvent ? { ...(request.ctx ?? {}), stream: true } : (request.ctx ?? {}));
+        if (request.onEvent) {
+            void (async () => {
+                for await (const event of handle.events) {
+                    if (event.type === 'chunk') {
+                        if (event.text !== undefined || event.reset) {
+                            request.onEvent?.({
+                                type: 'text_delta',
+                                text: event.text ?? '',
+                                targetIndex: event.targetIndex,
+                                attempt: event.attempt,
+                                ...(event.reset ? { reset: true } : {}),
+                            });
+                        }
+                        if (event.reasoning !== undefined) {
+                            request.onEvent?.({
+                                type: 'reasoning_delta',
+                                reasoning: event.reasoning,
+                                targetIndex: event.targetIndex,
+                                attempt: event.attempt,
+                                ...(event.reset ? { reset: true } : {}),
+                            });
+                        }
+                    }
+                    else if (event.type === 'fallback') {
+                        request.onEvent?.({ type: 'fallback', reason: event.reason });
+                    }
+                }
+            })();
+        }
         const result = await handle.result;
         totalTrace = mergeInvocationTrace(totalTrace, result.trace);
         if (!result.ok) {
             return invocationFailure(manifest, { ...result, trace: totalTrace }, {
+                status: 'failed',
                 params: config.params,
                 agent: { steps, toolCalls: toolCallRecords },
             });
@@ -538,6 +701,7 @@ export async function runAgent(request, context) {
         const value = result.value;
         if (!value || typeof value.content !== 'string') {
             return failResult(base, makeFailure('INVALID_OUTPUT', '模型调用成功但未返回可用文本'), {
+                status: 'failed',
                 params: config.params,
                 trace: totalTrace,
                 agent: { steps, toolCalls: toolCallRecords },
@@ -547,12 +711,31 @@ export async function runAgent(request, context) {
         const toolCalls = value.toolCalls ?? [];
         if (toolCalls.length === 0) {
             finalText = content;
+            request.onEvent?.({ type: 'step_end', step: steps });
             break;
         }
         if (steps >= maxSteps) {
+            if (onMaxSteps === 'summarize') {
+                // 最后一次强制禁用工具产出总结，不挂起死循环
+                const summaryHandle = context.kernel.invoke('chat', {
+                    messages: [
+                        ...messages,
+                        { role: 'user', content: '已达到最大工具调用步数，请立即基于已有信息给出最终答复。' },
+                    ],
+                    ...(toolDefinitions.length > 0 ? { tools: toolDefinitions, toolChoice: 'none' } : {}),
+                }, layers, request.ctx ?? {});
+                const summaryRes = await summaryHandle.result;
+                totalTrace = mergeInvocationTrace(totalTrace, summaryRes.trace);
+                if (summaryRes.ok && summaryRes.value && typeof summaryRes.value.content === 'string') {
+                    finalText = summaryRes.value.content;
+                    request.onEvent?.({ type: 'step_end', step: steps });
+                    break;
+                }
+            }
             return failResult(base, makeFailure('AGENT_MAX_STEPS', `agent 达到最大步数 ${maxSteps} 时仍在请求工具调用`, {
                 cause: 'AGENT_MAX_STEPS',
             }), {
+                status: 'failed',
                 params: config.params,
                 trace: totalTrace,
                 ...(content ? { rawText: content } : {}),
@@ -560,87 +743,149 @@ export async function runAgent(request, context) {
             });
         }
         messages = [...messages, { role: 'assistant', content, toolCalls }];
+        // 先检查 HITL 审批暂停 / 拒绝
+        const pendingApprovals = [];
+        const runnableCalls = [];
+        const deniedCalls = [];
         for (const call of toolCalls) {
-            if (request.ctx?.signal?.aborted) {
-                return failResult(base, makeFailure('INVOCATION_FAILED', '调用已取消', { cause: 'ABORTED' }), {
-                    params: config.params,
-                    trace: totalTrace,
-                    agent: { steps, toolCalls: toolCallRecords },
-                });
-            }
-            if (request.ctx?.deadlineAt !== undefined && Date.now() >= request.ctx.deadlineAt) {
-                return failResult(base, makeFailure('INVOCATION_FAILED', 'AI 调用超出请求时间预算', { cause: 'DEADLINE_EXCEEDED' }), {
-                    params: config.params,
-                    trace: totalTrace,
-                    agent: { steps, toolCalls: toolCallRecords },
-                });
-            }
+            request.onEvent?.({ type: 'tool_call', id: call.id, name: call.name, arguments: call.arguments });
             const tool = allowedToolMap.get(call.name);
-            const toolStartedAt = Date.now();
-            let resultText;
-            let toolOk = false;
-            let toolError;
-            if (!tool) {
-                toolError = requiredToolNames.length > 0 && context.tools.has(call.name)
-                    ? `工具「${call.name}」未在组件 requires.tools 授权`
-                    : `未注册工具「${call.name}」`;
-                resultText = JSON.stringify({ error: toolError });
-            }
-            else {
-                let parsedArgs;
-                let argsValid = true;
+            let decision = tool?.requiresApproval ? { decision: 'pause', reason: '工具需要人工确认' } : { decision: 'allow' };
+            if (tool && request.beforeToolCall) {
+                let parsedArgs = {};
                 try {
                     parsedArgs = call.arguments.trim() ? JSON.parse(call.arguments) : {};
                 }
                 catch {
-                    argsValid = false;
-                    parsedArgs = undefined;
+                    parsedArgs = {};
                 }
-                if (!argsValid) {
-                    toolError = '工具参数不是合法 JSON';
-                    resultText = JSON.stringify({ error: toolError });
-                }
-                else {
-                    const argIssues = tool.inputSchema !== undefined ? validateJsonSchema(tool.inputSchema, parsedArgs) : [];
-                    if (argIssues.length > 0) {
-                        toolError = `工具参数不满足 schema：${describeIssues(argIssues)}`;
-                        resultText = JSON.stringify({ error: toolError, issues: argIssues });
-                    }
-                    else {
-                        try {
-                            const output = await tool.execute(parsedArgs, {
-                                componentId: manifest.id,
-                                logger: context.logger,
-                                ...(request.ctx?.signal !== undefined ? { signal: request.ctx.signal } : {}),
-                                ...(request.ctx?.meta !== undefined ? { meta: request.ctx.meta } : {}),
-                            });
-                            resultText = serializeToolResult(output);
-                            toolOk = true;
-                        }
-                        catch (error) {
-                            toolError = `工具执行失败：${messageOf(error)}`;
-                            resultText = JSON.stringify({ error: toolError });
-                        }
-                    }
-                }
+                decision = await request.beforeToolCall({
+                    componentId: manifest.id,
+                    toolName: call.name,
+                    args: parsedArgs,
+                    callId: call.id,
+                    step: steps,
+                    ...(request.ctx?.meta !== undefined ? { meta: request.ctx.meta } : {}),
+                });
             }
-            const durationMs = Math.max(0, Date.now() - toolStartedAt);
+            if (decision.decision === 'pause') {
+                pendingApprovals.push({
+                    id: call.id,
+                    name: call.name,
+                    arguments: call.arguments,
+                    ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
+                });
+            }
+            else if (decision.decision === 'deny') {
+                deniedCalls.push({ call, reason: decision.reason ?? '调用被拒绝' });
+            }
+            else {
+                runnableCalls.push(call);
+            }
+        }
+        for (const denied of deniedCalls) {
+            const resultText = JSON.stringify({ error: denied.reason });
             toolCallRecords.push({
-                id: call.id,
-                name: call.name,
-                arguments: call.arguments,
+                id: denied.call.id,
+                name: denied.call.name,
+                arguments: denied.call.arguments,
                 result: resultText,
-                ok: toolOk,
-                durationMs,
-                ...(toolError !== undefined ? { error: toolError } : {}),
+                ok: false,
+                durationMs: 0,
+                error: denied.reason,
             });
-            messages.push({
-                role: 'tool',
-                toolCallId: call.id,
-                name: call.name,
-                content: resultText,
+            messages.push({ role: 'tool', toolCallId: denied.call.id, name: denied.call.name, content: resultText });
+        }
+        if (request.ctx?.signal?.aborted) {
+            return failResult(base, makeFailure('INVOCATION_FAILED', '调用已取消', { cause: 'ABORTED' }), {
+                status: 'failed',
+                params: config.params,
+                trace: totalTrace,
+                agent: { steps, toolCalls: toolCallRecords },
             });
         }
+        if (request.ctx?.deadlineAt !== undefined && clock.now() >= request.ctx.deadlineAt) {
+            return failResult(base, makeFailure('INVOCATION_FAILED', 'AI 调用超出请求时间预算', { cause: 'DEADLINE_EXCEEDED' }), {
+                status: 'failed',
+                params: config.params,
+                trace: totalTrace,
+                agent: { steps, toolCalls: toolCallRecords },
+            });
+        }
+        if (parallelTools && runnableCalls.length > 1) {
+            const batchRecords = await runWithConcurrency(runnableCalls, maxToolConcurrency, call => executeSingleToolCall({
+                call,
+                manifest,
+                requiredToolNames,
+                allowedToolMap,
+                context,
+                request,
+                clock,
+                ...(maxToolOutputBytes !== undefined ? { maxOutputBytes: maxToolOutputBytes } : {}),
+                ...(toolTimeoutMs !== undefined ? { defaultToolTimeoutMs: toolTimeoutMs } : {}),
+            }));
+            for (const record of batchRecords) {
+                toolCallRecords.push(record);
+                messages.push({ role: 'tool', toolCallId: record.id, name: record.name, content: record.result ?? '' });
+            }
+        }
+        else {
+            for (const call of runnableCalls) {
+                if (request.ctx?.signal?.aborted) {
+                    return failResult(base, makeFailure('INVOCATION_FAILED', '调用已取消', { cause: 'ABORTED' }), {
+                        status: 'failed',
+                        params: config.params,
+                        trace: totalTrace,
+                        agent: { steps, toolCalls: toolCallRecords },
+                    });
+                }
+                if (request.ctx?.deadlineAt !== undefined && clock.now() >= request.ctx.deadlineAt) {
+                    return failResult(base, makeFailure('INVOCATION_FAILED', 'AI 调用超出请求时间预算', { cause: 'DEADLINE_EXCEEDED' }), {
+                        status: 'failed',
+                        params: config.params,
+                        trace: totalTrace,
+                        agent: { steps, toolCalls: toolCallRecords },
+                    });
+                }
+                const record = await executeSingleToolCall({
+                    call,
+                    manifest,
+                    requiredToolNames,
+                    allowedToolMap,
+                    context,
+                    request,
+                    clock,
+                    ...(maxToolOutputBytes !== undefined ? { maxOutputBytes: maxToolOutputBytes } : {}),
+                    ...(toolTimeoutMs !== undefined ? { defaultToolTimeoutMs: toolTimeoutMs } : {}),
+                });
+                toolCallRecords.push(record);
+                messages.push({ role: 'tool', toolCallId: record.id, name: record.name, content: record.result ?? '' });
+            }
+        }
+        if (pendingApprovals.length > 0) {
+            const checkpoint = {
+                version: 1,
+                componentId: manifest.id,
+                componentVersion: manifest.version,
+                step: steps,
+                messages,
+                pendingToolCalls: pendingApprovals,
+                toolCallRecords,
+                input,
+                params: config.params,
+                ...(totalTrace ? { trace: totalTrace } : {}),
+                createdAt: clock.now(),
+            };
+            request.onEvent?.({ type: 'approval_required', checkpoint });
+            return failResult(base, makeFailure('COMPONENT_PAUSED', '工具调用等待人工审批'), {
+                status: 'paused',
+                params: config.params,
+                trace: totalTrace,
+                agent: { steps, toolCalls: toolCallRecords },
+                checkpoint,
+            });
+        }
+        request.onEvent?.({ type: 'step_end', step: steps });
     }
     if (totalTrace === undefined) {
         return failResult(base, makeFailure('EXECUTOR_FAILED', 'agent 未执行任何模型调用'), {
@@ -697,6 +942,13 @@ export function createEmbedExecutor() {
         id: 'embed',
         description: '声明式向量化：输入经 schema 校验后调用内核 embed 操作并校验输出',
         run: runEmbed,
+    };
+}
+export function createRerankExecutor() {
+    return {
+        id: 'rerank',
+        description: '声明式重排：输入经 schema 校验后调用内核 rerank 操作并校验输出',
+        run: runRerank,
     };
 }
 export function createTranscribeExecutor() {

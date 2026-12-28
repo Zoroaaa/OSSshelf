@@ -1,6 +1,5 @@
-import { ModelCallError, type ChatMessage, type ChatMessageContent, type ChatOperationInput, type ChatRole, type ChatToolCall, type ChatToolDefinition, type ChatUsage, type ThinkingParamConfig } from '@socle/core';
-/** 校验 chat 输入（非空 messages，role/content/tools 合法）；不合法抛不可重试的 INVALID_INPUT */
-export declare function assertChatInput(input: unknown): ChatOperationInput;
+import { ModelCallError, assertChatInput, messageOf, parseRetryAfterMs, type ChatMessage, type ChatMessageContent, type ChatOperationInput, type ChatRole, type ChatToolCall, type ChatToolDefinition, type ChatUsage, type ThinkingParamConfig } from '@socle/core';
+export { assertChatInput, messageOf, parseRetryAfterMs };
 /** 默认系统提示词注入：仅当输入没有 system 消息时前置，不覆盖调用方显式 system */
 export declare function applySystemPrompt(messages: ChatMessage[], systemPrompt: string | undefined): ChatMessage[];
 /** 文本内容抽取：兼容字符串与数组分段（部分 OpenAI 兼容网关返回 content: [{ type, text }]） */
@@ -28,7 +27,11 @@ export declare function toOpenAiTools(tools: readonly ChatToolDefinition[]): Arr
 export declare function toOpenAiToolChoice(choice: ChatOperationInput['toolChoice']): string | undefined;
 /** 解析 OpenAI 兼容 / Workers AI 响应中的 tool_calls 数组 */
 export declare function readOpenAiToolCalls(raw: unknown): ChatToolCall[] | undefined;
-export declare function parseRetryAfterMs(header: string | null): number | undefined;
+/**
+ * 判断 HTTP 400/422 错误是否源于扩展参数不被支持（而非上下文超长、非法图片、内容拦截等业务错误）。
+ * 仅在参数不兼容时降级请求模式，避免无意义的 400 请求风暴。
+ */
+export declare function isParameterUnsupportedError(error: unknown): boolean;
 /** OpenAI 兼容 HTTP 错误分类：429 限流 / 5xx 服务端 / 401·403 鉴权 / 400·422 请求错误 */
 export declare function createOpenAiHttpError(status: number, body: string, retryAfterMs?: number): ModelCallError;
 /**
@@ -38,12 +41,11 @@ export declare function createOpenAiHttpError(status: number, body: string, retr
  */
 export declare function applyThinkingParam(body: Record<string, unknown>, param: ThinkingParamConfig, enabled: boolean): void;
 export declare function firstNonEmptyString(...values: unknown[]): string | undefined;
-/** 兼容 OpenAI（prompt_tokens/completion_tokens）与自定义（input_tokens/output_tokens）用量字段 */
+/** 兼容 OpenAI / Anthropic / Gemini 用量字段，保留缓存与推理 token 细分 */
 export declare function normalizeUsage(usage: unknown): ChatUsage | undefined;
 export declare function collectUsage(accumulator: ChatUsage | undefined, usage: ChatUsage | undefined): ChatUsage | undefined;
 /** 错误已带本次调用用量时再叠加之前的用量，保证扩容 / 模式重试后的总用量不丢 */
 export declare function mergeErrorUsage(error: unknown, extra: ChatUsage | undefined): unknown;
-export declare function messageOf(error: unknown): string;
 /**
  * 从上游 HTTP 错误正文中提取可读摘要：兼容 OpenAI / OpenRouter / Anthropic 的嵌套 error JSON、
  * 非严格 JSON 的 metadata.raw 与 HTML 网关错误页，避免把整段原始响应塞进错误消息。

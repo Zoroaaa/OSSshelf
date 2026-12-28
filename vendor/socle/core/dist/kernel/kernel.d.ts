@@ -15,6 +15,8 @@ export interface KernelOptions {
     /** 宿主能力端口；未提供的使用 noop/内存默认实现 */
     ports?: Partial<Ports>;
     retry?: Partial<RetryOptions>;
+    /** 可注入随机源（退避抖动）；测试可传固定值 */
+    rng?: () => number;
 }
 export interface Kernel {
     /**

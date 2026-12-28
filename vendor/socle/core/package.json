@@ -1,6 +1,6 @@
 {
   "name": "@socle/core",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Socle 内核：策略四层合并、降级/重试/节流、结构化输出校验、事件轨迹与调用管线",
   "type": "module",
   "main": "./dist/index.js",
@@ -9,6 +9,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./spec": {
+      "types": "./dist/spec.d.ts",
+      "import": "./dist/spec.js"
+    },
+    "./internal": {
+      "types": "./dist/shared/internal.d.ts",
+      "import": "./dist/shared/internal.js"
     }
   },
   "files": [

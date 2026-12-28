@@ -24,6 +24,7 @@
     "@cloudflare/ai-chat": "0.12.2",
     "@osshelf/shared": "workspace:*",
     "@socle/catalog": "file:../../vendor/socle/catalog",
+    "@socle/client-sdk": "file:../../vendor/socle/client-sdk",
     "@scalar/hono-api-reference": "^0.10.20",
     "agents": "0.31.0",
     "ai": "7.0.156",

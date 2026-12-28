@@ -3,6 +3,8 @@ export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 export interface ChatTextContentPart {
     type: 'text';
     text: string;
+    /** 提示词缓存标记：支持该能力的驱动（如 Anthropic）可透传 cache_control */
+    cacheHint?: 'ephemeral';
 }
 /** 图片输入：data URL（data:image/png;base64,...）；由 adapter 转成各协议格式 */
 export interface ChatImageContentPart {
@@ -15,6 +17,7 @@ export interface ChatFileContentPart {
     type: 'file';
     dataUrl: string;
     filename?: string;
+    mimeType?: string;
 }
 export type ChatContentPart = ChatTextContentPart | ChatImageContentPart | ChatFileContentPart;
 export type ChatMessageContent = string | ChatContentPart[];
@@ -43,6 +46,14 @@ export interface ChatMessage {
 export interface ChatUsage {
     inputTokens: number;
     outputTokens: number;
+    /** 命中的提示词缓存输入 token（部分协议上报） */
+    cachedInputTokens?: number;
+    /** 写入提示词缓存的 token（如 Anthropic cache_creation_input_tokens） */
+    cacheCreationTokens?: number;
+    /** 推理 / 思考 token（若上游单独拆分） */
+    reasoningTokens?: number;
+    totalTokens?: number;
+    estimatedCostUsd?: number;
 }
 export interface ChatOperationInput {
     messages: ChatMessage[];

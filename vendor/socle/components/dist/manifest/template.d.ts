@@ -1,5 +1,10 @@
 import type { JsonSchema } from '@socle/core';
 export type TemplateVariableRoot = 'input' | 'params';
+export type TemplateFilterName = 'default' | 'join' | 'truncate' | 'trim' | 'upper' | 'lower';
+export interface TemplateFilter {
+    name: TemplateFilterName;
+    arg?: string;
+}
 export type TemplatePart = {
     kind: 'text';
     value: string;
@@ -8,6 +13,7 @@ export type TemplatePart = {
     root: TemplateVariableRoot;
     path: string[];
     raw: string;
+    filters?: TemplateFilter[];
 };
 export interface TemplateIssue {
     message: string;
@@ -20,7 +26,8 @@ export type TemplateParseResult = {
     issues: TemplateIssue[];
 };
 /**
- * 解析组件提示词模板：只支持 `{{input.x}}` / `{{params.x}}` 变量替换，不做任何逻辑或表达式求值。
+ * 解析组件提示词模板：支持 `{{input.x}}` / `{{params.x}}` 变量替换与可选纯展示管道过滤器
+ * （default / join / truncate / trim / upper / lower），不做逻辑表达式求值或 eval。
  * 未闭合的 `{{` 视为错误；裸 `}}` 保留为普通文本，避免 JSON 示例里的 `}}` 被误判。
  */
 export declare function parsePromptTemplate(template: string): TemplateParseResult;

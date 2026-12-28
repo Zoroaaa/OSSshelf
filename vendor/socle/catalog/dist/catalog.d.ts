@@ -7,7 +7,7 @@ import { MODELS_DEV_SNAPSHOT } from './modelsDevCatalog.js';
 import type { CatalogProviderItem, ModelCapability, ModelMetadata, ModelsDevModelMeta, ModelsDevProviderMeta, ModelsDevSnapshot, ModelOperation } from './types.js';
 /**
  * 按模型能力推导默认操作：多模态对话（含 vision）优先走 chat，
- * 其次 embedding / speech_to_text / image_generation；未标注能力按 chat 处理。
+ * 其次 embedding / rerank / speech_to_text / image_generation；未标注能力按 chat 处理。
  */
 export declare function resolveModelOperation(capabilities: readonly string[]): ModelOperation;
 export declare function getModelsDevProvider(providerId: string | undefined | null): ModelsDevProviderMeta | undefined;

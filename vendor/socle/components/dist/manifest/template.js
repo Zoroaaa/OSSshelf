@@ -3,8 +3,10 @@ import { isPlainObject, schemaProperties } from './schema.js';
 const RESERVED_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']);
 const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const INDEX_RE = /^\d+$/;
+const ALLOWED_FILTERS = new Set(['default', 'join', 'truncate', 'trim', 'upper', 'lower']);
 /**
- * 解析组件提示词模板：只支持 `{{input.x}}` / `{{params.x}}` 变量替换，不做任何逻辑或表达式求值。
+ * 解析组件提示词模板：支持 `{{input.x}}` / `{{params.x}}` 变量替换与可选纯展示管道过滤器
+ * （default / join / truncate / trim / upper / lower），不做逻辑表达式求值或 eval。
  * 未闭合的 `{{` 视为错误；裸 `}}` 保留为普通文本，避免 JSON 示例里的 `}}` 被误判。
  */
 export function parsePromptTemplate(template) {
@@ -41,8 +43,28 @@ export function parsePromptTemplate(template) {
     }
     return issues.length > 0 ? { ok: false, issues } : { ok: true, parts };
 }
+function parseFilterSegment(segment) {
+    const colon = segment.indexOf(':');
+    const name = (colon === -1 ? segment : segment.slice(0, colon)).trim();
+    if (!ALLOWED_FILTERS.has(name)) {
+        return { ok: false, message: `不支持的模板过滤器「${name}」` };
+    }
+    if (colon === -1)
+        return { ok: true, filter: { name: name } };
+    let arg = segment.slice(colon + 1).trim();
+    if ((arg.startsWith('"') && arg.endsWith('"')) || (arg.startsWith("'") && arg.endsWith("'"))) {
+        arg = arg.slice(1, -1);
+    }
+    return { ok: true, filter: { name: name, arg } };
+}
 function parseVariable(raw) {
-    const segments = raw.split('.').map(segment => segment.trim());
+    // 拒绝双竖线 `||`（逻辑表达式），仅支持单竖线 `|` 纯展示过滤器
+    if (raw.includes('||')) {
+        return { ok: false, message: `模板变量「${raw}」的路径无效` };
+    }
+    const pipeParts = raw.split('|');
+    const expr = (pipeParts[0] ?? '').trim();
+    const segments = expr.split('.').map(segment => segment.trim());
     const root = segments[0];
     if (root !== 'input' && root !== 'params') {
         return {
@@ -60,7 +82,26 @@ function parseVariable(raw) {
         }
         path.push(segment);
     }
-    return { ok: true, part: { kind: 'variable', root, path, raw } };
+    const filters = [];
+    for (const filterRaw of pipeParts.slice(1)) {
+        const trimmed = filterRaw.trim();
+        if (!trimmed)
+            continue;
+        const parsed = parseFilterSegment(trimmed);
+        if (!parsed.ok)
+            return parsed;
+        filters.push(parsed.filter);
+    }
+    return {
+        ok: true,
+        part: {
+            kind: 'variable',
+            root,
+            path,
+            raw: expr,
+            ...(filters.length > 0 ? { filters } : {}),
+        },
+    };
 }
 /**
  * 校验模板语法与变量引用：变量必须来自 input/params 命名空间，
@@ -136,7 +177,36 @@ export function renderPromptTemplate(template, scope) {
             continue;
         }
         const rootValue = part.root === 'input' ? scope.input : scope.params;
-        const value = resolvePath(rootValue, part.path);
+        let value = resolvePath(rootValue, part.path);
+        const filters = part.filters ?? [];
+        for (const filter of filters) {
+            if (filter.name === 'default') {
+                if (value === undefined || value === null || value === '')
+                    value = filter.arg ?? '';
+            }
+            else if (filter.name === 'join') {
+                if (Array.isArray(value))
+                    value = value.map(item => String(item ?? '')).join(filter.arg ?? ', ');
+            }
+            else if (filter.name === 'trim') {
+                if (typeof value === 'string')
+                    value = value.trim();
+            }
+            else if (filter.name === 'upper') {
+                if (typeof value === 'string')
+                    value = value.toUpperCase();
+            }
+            else if (filter.name === 'lower') {
+                if (typeof value === 'string')
+                    value = value.toLowerCase();
+            }
+            else if (filter.name === 'truncate') {
+                const limit = Number(filter.arg);
+                if (Number.isInteger(limit) && limit >= 0 && typeof value === 'string' && value.length > limit) {
+                    value = value.slice(0, limit);
+                }
+            }
+        }
         if (value === undefined || value === null)
             continue;
         output += renderValue(value, part.raw);

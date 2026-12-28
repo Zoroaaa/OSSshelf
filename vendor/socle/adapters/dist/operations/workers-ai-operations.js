@@ -395,4 +395,65 @@ export function createWorkersAiImageDriver(options) {
         },
     };
 }
+/** Workers AI 重排 driver（兼容 bge-reranker 系列 `{ query, contexts }` 与结果数组） */
+export function createWorkersAiRerankDriver(options) {
+    return {
+        operation: 'rerank',
+        providerKind: 'workers',
+        async invoke(input, ctx) {
+            const { binding, model } = resolveWorkersTarget(options, ctx);
+            const record = isRecord(input) ? input : undefined;
+            const query = typeof record?.query === 'string' ? record.query.trim() : '';
+            const documents = Array.isArray(record?.documents)
+                ? record.documents.filter((doc) => typeof doc === 'string')
+                : null;
+            if (!query || !documents || documents.length === 0) {
+                throw new ModelCallError('INVALID_INPUT', 'rerank 输入需要非空 query 与 documents 数组', { retryable: false });
+            }
+            const rawResponse = await runWorkersBinding(binding, model, {
+                query,
+                contexts: documents.map(text => ({ text })),
+                ...(typeof record?.topN === 'number' && Number.isInteger(record.topN) && record.topN > 0
+                    ? { top_k: record.topN }
+                    : {}),
+            }, ctx);
+            const response = await readWorkersJson(rawResponse, ctx);
+            const container = isRecord(response) && isRecord(response.result) ? response.result : response;
+            const rawList = isRecord(container) ? container.response ?? container.results ?? container.data : container;
+            if (!Array.isArray(rawList) || rawList.length === 0) {
+                throw new ModelCallError('EMPTY_RESPONSE', 'Workers AI 重排模型返回空结果', { retryable: true });
+            }
+            const results = rawList
+                .map((item, fallbackIndex) => {
+                if (!isRecord(item))
+                    return null;
+                const index = typeof item.id === 'number' && Number.isInteger(item.id)
+                    ? item.id
+                    : typeof item.index === 'number' && Number.isInteger(item.index)
+                        ? item.index
+                        : fallbackIndex;
+                const score = typeof item.score === 'number'
+                    ? item.score
+                    : typeof item.relevance_score === 'number'
+                        ? item.relevance_score
+                        : Number.NaN;
+                if (!Number.isFinite(score))
+                    return null;
+                const docText = documents[index];
+                return {
+                    index,
+                    relevanceScore: score,
+                    ...(docText !== undefined ? { document: docText } : {}),
+                };
+            })
+                .filter((item) => item !== null)
+                .sort((a, b) => b.relevanceScore - a.relevanceScore);
+            const value = { results, model, providerKind: 'workers' };
+            const usage = isRecord(response)
+                ? normalizeUsage((isRecord(container) ? container.usage : undefined) ?? response.usage)
+                : undefined;
+            return { value, text: JSON.stringify(results), ...(usage ? { usage } : {}) };
+        },
+    };
+}
 //# sourceMappingURL=workers-ai-operations.js.map

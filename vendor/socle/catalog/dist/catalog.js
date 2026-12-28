@@ -7,7 +7,7 @@ import { MODELS_DEV_SNAPSHOT } from './modelsDevCatalog.js';
 import { PROVIDER_PRESETS } from './presets.js';
 /**
  * 按模型能力推导默认操作：多模态对话（含 vision）优先走 chat，
- * 其次 embedding / speech_to_text / image_generation；未标注能力按 chat 处理。
+ * 其次 embedding / rerank / speech_to_text / image_generation；未标注能力按 chat 处理。
  */
 export function resolveModelOperation(capabilities) {
     if (capabilities.includes('chat') || capabilities.includes('completion') || capabilities.includes('vision')) {
@@ -15,6 +15,8 @@ export function resolveModelOperation(capabilities) {
     }
     if (capabilities.includes('embedding'))
         return 'embed';
+    if (capabilities.includes('rerank'))
+        return 'rerank';
     if (capabilities.includes('speech_to_text'))
         return 'transcribe';
     if (capabilities.includes('image_generation'))
@@ -43,9 +45,21 @@ function isEmbeddingModel(modelId) {
     const lower = modelId.toLowerCase();
     return lower.includes('embed') || lower.includes('embedding');
 }
+function isRerankModel(modelId) {
+    const lower = modelId.toLowerCase();
+    return lower.includes('rerank') || lower.includes('bge-reranker');
+}
+function isTranscribeModel(modelId) {
+    const lower = modelId.toLowerCase();
+    return /(^|[/:_-])(whisper|asr|transcribe|stt)([/:_.-]|$)/i.test(lower);
+}
 export function deriveCapabilities(modelId, hints = {}) {
+    if (isRerankModel(modelId))
+        return ['rerank'];
     if (isEmbeddingModel(modelId))
         return ['embedding'];
+    if (isTranscribeModel(modelId))
+        return ['speech_to_text'];
     // 输出不是文本的模型（生图/语音/视频）不能被标成对话模型，否则会被误选为聊天模型
     const output = hints.outputModalities ?? [];
     const hasTextOutput = output.length === 0 || output.includes('text');

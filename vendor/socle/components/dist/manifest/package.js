@@ -8,7 +8,7 @@ export const COMPONENT_PACKAGE_FIELD = 'socle';
 const PACKAGE_NAME_MAX_LENGTH = 214;
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const PERMISSION_RE = /^[a-z][a-z0-9:_-]*$/;
-const PACKAGE_KEYS = ['name', 'version', 'description', 'specVersion', 'components', 'plugin'];
+const PACKAGE_KEYS = ['name', 'version', 'description', 'specVersion', 'components', 'plugin', 'integrity', 'provenance'];
 const PLUGIN_KEYS = ['entry', 'trust', 'permissions'];
 function checkUnknownKeys(record, allowed, basePath, issues) {
     for (const key of Object.keys(record)) {
@@ -129,6 +129,20 @@ export function validateComponentPackageDescriptor(value) {
     if (components.length === 0 && plugin === undefined && value.plugin === undefined) {
         issues.push({ path: '$', message: '组件包至少需要声明一个组件（components）或代码插件（plugin）' });
     }
+    const integrity = typeof value.integrity === 'string' && value.integrity.trim() ? value.integrity.trim() : undefined;
+    let provenance;
+    if (value.provenance !== undefined) {
+        if (!isPlainObject(value.provenance)) {
+            issues.push({ path: '$.provenance', message: 'provenance 必须是对象' });
+        }
+        else {
+            provenance = {
+                ...(typeof value.provenance.publisher === 'string' ? { publisher: value.provenance.publisher } : {}),
+                ...(typeof value.provenance.commit === 'string' ? { commit: value.provenance.commit } : {}),
+                ...(typeof value.provenance.builtAt === 'string' ? { builtAt: value.provenance.builtAt } : {}),
+            };
+        }
+    }
     if (issues.length > 0)
         return { ok: false, issues };
     const descriptor = {
@@ -138,6 +152,8 @@ export function validateComponentPackageDescriptor(value) {
         specVersion,
         components,
         ...(plugin !== undefined ? { plugin } : {}),
+        ...(integrity !== undefined ? { integrity } : {}),
+        ...(provenance !== undefined ? { provenance } : {}),
     };
     return { ok: true, descriptor };
 }

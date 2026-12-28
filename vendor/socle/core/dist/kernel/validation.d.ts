@@ -13,9 +13,10 @@ export type JsonParseResult = {
 export declare function extractJson(text: string): JsonParseResult;
 export declare function deepEqual(a: unknown, b: unknown): boolean;
 /**
- * JSON Schema 子集校验：type / enum / const / properties / required / additionalProperties /
- * items（单 schema 与元组） / uniqueItems / minItems / maxItems / minLength / maxLength / pattern /
- * minimum / maximum / exclusiveMinimum / exclusiveMaximum / allOf / anyOf / oneOf / not / boolean schema。
+ * JSON Schema 子集校验：type / enum / const / properties / required / additionalProperties / dependentRequired /
+ * items（单 schema 与元组）/ prefixItems / uniqueItems (O(n)) / minItems / maxItems / minLength / maxLength /
+ * pattern / minimum / maximum / exclusiveMinimum / exclusiveMaximum / multipleOf /
+ * allOf / anyOf / oneOf / not / if-then-else / boolean schema。
  * 未知关键字忽略；不依赖 eval，可在 Workers 与 Node 下运行。
  */
 export declare function validateJsonSchema(schema: JsonSchema, value: unknown, path?: string): ValidationIssue[];

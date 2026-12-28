@@ -1,4 +1,5 @@
-import { type DriverContext, type ExternalProviderConfig } from '@socle/core';
+import { base64ToBytes, bytesToBase64, parseBase64DataUrl, type DriverContext, type ExternalProviderConfig, type ParsedBase64DataUrl } from '@socle/core';
+export { base64ToBytes, bytesToBase64, parseBase64DataUrl, type ParsedBase64DataUrl };
 export interface ResolvedOpenAiTarget {
     provider: ExternalProviderConfig;
     apiKey?: string;
@@ -22,17 +23,6 @@ export declare function readOpenAiJsonResponse(response: Response, ctx: DriverCo
 export declare function withV1Fallback<T>(baseUrl: string, suffix: string, call: (url: string) => Promise<T>): Promise<T>;
 /** 校验 embed 输入：非空字符串或非空字符串数组 */
 export declare function normalizeEmbedInput(input: unknown): string | string[];
-export declare function bytesToBase64(bytes: Uint8Array): string;
-export declare function base64ToBytes(base64: string): Uint8Array;
-export interface ParsedBase64DataUrl {
-    mimeType: string;
-    base64: string;
-    bytes: Uint8Array;
-}
-/** 解析 base64 data URL；mimePrefix 限定媒体类型（如 audio/） */
-export declare function parseBase64DataUrl(value: unknown, field: string, options?: {
-    mimePrefix?: string;
-}): ParsedBase64DataUrl;
 export declare function sniffImageMime(base64: string): string;
 /** base64 / data URL → data URL；嗅探常见图片魔数，非 base64 原样视作 data URL */
 export declare function toImageDataUrl(base64: string, mimeType?: string): string;

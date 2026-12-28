@@ -1,181 +1,5 @@
-import { ModelCallError, } from '@socle/core';
-const VALID_ROLES = new Set(['system', 'user', 'assistant', 'tool']);
-const VALID_TOOL_CHOICES = new Set(['auto', 'none', 'required']);
-function normalizeMessageContent(content, path) {
-    if (typeof content === 'string')
-        return content;
-    if (!Array.isArray(content)) {
-        throw new ModelCallError('INVALID_INPUT', `${path}.content 必须是字符串或内容数组`, { retryable: false });
-    }
-    const parts = [];
-    for (let index = 0; index < content.length; index += 1) {
-        const raw = content[index];
-        if (!raw || typeof raw !== 'object') {
-            throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}] 必须是对象`, { retryable: false });
-        }
-        const record = raw;
-        if (record.type === 'text') {
-            if (typeof record.text !== 'string') {
-                throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].text 必须是字符串`, { retryable: false });
-            }
-            parts.push({ type: 'text', text: record.text });
-            continue;
-        }
-        if (record.type === 'image') {
-            if (typeof record.dataUrl !== 'string' || !/^data:[\w.+-]+\/[\w.+-]+;base64,/i.test(record.dataUrl)) {
-                throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].dataUrl 必须是 base64 data URL`, {
-                    retryable: false,
-                });
-            }
-            const detail = record.detail;
-            if (detail !== undefined && detail !== 'auto' && detail !== 'low' && detail !== 'high') {
-                throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].detail 仅支持 auto / low / high`, {
-                    retryable: false,
-                });
-            }
-            parts.push({
-                type: 'image',
-                dataUrl: record.dataUrl,
-                ...(detail !== undefined ? { detail } : {}),
-            });
-            continue;
-        }
-        if (record.type === 'file') {
-            if (typeof record.dataUrl !== 'string' || !/^data:application\/pdf;base64,/i.test(record.dataUrl)) {
-                throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].dataUrl 必须是 base64 PDF data URL`, {
-                    retryable: false,
-                });
-            }
-            if (record.filename !== undefined && (typeof record.filename !== 'string' || !record.filename.trim())) {
-                throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].filename 必须是非空字符串`, {
-                    retryable: false,
-                });
-            }
-            parts.push({
-                type: 'file',
-                dataUrl: record.dataUrl,
-                ...(record.filename !== undefined ? { filename: record.filename } : {}),
-            });
-            continue;
-        }
-        throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].type 仅支持 text、image 或 file`, {
-            retryable: false,
-        });
-    }
-    return parts;
-}
-function normalizeToolCalls(raw, path) {
-    if (raw === undefined)
-        return undefined;
-    if (!Array.isArray(raw)) {
-        throw new ModelCallError('INVALID_INPUT', `${path}.toolCalls 必须是数组`, { retryable: false });
-    }
-    const calls = [];
-    raw.forEach((item, index) => {
-        if (!item || typeof item !== 'object') {
-            throw new ModelCallError('INVALID_INPUT', `${path}.toolCalls[${index}] 必须是对象`, { retryable: false });
-        }
-        const record = item;
-        if (typeof record.id !== 'string' || !record.id.trim()) {
-            throw new ModelCallError('INVALID_INPUT', `${path}.toolCalls[${index}].id 必须是非空字符串`, {
-                retryable: false,
-            });
-        }
-        if (typeof record.name !== 'string' || !record.name.trim()) {
-            throw new ModelCallError('INVALID_INPUT', `${path}.toolCalls[${index}].name 必须是非空字符串`, {
-                retryable: false,
-            });
-        }
-        if (typeof record.arguments !== 'string') {
-            throw new ModelCallError('INVALID_INPUT', `${path}.toolCalls[${index}].arguments 必须是字符串`, {
-                retryable: false,
-            });
-        }
-        calls.push({ id: record.id, name: record.name, arguments: record.arguments });
-    });
-    return calls;
-}
-function normalizeTools(raw) {
-    if (raw === undefined)
-        return undefined;
-    if (!Array.isArray(raw)) {
-        throw new ModelCallError('INVALID_INPUT', 'chat 输入的 tools 必须是数组', { retryable: false });
-    }
-    const tools = [];
-    raw.forEach((item, index) => {
-        if (!item || typeof item !== 'object') {
-            throw new ModelCallError('INVALID_INPUT', `tools[${index}] 必须是对象`, { retryable: false });
-        }
-        const record = item;
-        if (typeof record.name !== 'string' || !record.name.trim()) {
-            throw new ModelCallError('INVALID_INPUT', `tools[${index}].name 必须是非空字符串`, { retryable: false });
-        }
-        if (record.description !== undefined && typeof record.description !== 'string') {
-            throw new ModelCallError('INVALID_INPUT', `tools[${index}].description 必须是字符串`, { retryable: false });
-        }
-        if (record.parameters !== undefined &&
-            typeof record.parameters !== 'boolean' &&
-            (record.parameters === null || typeof record.parameters !== 'object' || Array.isArray(record.parameters))) {
-            throw new ModelCallError('INVALID_INPUT', `tools[${index}].parameters 必须是 JSON Schema 对象或布尔值`, {
-                retryable: false,
-            });
-        }
-        tools.push({
-            name: record.name,
-            ...(typeof record.description === 'string' ? { description: record.description } : {}),
-            ...(record.parameters !== undefined ? { parameters: record.parameters } : {}),
-        });
-    });
-    return tools;
-}
-/** 校验 chat 输入（非空 messages，role/content/tools 合法）；不合法抛不可重试的 INVALID_INPUT */
-export function assertChatInput(input) {
-    const record = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-    const rawMessages = record.messages;
-    if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
-        throw new ModelCallError('INVALID_INPUT', 'chat 输入需要非空 messages 数组', { retryable: false });
-    }
-    const messages = [];
-    for (let index = 0; index < rawMessages.length; index += 1) {
-        const item = rawMessages[index];
-        if (!item || typeof item !== 'object') {
-            throw new ModelCallError('INVALID_INPUT', `messages[${index}] 必须是对象`, { retryable: false });
-        }
-        const messageRecord = item;
-        if (typeof messageRecord.role !== 'string' || !VALID_ROLES.has(messageRecord.role)) {
-            throw new ModelCallError('INVALID_INPUT', `messages[${index}] 需要 { role: system|user|assistant|tool, content: string | 内容数组 }`, { retryable: false });
-        }
-        const role = messageRecord.role;
-        const toolCalls = normalizeToolCalls(messageRecord.toolCalls, `messages[${index}]`);
-        if (role === 'tool' && (typeof messageRecord.toolCallId !== 'string' || !messageRecord.toolCallId.trim())) {
-            throw new ModelCallError('INVALID_INPUT', `messages[${index}] 是 tool 消息，需要非空 toolCallId`, {
-                retryable: false,
-            });
-        }
-        messages.push({
-            role,
-            content: normalizeMessageContent(messageRecord.content, `messages[${index}]`),
-            ...(toolCalls !== undefined ? { toolCalls } : {}),
-            ...(typeof messageRecord.toolCallId === 'string' && messageRecord.toolCallId.trim()
-                ? { toolCallId: messageRecord.toolCallId }
-                : {}),
-            ...(typeof messageRecord.name === 'string' && messageRecord.name.trim() ? { name: messageRecord.name } : {}),
-        });
-    }
-    const tools = normalizeTools(record.tools);
-    let toolChoice;
-    if (record.toolChoice !== undefined) {
-        if (typeof record.toolChoice !== 'string' || !VALID_TOOL_CHOICES.has(record.toolChoice)) {
-            throw new ModelCallError('INVALID_INPUT', 'toolChoice 仅支持 auto / none / required', { retryable: false });
-        }
-        toolChoice = record.toolChoice;
-    }
-    return {
-        messages,
-        ...(tools !== undefined ? { tools } : {}),
-        ...(toolChoice !== undefined ? { toolChoice } : {}),
-    };
-}
+import { ModelCallError, assertChatInput, clipText, messageOf, parseRetryAfterMs, } from '@socle/core';
+export { assertChatInput, messageOf, parseRetryAfterMs };
 /** 默认系统提示词注入：仅当输入没有 system 消息时前置，不覆盖调用方显式 system */
 export function applySystemPrompt(messages, systemPrompt) {
     if (!systemPrompt || !systemPrompt.trim())
@@ -320,16 +144,20 @@ export function readOpenAiToolCalls(raw) {
     });
     return calls.length > 0 ? calls : undefined;
 }
-export function parseRetryAfterMs(header) {
-    if (!header)
-        return undefined;
-    const seconds = Number(header);
-    if (Number.isFinite(seconds) && seconds >= 0)
-        return seconds * 1000;
-    const at = Date.parse(header);
-    if (!Number.isNaN(at))
-        return Math.max(0, at - Date.now());
-    return undefined;
+/**
+ * 判断 HTTP 400/422 错误是否源于扩展参数不被支持（而非上下文超长、非法图片、内容拦截等业务错误）。
+ * 仅在参数不兼容时降级请求模式，避免无意义的 400 请求风暴。
+ */
+export function isParameterUnsupportedError(error) {
+    if (!(error instanceof ModelCallError))
+        return false;
+    if (error.httpStatus !== 400 && error.httpStatus !== 422)
+        return false;
+    const msg = error.message.toLowerCase();
+    if (/context.{0,12}(length|window|exceed|limit)|maximum context|too many tokens|prompt is too long|content.?filter|safety|moderation|invalid.{0,10}image/.test(msg)) {
+        return false;
+    }
+    return /unsupported|unknown|unrecognized|not allowed|invalid parameter|extra_forbidden|additional propert|response_format|json_schema|json_object|json mode|stream_options|chat_template|enable_thinking|reasoning_effort|thinking/.test(msg);
 }
 /** OpenAI 兼容 HTTP 错误分类：429 限流 / 5xx 服务端 / 401·403 鉴权 / 400·422 请求错误 */
 export function createOpenAiHttpError(status, body, retryAfterMs) {
@@ -373,7 +201,7 @@ export function firstNonEmptyString(...values) {
     }
     return undefined;
 }
-/** 兼容 OpenAI（prompt_tokens/completion_tokens）与自定义（input_tokens/output_tokens）用量字段 */
+/** 兼容 OpenAI / Anthropic / Gemini 用量字段，保留缓存与推理 token 细分 */
 export function normalizeUsage(usage) {
     if (!usage || typeof usage !== 'object')
         return undefined;
@@ -386,11 +214,31 @@ export function normalizeUsage(usage) {
         }
         return undefined;
     };
-    const input = readNumber('prompt_tokens', 'input_tokens', 'promptTokens', 'inputTokens');
-    const output = readNumber('completion_tokens', 'output_tokens', 'completionTokens', 'outputTokens');
-    if (input === undefined && output === undefined)
+    const readNested = (parentKey, childKey) => {
+        const nested = record[parentKey];
+        if (!nested || typeof nested !== 'object')
+            return undefined;
+        const value = nested[childKey];
+        return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    };
+    const input = readNumber('prompt_tokens', 'input_tokens', 'promptTokens', 'inputTokens', 'promptTokenCount');
+    const output = readNumber('completion_tokens', 'output_tokens', 'completionTokens', 'outputTokens', 'candidatesTokenCount');
+    const cached = readNested('prompt_tokens_details', 'cached_tokens') ??
+        readNumber('cache_read_input_tokens', 'cachedContentTokenCount', 'cachedInputTokens');
+    const cacheCreation = readNumber('cache_creation_input_tokens', 'cacheCreationTokens');
+    const reasoning = readNested('completion_tokens_details', 'reasoning_tokens') ??
+        readNumber('thoughtsTokenCount', 'reasoningTokens');
+    const total = readNumber('total_tokens', 'totalTokenCount', 'totalTokens');
+    if (input === undefined && output === undefined && total === undefined)
         return undefined;
-    return { inputTokens: input ?? 0, outputTokens: output ?? 0 };
+    return {
+        inputTokens: input ?? 0,
+        outputTokens: output ?? 0,
+        ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+        ...(cacheCreation !== undefined ? { cacheCreationTokens: cacheCreation } : {}),
+        ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+        ...(total !== undefined ? { totalTokens: total } : {}),
+    };
 }
 export function collectUsage(accumulator, usage) {
     if (!usage)
@@ -399,6 +247,18 @@ export function collectUsage(accumulator, usage) {
         return { ...usage };
     accumulator.inputTokens += usage.inputTokens;
     accumulator.outputTokens += usage.outputTokens;
+    if (usage.cachedInputTokens !== undefined) {
+        accumulator.cachedInputTokens = (accumulator.cachedInputTokens ?? 0) + usage.cachedInputTokens;
+    }
+    if (usage.cacheCreationTokens !== undefined) {
+        accumulator.cacheCreationTokens = (accumulator.cacheCreationTokens ?? 0) + usage.cacheCreationTokens;
+    }
+    if (usage.reasoningTokens !== undefined) {
+        accumulator.reasoningTokens = (accumulator.reasoningTokens ?? 0) + usage.reasoningTokens;
+    }
+    if (usage.totalTokens !== undefined) {
+        accumulator.totalTokens = (accumulator.totalTokens ?? 0) + usage.totalTokens;
+    }
     return accumulator;
 }
 /** 错误已带本次调用用量时再叠加之前的用量，保证扩容 / 模式重试后的总用量不丢 */
@@ -420,26 +280,8 @@ export function mergeErrorUsage(error, extra) {
         cause: error,
     });
 }
-export function messageOf(error) {
-    if (error instanceof Error)
-        return error.message;
-    if (typeof error === 'string')
-        return error;
-    if (error && typeof error === 'object' && 'message' in error) {
-        const message = error.message;
-        if (typeof message === 'string')
-            return message;
-    }
-    return String(error);
-}
 const ERROR_MESSAGE_FIELDS = ['title', 'detail', 'message'];
 const GENERIC_UPSTREAM_MESSAGE = /^(provider returned error|upstream error|internal server error|unknown error|error)$/i;
-function clipText(text, limit) {
-    const normalized = text.replace(/\s+/g, ' ').trim();
-    if (normalized.length <= limit)
-        return normalized;
-    return `${normalized.slice(0, Math.max(0, limit - 1))}…`;
-}
 function stripMarkup(text) {
     return text
         .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
