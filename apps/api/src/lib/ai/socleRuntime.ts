@@ -225,7 +225,9 @@ function usedEntryFromTrace(chain: ModelChain, trace: { attempts: Array<{ outcom
       if (entry) return entry;
     }
   }
-  return chain.entries[0]!;
+  const first = chain.entries[0];
+  if (!first) throw new AiError('AI_CONFIG_INVALID', DEFAULT_CONFIG_ERROR);
+  return first;
 }
 
 function sumTraceUsage(trace: { attempts: Array<{ usage?: { inputTokens: number; outputTokens: number } }> } | undefined): {
@@ -296,19 +298,9 @@ export async function runOsshelfChatComponent(
   }
   const reservation = quota.reservation;
 
-  let usageIn = 0;
-  let usageOut = 0;
   const kernel = createKernel({
     drivers: createChatDrivers(env),
     providers: chain.providers,
-    ports: {
-      usage: {
-        record: async (record) => {
-          usageIn += record.usage.inputTokens;
-          usageOut += record.usage.outputTokens;
-        },
-      },
-    },
   });
   const runtime = createComponentRuntime({ kernel });
   runtime.register(manifest);
@@ -420,9 +412,7 @@ export async function transcribeWithSocle(
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
     const chunk = bytes.subarray(offset, offset + chunkSize);
     let binary = '';
-    for (let index = 0; index < chunk.length; index += 1) {
-      binary += String.fromCharCode(chunk[index]!);
-    }
+    for (const byte of chunk) binary += String.fromCharCode(byte);
     base64 += btoa(binary);
   }
 
