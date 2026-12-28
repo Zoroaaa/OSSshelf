@@ -22,7 +22,10 @@ import { isEditableFile, logger, logAiError } from '@osshelf/shared';
 import { indexFileVector, buildFileTextForVector } from './vectorIndex';
 import { createTaskRecord } from './aiTaskQueue';
 import { invalidateAsset } from './assetInvalidation';
-import { completeText, transcribeAudio, type CompleteRequest } from './modelRuntime';
+import { completeText, type CompleteRequest } from './modelRuntime';
+import type { ComponentManifest } from '@socle/components';
+import { OSSSHELF_COMPONENTS } from './ossshelfComponents';
+import { runOsshelfChatComponent, transcribeWithSocle } from './socleRuntime';
 import { decryptSecret } from '../s3client';
 import { AI_EXTRACT_DEFAULTS, getAiConfigString, getAiConfigBoolean, getAiConfigNumber } from './aiConfigService';
 import {
@@ -32,7 +35,7 @@ import {
   type DocumentExtractOptions,
   type DocumentExtractResult,
 } from './documentExtract';
-import { uint8ArrayToBase64, fetchFileBuffer, buildVisionMessageContent, formatBytes } from './utils';
+import { uint8ArrayToBase64, fetchFileBuffer, formatBytes } from './utils';
 import { decodeTextContent } from '../fileContentHelper';
 import { getModelById } from './modelService';
 import type { AiFeatureType } from './types';
@@ -378,26 +381,23 @@ async function callVisionModel(
   prompt: string,
   mimeType: string = 'image/jpeg',
   /** 依次取第一个已配置的功能模型；OCR 可回退到图片描述模型 */
-  featureKeys: Array<keyof FeatureModelConfig> = ['imageCaption']
+  featureKeys: Array<keyof FeatureModelConfig> = ['imageCaption'],
+  manifest: ComponentManifest = OSSSHELF_COMPONENTS.imageCaption
 ): Promise<string> {
   const featureConfig = await getFeatureModelConfig(env, userId);
   const visionModelId = featureKeys.map((key) => featureConfig[key]).find(Boolean) || defaultModelId;
 
   try {
-    const result = await completeText(
+    const result = await runOsshelfChatComponent({
       env,
       userId,
-      {
-        messages: [
-          {
-            role: 'user',
-            content: buildVisionMessageContent(uint8ArrayToBase64(imageData), mimeType, prompt),
-          },
-        ],
-        featureType: 'image_caption',
-      },
-      { modelId: visionModelId }
-    );
+      featureType: 'image_caption',
+      manifest,
+      input: { image: `data:${mimeType};base64,${uint8ArrayToBase64(imageData)}` },
+      modelId: visionModelId,
+      paramsOverride: { instruction: prompt },
+      vision: true,
+    });
     return result.content.trim() || '';
   } catch (error) {
     logger.error('AI', 'Vision model call failed', { modelId: visionModelId }, error);
@@ -449,20 +449,16 @@ async function callVisionModelForTags(
   const visionModelId = featureConfig.imageTag || featureConfig.imageCaption || defaultModelId;
 
   try {
-    const result = await completeText(
+    const result = await runOsshelfChatComponent({
       env,
       userId,
-      {
-        messages: [
-          {
-            role: 'user',
-            content: buildVisionMessageContent(uint8ArrayToBase64(imageData), mimeType, IMAGE_TAG_PROMPT),
-          },
-        ],
-        featureType: 'image_tag',
-      },
-      { modelId: visionModelId }
-    );
+      featureType: 'image_tag',
+      manifest: OSSSHELF_COMPONENTS.imageTags,
+      input: { image: `data:${mimeType};base64,${uint8ArrayToBase64(imageData)}` },
+      modelId: visionModelId,
+      paramsOverride: { instruction: IMAGE_TAG_PROMPT },
+      vision: true,
+    });
     return parseTagsFromText(result.content);
   } catch (error) {
     logger.error('AI', 'Vision model for tags call failed', { modelId: visionModelId }, error);
@@ -617,20 +613,18 @@ export async function generateFileSummary(
     }
 
     try {
-      summary = await callChatModel(
+      const result = await runOsshelfChatComponent({
         env,
-        effectiveUserId,
-        'summary',
-        {
-          messages: [
-            { role: 'system', content: summaryPrompt },
-            // 文件名通常概括主题（如章节/标题），与正文一起送入能提升摘要准确度
-            { role: 'user', content: `文件名：${file.name}\n\n${textContent}` },
-          ],
-        },
-        signal,
-        summaryModelId
-      );
+        userId: effectiveUserId,
+        featureType: 'summary',
+        manifest: OSSSHELF_COMPONENTS.fileSummary,
+        // 文件名通常概括主题（如章节/标题），与正文一起送入能提升摘要准确度
+        input: { fileName: file.name, content: textContent },
+        modelId: summaryModelId,
+        systemOverride: summaryPrompt,
+        ...(signal ? { signal } : {}),
+      });
+      summary = result.content;
     } catch (error) {
       logAiError('生成摘要', fileId, error);
       throw error;
@@ -794,7 +788,8 @@ export async function generateImageOcr(
       Array.from(uint8Array),
       '请提取图片中的所有文字，按自然阅读顺序输出纯文本。不要描述图片，不要添加解释；没有文字则只输出空内容。',
       file.mimeType || 'image/jpeg',
-      ['ocr', 'imageCaption']
+      ['ocr', 'imageCaption'],
+      OSSSHELF_COMPONENTS.imageOcr
     );
     const text = raw.trim().slice(0, 20000);
     const now = new Date().toISOString();
@@ -835,7 +830,7 @@ export async function generateAudioTranscript(
   }
 
   try {
-    const result = await transcribeAudio(env, userId || file.userId || 'default', buffer);
+    const result = await transcribeWithSocle(env, userId || file.userId || 'default', buffer);
     const text = result.text.trim().slice(0, 50000);
     const now = new Date().toISOString();
     await db.update(files).set({ transcriptText: text, updatedAt: now }).where(eq(files.id, fileId));
@@ -888,24 +883,18 @@ export async function suggestFileName(
   }
 
   try {
-    const responseText = await callChatModel(env, userId || file.userId || 'default', 'rename', {
-      messages: [
-        {
-          role: 'system',
-          content: `你是文件命名助手。根据提供的信息，建议3个简洁、有意义的中文文件名。
-规则：
-1. 每个文件名不超过20个字
-2. 保留文件扩展名 ${ext || '（无扩展名）'}
-3. 每行一个文件名，不加编号、不加解释
-4. 文件名要能反映文件主要内容
-5. 只输出文件名，不输出其他任何内容`,
-        },
-        {
-          role: 'user',
-          content: `原文件名：${file.name}\n${contextForAI}`,
-        },
-      ],
+    const result = await runOsshelfChatComponent({
+      env,
+      userId: userId || file.userId || 'default',
+      featureType: 'rename',
+      manifest: OSSSHELF_COMPONENTS.renameFile,
+      input: {
+        fileName: file.name,
+        extension: ext || '（无扩展名）',
+        contextText: contextForAI,
+      },
     });
+    const responseText = result.content;
 
     const suggestions = responseText
       .split('\n')
@@ -937,24 +926,18 @@ export async function suggestFileNameFromContent(
 
   const ext = extension || '';
   try {
-    const responseText = await callChatModel(env, userId || 'default', 'rename', {
-      messages: [
-        {
-          role: 'system',
-          content: `你是文件命名助手。根据提供的文件内容，建议3个简洁、有意义的中文文件名。
-规则：
-1. 每个文件名不超过20个字
-2. 保留文件扩展名 ${ext || '（无扩展名）'}
-3. 每行一个文件名，不加编号、不加解释
-4. 文件名要能反映文件主要内容
-5. 只输出文件名，不输出其他任何内容`,
-        },
-        {
-          role: 'user',
-          content: `文件类型：${mimeType || '未知'}\n文件内容：\n${content}`,
-        },
-      ],
+    const result = await runOsshelfChatComponent({
+      env,
+      userId: userId || 'default',
+      featureType: 'rename',
+      manifest: OSSSHELF_COMPONENTS.renameContent,
+      input: {
+        mimeType: mimeType || '未知',
+        extension: ext || '（无扩展名）',
+        content,
+      },
     });
+    const responseText = result.content;
 
     const suggestions = responseText
       .split('\n')

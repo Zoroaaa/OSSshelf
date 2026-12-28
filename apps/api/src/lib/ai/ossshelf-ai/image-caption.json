@@ -1,0 +1,55 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.image-caption",
+  "version": "1.0.0",
+  "kind": "single-shot",
+  "title": "图片描述",
+  "description": "视觉模型生成图片内容描述，支持通过 params.instruction 覆盖提示词。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "string"
+    }
+  },
+  "params": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "instruction": {
+          "type": "string",
+          "default": "请详细描述这张图片的内容，包括画面主体、颜色、构图等。如果有文字请准确转录。使用中文回答。"
+        }
+      }
+    }
+  },
+  "prompt": {
+    "template": "{{params.instruction}}",
+    "images": [
+      "{{input.image}}"
+    ]
+  },
+  "model": {
+    "operation": "chat"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "image": "data:image/png;base64,AAAA"
+      },
+      "modelOutput": "画面主体是一只橘猫，背景为纯色。"
+    }
+  ]
+}

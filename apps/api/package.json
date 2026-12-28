@@ -23,13 +23,17 @@
     "@ai-sdk/openai-compatible": "3.0.80",
     "@cloudflare/ai-chat": "0.12.2",
     "@osshelf/shared": "workspace:*",
-    "@socle/catalog": "^0.1.0",
+    "@socle/catalog": "file:../../vendor/socle/catalog",
     "@scalar/hono-api-reference": "^0.10.20",
     "agents": "0.31.0",
     "ai": "7.0.156",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.20",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@socle/core": "file:../../vendor/socle/core",
+    "@socle/adapters": "file:../../vendor/socle/adapters",
+    "@socle/components": "file:../../vendor/socle/components",
+    "@socle/spec": "file:../../vendor/socle/spec"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",

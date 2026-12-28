@@ -1,0 +1,64 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.transcribe",
+  "version": "1.0.0",
+  "kind": "transcribe",
+  "title": "音视频转写",
+  "description": "通过 transcribe 执行器调用音频转写模型，输出文本。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "audio"
+      ],
+      "properties": {
+        "audio": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "durationSeconds": {
+          "type": "number"
+        }
+      }
+    }
+  },
+  "prompt": {
+    "template": "{{input.audio}}"
+  },
+  "model": {
+    "operation": "transcribe"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "audio": "data:audio/wav;base64,AAAA"
+      },
+      "modelOutput": "这是转写文本"
+    }
+  ]
+}

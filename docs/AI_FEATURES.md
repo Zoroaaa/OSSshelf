@@ -23,6 +23,13 @@
 
 `ai_usage_events`、`file_chunks`、`ai_task_items`、`ai_feature_config`、`files_fts`（FTS5）；`ai_chat_messages` 作为管理端审计镜像保留（由 Agent `onFinish` 写入）
 
+## Socle 组件化接入（2026-12-28）
+
+- **代码包分发**：`@socle/*`（core / spec / adapters / catalog / components）不再通过 npm / `.npmrc` 安装；根目录 `pnpm socle:sync` 运行 `scripts/socle-sync.mjs`，从 Socle 控制台「组件包」分发口同步到 `vendor/socle/`，`apps/api/package.json` 用 `file:` 依赖。
+- **后台 AI 功能**：摘要（`ossshelf.file-summary`）、图片描述（`ossshelf.image-caption`）、图片标签（`ossshelf.image-tags`）、OCR（`ossshelf.image-ocr`）、重命名（`ossshelf.rename-file` / `ossshelf.rename-content`）、转写（`ossshelf.transcribe`，transcribe 执行器）、向量化（`ossshelf.embed`，embed 执行器）改由 `lib/ai/socleRuntime.ts` / `socleEmbed.ts` 经 Socle 组件运行时 + 内核执行；模型配置、密钥解密、feature 级模型、思考参数、视觉超时映射到组件 host/user/call 覆盖层；配额预扣、结算与 `ai_usage_events` 记账仍在 OSSshelf。
+- **只读子代理**：`run_subagent` 改由 `ossshelf.readonly-subagent` + Socle `agent` 执行器运行工具调用循环（OpenAI 兼容 / Anthropic / Workers AI 工具调用协议）；只读工具子集由 `buildAgentTools` 生成并经 `ToolDefinition` 注入，永不注入写工具；步数预算与配额口径不变。
+- **主 Agent 与流式对话**：`OSSShelfAgent` 的 DO 会话、流式 UI 消息与写操作审批仍留在 OSSshelf，工具目录与实现仍以 `lib/ai/agentTools` / `toolAdapter.ts` 为事实源；只读调研路径与后台功能已统一使用 Socle 内核与组件。
+
 ## 2026-11-26 增量：任务编排内核与配置化
 
 | 变化 | 说明 |
@@ -524,7 +531,7 @@ AI: 调用 list_expired_permissions() → 逐个 revoke_permission()
 
 ### 预设目录（40 个）
 
-事实源已上收到 `@socle/catalog`（`packages/catalog/src/presets.ts`，本仓 `apps/api/src/lib/ai/providers/providerPresets.ts` 只做转发），下表为速查；新增预设或更新元数据须在 Socle 仓库同步 `scripts/sync-models-dev.mjs` 白名单并运行 `pnpm --filter @socle/catalog sync:models`。
+事实源已上收到 `@socle/catalog`（`packages/catalog/src/presets.ts`，经 `vendor/socle/catalog` 的 `file:` 依赖引入，本仓 `apps/api/src/lib/ai/providers/providerPresets.ts` 只做转发），下表为速查；新增预设或更新元数据须在 Socle 仓库同步 `scripts/sync-models-dev.mjs` 白名单并运行 `pnpm --filter @socle/catalog sync:models`，再运行本仓 `pnpm socle:sync` 更新 vendored 代码包。
 
 | 地区 | 预设                  | 协议        | 默认 Base URL                                             |
 | ---- | --------------------- | ----------- | --------------------------------------------------------- |

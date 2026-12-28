@@ -1,0 +1,35 @@
+{
+  "console": "http://127.0.0.1:55476",
+  "packages": {
+    "@socle/adapters": {
+      "version": "0.1.0",
+      "sha1": "8269b43396973684ddafc13d3e9732bf2eb826f5",
+      "sha512": "c5eeecacfc18efcc77dd88d1dbf80ef0333419f6decfac0b83d8b865597d5938eaa64d85aadee9fecd79e1150b82edb3e83d1246d22eb076b402b11010901b13",
+      "dir": "adapters"
+    },
+    "@socle/catalog": {
+      "version": "0.1.0",
+      "sha1": "d47596256496fd2c140b40c0b4130f01efc0adf1",
+      "sha512": "b5b38d4af630a2bff3876388b72a3a9d55bde7d154c0323ff9bb923f6dcafaa5a62867844a6bb58c4db90696c1ed812b6ade785b46ae795add57cbe8817283b0",
+      "dir": "catalog"
+    },
+    "@socle/components": {
+      "version": "0.1.0",
+      "sha1": "c185dec11639307b2995938ac3d7dda61eaca461",
+      "sha512": "6e5d339c9a335232e319928865a227784aeefca9c4b87977f97400adbce92fab7a7bd447adb066305a824af852f68c26717cf9411b18742f092de58d6d73c131",
+      "dir": "components"
+    },
+    "@socle/core": {
+      "version": "0.1.0",
+      "sha1": "936392f0f0e503703289662468d9ce5c372c2bb7",
+      "sha512": "6d3fd9383d254593dc823bb1ef4760d27ace67b65fcfbaea2540fefbb29fd34f89578291a83059bc3660e8be62364b265177a054f4bb92474787c12ae20ad008",
+      "dir": "core"
+    },
+    "@socle/spec": {
+      "version": "0.1.0",
+      "sha1": "09d1da1f7207be6e5c488d0a8076e5778defe13b",
+      "sha512": "961aadaf28f39655c5f7e8c39d04fb0643a581efb93f40c8befadd0a7b599c193c9c433e61be031835e36a6446a3ed31d79d2a08c91ae964ca37c01e247bf2fc",
+      "dir": "spec"
+    }
+  }
+}

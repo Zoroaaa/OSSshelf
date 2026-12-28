@@ -1,0 +1,52 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.rename-file",
+  "version": "1.0.0",
+  "kind": "single-shot",
+  "title": "智能重命名（基于文件信息）",
+  "description": "根据原文件名与上下文生成 3 个中文文件名建议，每行一个。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "fileName",
+        "extension",
+        "contextText"
+      ],
+      "properties": {
+        "fileName": {
+          "type": "string"
+        },
+        "extension": {
+          "type": "string"
+        },
+        "contextText": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "string"
+    }
+  },
+  "prompt": {
+    "system": "你是文件命名助手。根据提供的信息，建议3个简洁、有意义的中文文件名。\n规则：\n1. 每个文件名不超过20个字\n2. 保留文件扩展名 {{input.extension}}\n3. 每行一个文件名，不加编号、不加解释\n4. 文件名要能反映文件主要内容\n5. 只输出文件名，不输出其他任何内容",
+    "template": "原文件名：{{input.fileName}}\n{{input.contextText}}"
+  },
+  "model": {
+    "operation": "chat"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "fileName": "未命名1.txt",
+        "extension": ".txt",
+        "contextText": "文件内容：\n项目季度总结"
+      },
+      "modelOutput": "项目季度总结.txt\n季度总结.txt\n工作总结.txt"
+    }
+  ]
+}

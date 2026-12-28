@@ -1,0 +1,55 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.image-ocr",
+  "version": "1.0.0",
+  "kind": "single-shot",
+  "title": "图片 OCR",
+  "description": "视觉模型提取图片中的文字，无文字时返回空字符串。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "string"
+    }
+  },
+  "params": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "instruction": {
+          "type": "string",
+          "default": "请提取图片中的所有文字，按自然阅读顺序输出纯文本。不要描述图片，不要添加解释；没有文字则只输出空内容。"
+        }
+      }
+    }
+  },
+  "prompt": {
+    "template": "{{params.instruction}}",
+    "images": [
+      "{{input.image}}"
+    ]
+  },
+  "model": {
+    "operation": "chat"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "image": "data:image/png;base64,AAAA"
+      },
+      "modelOutput": "图片中的文字"
+    }
+  ]
+}

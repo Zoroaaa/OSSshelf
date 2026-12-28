@@ -8,7 +8,7 @@
  * - Agent 流式调用复用 resolveModelRuntime 与 buildProviderOptions，记账在流结束后进行
  */
 
-import { embedMany, generateText, type LanguageModel, type ModelMessage } from 'ai';
+import { generateText, type LanguageModel, type ModelMessage } from 'ai';
 import { createAI, type CloudflareLanguageModelId } from 'agents/models/ai-sdk';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -30,6 +30,7 @@ import { estimateTokens, extractThinkingContent } from './utils';
 import { buildWorkersAiConfig, getActiveModel, getModelById } from './modelService';
 import type { AiFeatureType, ChatContentPart, ChatMessage, ModelConfig, TokenUsage } from './types';
 import { AI_LOG_MODULE } from './constants';
+import { createSocleEmbeddingProvider } from './socleEmbed';
 
 /** OpenAI 兼容 provider 的固定名称：providerOptions 的 key 由它推导，必须与 createOpenAICompatible 的 name 一致 */
 const OPENAI_COMPAT_PROVIDER_NAME = 'openaiCompatible';
@@ -61,9 +62,28 @@ interface ResolvedModelRuntime {
   config: ModelConfig;
 }
 
-interface EmbeddingProvider {
+export interface EmbeddingProvider {
   modelKey: string;
   embed(texts: string[]): Promise<number[][]>;
+}
+
+/** 供 Socle 组件运行时复用同一份模型解析、密钥解密与超时配置 */
+export async function resolveSocleModelConfig(env: Env, userId: string, modelId?: string): Promise<ModelConfig> {
+  return resolveNormalizedConfig(env, userId, modelId);
+}
+
+export async function resolveSocleModelApiKey(env: Env, config: ModelConfig): Promise<string | undefined> {
+  return resolveApiKey(env, config);
+}
+
+export async function resolveSocleRequestSettings(
+  env: Env
+): Promise<{ maxRetries: number; timeoutMs: number; thinkingBudget: number }> {
+  return getRuntimeSettings(env);
+}
+
+export async function resolveSocleVisionTimeoutMs(env: Env): Promise<number> {
+  return getVisionTimeoutMs(env);
 }
 
 /**
@@ -739,54 +759,5 @@ export async function resolveEmbeddingProvider(
   options: { userId?: string; feature?: string } = {}
 ): Promise<EmbeddingProvider> {
   const modelKey = await getAiConfigString(env, 'ai.default_model.embedding', DEFAULT_EMBEDDING_MODEL);
-
-  if (!env.AI) {
-    throw new AiError('AI_CONFIG_INVALID', 'Workers AI 绑定未配置，无法生成向量');
-  }
-
-  const ai = createAI({ binding: env.AI });
-  const model = ai.embedding(modelKey as Parameters<typeof ai.embedding>[0]);
-
-  return {
-    modelKey,
-    async embed(texts: string[]): Promise<number[][]> {
-      if (texts.length === 0) return [];
-      const userId = options.userId;
-      const estimatedInput = texts.reduce((sum, text) => sum + estimateTokens(text), 0);
-
-      let reservation: QuotaReservation | null = null;
-      if (userId) {
-        const quota = await reserveAiQuota(env, userId, {
-          estimatedTokens: estimatedInput,
-          countRequest: false,
-        });
-        if (!quota.allowed || !quota.reservation) {
-          throw new AiError('AI_RATE_LIMIT', '今日 AI Token 配额已用完，请稍后再试');
-        }
-        reservation = quota.reservation;
-      }
-
-      const startedAt = Date.now();
-      try {
-        const result = await embedMany({ model, values: texts });
-        if (userId) {
-          await recordUsage(env, {
-            userId,
-            feature: options.feature ?? 'embedding',
-            provider: 'workers_ai',
-            modelId: modelKey,
-            inputTokens: estimatedInput,
-            outputTokens: 0,
-            latencyMs: Date.now() - startedAt,
-            status: 'completed',
-          });
-        }
-        await reservation?.settle(estimatedInput);
-        return result.embeddings.map((embedding) => Array.from(embedding));
-      } catch (error) {
-        await reservation?.release();
-        throw error;
-      }
-    },
-  };
+  return createSocleEmbeddingProvider(env, modelKey, options);
 }

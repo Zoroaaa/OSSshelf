@@ -1,0 +1,68 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.embed",
+  "version": "1.0.0",
+  "kind": "embed",
+  "title": "文本向量化",
+  "description": "通过 embed 执行器生成向量，供向量索引与语义检索使用。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "input"
+      ],
+      "properties": {
+        "input": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "embeddings"
+      ],
+      "properties": {
+        "embeddings": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    }
+  },
+  "prompt": {
+    "template": "{{input.input}}"
+  },
+  "model": {
+    "operation": "embed"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "input": [
+          "第一段",
+          "第二段"
+        ]
+      },
+      "modelOutput": "[[0.1,0.2,0.3],[0.4,0.5,0.6]]"
+    }
+  ]
+}

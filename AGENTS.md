@@ -127,8 +127,10 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 改 `apps/api/src/{agents,lib/ai}` 前先读 `docs/AI_FEATURES.md`。
 
 - 会话在 `OSSShelfAgent`（`AIChatAgent` DO），每会话一个 DO；DO 迁移 tag 上线后不可改或复用。
-- 模型调用只走 `lib/ai/modelRuntime.ts`（provider + 配额 + 用量），不直连 `@ai-sdk/*` 或 Workers AI。
-- 工具在 `lib/ai/agentTools/*`，经 `index.ts` 聚合、`toolAdapter.ts` 分发；新增要补 `TOOL_DEFINITIONS`、执行分支和 `tools.test.ts`。
+- 模型调用只走 `lib/ai/modelRuntime.ts` 或 Socle 组件运行时（`socleRuntime.ts` 的 `runOsshelfChatComponent` / `transcribeWithSocle` / `runOssShelfReadonlySubagent`、`socleEmbed.ts`）；不直连 `@ai-sdk/*` 或 Workers AI。
+- 后台功能（摘要 / 图片描述 / 标签 / OCR / 重命名 / 转写 / 向量化）经 `ossshelfComponents.ts` 的 `ossshelf.*` manifest 与 Socle 执行器执行；配额预扣、结算与用量记账仍在 OSSshelf（`usage.ts`）。
+- 工具在 `lib/ai/agentTools/*`，经 `index.ts` 聚合、`toolAdapter.ts` 分发；新增要补 `TOOL_DEFINITIONS`、执行分支和 `tools.test.ts`；只读调研子代理的子集经 `ToolDefinition` 注入 Socle `agent` 执行器，永不注入写工具。
+- `@socle/*` 依赖不再经 npm / `.npmrc` 安装：根目录 `pnpm socle:sync` 运行 `scripts/socle-sync.mjs` 同步到 `vendor/socle/`，`apps/api/package.json` 用 `file:` 依赖；修改 Socle 组件包后重新同步再 `pnpm install`。
 - 用量写 `ai_usage_events`；改配额、限流、计费要同步前端用量页。
 - 索引：`file_chunks`（FTS5）+ Vectorize，批量任务进 `AI_TASKS_QUEUE`（一条消息一个文件，保持幂等可续跑）。
 - 改召回、rerank、提示词要说明对延迟、token 成本与配额的影响。

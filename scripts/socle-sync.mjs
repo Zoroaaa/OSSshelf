@@ -1,0 +1,281 @@
+#!/usr/bin/env node
+/**
+ * socle-sync.mjs — 从 Socle 控制台代码组件包分发口同步 @socle/* 代码包到项目 vendor 目录
+ * 用法：
+ *   node scripts/socle-sync.mjs --console https://<控制台域名> --packages core,adapters,catalog,components
+ *   node scripts/socle-sync.mjs --console http://127.0.0.1:8787 --all --out vendor/socle --package-json apps/api/package.json
+ * 约束：零依赖；校验 sha512；只写入 out 目录；不调用 npm / .npmrc，也不需要注册中心写入密钥（分发口公开只读）
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, normalize, relative, resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+const BUILTIN_SHORT_NAMES = [
+  'spec',
+  'core',
+  'adapters',
+  'catalog',
+  'components',
+  'loader',
+  'server',
+  'registry',
+  'cli',
+];
+
+function parseArgs(argv) {
+  const args = {
+    console: process.env.SOCLE_CONSOLE_URL ?? '',
+    packages: '',
+    out: 'vendor/socle',
+    packageJson: '',
+    all: false,
+    clean: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = argv[i + 1];
+    if (arg === '--console' && next) {
+      args.console = next;
+      i += 1;
+    } else if (arg === '--packages' && next) {
+      args.packages = next;
+      i += 1;
+    } else if (arg === '--out' && next) {
+      args.out = next;
+      i += 1;
+    } else if (arg === '--package-json' && next) {
+      args.packageJson = next;
+      i += 1;
+    } else if (arg === '--all') {
+      args.all = true;
+    } else if (arg === '--clean') {
+      args.clean = true;
+    } else if (arg === '--help' || arg === '-h') {
+      console.log(
+        '用法：node scripts/socle-sync.mjs --console <url> (--packages core,adapters,... | --all) [--out vendor/socle] [--package-json apps/api/package.json] [--clean]'
+      );
+      process.exit(0);
+    }
+  }
+  return args;
+}
+
+function fail(message) {
+  console.error(`socle-sync: ${message}`);
+  process.exit(1);
+}
+
+function parseSemver(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value ?? '');
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ?? '',
+  };
+}
+
+function compareSemver(a, b) {
+  const left = parseSemver(a);
+  const right = parseSemver(b);
+  if (!left || !right) return String(a).localeCompare(String(b));
+  if (left.major !== right.major) return left.major - right.major;
+  if (left.minor !== right.minor) return left.minor - right.minor;
+  if (left.patch !== right.patch) return left.patch - right.patch;
+  if (left.prerelease === right.prerelease) return 0;
+  if (!left.prerelease) return 1;
+  if (!right.prerelease) return -1;
+  return left.prerelease.localeCompare(right.prerelease);
+}
+
+function shortNameOf(name) {
+  const slash = name.lastIndexOf('/');
+  return slash === -1 ? name : name.slice(slash + 1);
+}
+
+function normalizeRequestedName(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('@')) return trimmed;
+  if (trimmed.includes('/')) return `@${trimmed}`;
+  return `@socle/${trimmed}`;
+}
+
+function hashHex(algo, buffer) {
+  return createHash(algo).update(buffer).digest('hex');
+}
+
+function hashBase64(algo, buffer) {
+  return createHash(algo).update(buffer).digest('base64');
+}
+
+/** 解析 tar buffer，返回 { path, data } 列表；拒绝绝对路径与 .. 路径段 */
+function parseTar(buffer) {
+  const entries = [];
+  let offset = 0;
+  const decoder = new TextDecoder();
+  const readString = (block, start, length) => {
+    let end = start;
+    while (end < start + length && block[end] !== 0) end += 1;
+    return decoder.decode(block.subarray(start, end));
+  };
+  while (offset + 512 <= buffer.length) {
+    const block = buffer.subarray(offset, offset + 512);
+    let allZero = true;
+    for (let i = 0; i < 512; i += 1) {
+      if (block[i] !== 0) {
+        allZero = false;
+        break;
+      }
+    }
+    if (allZero) break;
+    const name = readString(block, 0, 100).replace(/^\.\//, '');
+    const prefix = readString(block, 345, 155);
+    const fullName = prefix ? `${prefix}/${name}` : name;
+    const sizeText = readString(block, 124, 12).trim();
+    const size = sizeText ? Number.parseInt(sizeText, 8) : 0;
+    if (!Number.isFinite(size) || size < 0) fail(`tar 条目大小无效：${fullName}`);
+    const typeFlag = block[156] ?? 0;
+    const isFile = typeFlag === 0 || typeFlag === 0x30;
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    if (dataEnd > buffer.length) fail(`tar 条目被截断：${fullName}`);
+    if (isFile && fullName.startsWith('package/')) {
+      const rel = fullName.slice('package/'.length);
+      const segments = rel.split('/');
+      if (!rel || rel.startsWith('/') || segments.some(segment => !segment || segment === '..' || segment === '.')) {
+        fail(`tar 包含不安全的路径：${fullName}`);
+      }
+      entries.push({ path: rel, data: buffer.subarray(dataStart, dataEnd) });
+    }
+    offset = dataStart + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.console) fail('缺少 --console <控制台地址>（或设置 SOCLE_CONSOLE_URL）');
+  const consoleUrl = args.console.replace(/\/+$/, '');
+  const outDir = resolve(process.cwd(), args.out);
+
+  let indexResponse;
+  try {
+    indexResponse = await fetch(`${consoleUrl}/registry/code-packages/index.json`, {
+      headers: { accept: 'application/json' },
+    });
+  } catch (error) {
+    fail(`无法连接控制台 ${consoleUrl}：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!indexResponse.ok) fail(`读取代码包索引失败（HTTP ${indexResponse.status}）`);
+  const payload = await indexResponse.json();
+  if (!payload || payload.ok !== true || !payload.data || !Array.isArray(payload.data.packages)) {
+    fail('控制台返回的代码包索引格式无效');
+  }
+  const available = payload.data.packages;
+
+  const requested = args.all
+    ? BUILTIN_SHORT_NAMES.map(name => `@socle/${name}`)
+    : args.packages.split(',').map(normalizeRequestedName).filter(Boolean);
+  if (requested.length === 0) fail('请用 --packages 指定包（如 core,adapters）或 --all');
+
+  const selected = new Map();
+  const queue = [...requested];
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (selected.has(name)) continue;
+    const candidates = available
+      .filter(item => item.name === name)
+      .sort((a, b) => compareSemver(a.version, b.version));
+    const latest = candidates[candidates.length - 1];
+    if (!latest) {
+      const reason = args.all ? '控制台尚未发布该包的任何启用版本' : `控制台没有可用的 ${name} 版本`;
+      fail(reason);
+    }
+    selected.set(name, latest);
+    for (const dep of latest.dependencies ?? []) {
+      if (dep.startsWith('@socle/') && !selected.has(dep)) queue.push(dep);
+    }
+  }
+
+  if (args.clean && existsSync(outDir)) {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+  mkdirSync(outDir, { recursive: true });
+
+  const lock = {
+    console: consoleUrl,
+    packages: {},
+  };
+
+  for (const [name, entry] of [...selected.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const downloadUrl = new URL(entry.downloadPath, `${consoleUrl}/`).toString();
+    const response = await fetch(downloadUrl);
+    if (!response.ok) fail(`下载 ${name}@${entry.version} 失败（HTTP ${response.status}）`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const sha1 = hashHex('sha1', bytes);
+    const sha512 = hashHex('sha512', bytes);
+    const sha512Base64 = hashBase64('sha512', bytes);
+    if (sha1 !== entry.sha1 || sha512Base64 !== entry.sha512) {
+      fail(`${name}@${entry.version} 校验失败：tarball 哈希与索引不一致`);
+    }
+    let tar;
+    try {
+      tar = gunzipSync(bytes);
+    } catch (error) {
+      fail(`解压 ${name}@${entry.version} 失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+    const files = parseTar(tar);
+    const targetDir = join(outDir, shortNameOf(name));
+    rmSync(targetDir, { recursive: true, force: true });
+    for (const file of files) {
+      if (file.path === 'package.json') {
+        const packageJson = JSON.parse(file.data.toString('utf8'));
+        if (packageJson.dependencies && typeof packageJson.dependencies === 'object') {
+          for (const dep of Object.keys(packageJson.dependencies)) {
+            if (dep.startsWith('@socle/')) {
+              packageJson.dependencies[dep] = `file:../${shortNameOf(dep)}`;
+            }
+          }
+        }
+        writeFileSync(join(targetDir, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`);
+      } else {
+        const targetFile = join(targetDir, file.path);
+        const normalized = normalize(targetFile);
+        if (!normalized.startsWith(normalize(targetDir))) fail(`非法文件路径：${file.path}`);
+        mkdirSync(dirname(normalized), { recursive: true });
+        writeFileSync(normalized, file.data);
+      }
+    }
+    lock.packages[name] = {
+      version: entry.version,
+      sha1,
+      sha512,
+      dir: shortNameOf(name),
+    };
+    console.log(`synced ${name}@${entry.version} -> ${relative(process.cwd(), targetDir)}`);
+  }
+  writeFileSync(join(outDir, 'socle-lock.json'), `${JSON.stringify(lock, null, 2)}\n`);
+
+  if (args.packageJson) {
+    const packageJsonPath = resolve(process.cwd(), args.packageJson);
+    if (!existsSync(packageJsonPath)) fail(`找不到 package.json：${packageJsonPath}`);
+    const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+    packageJson.dependencies = packageJson.dependencies ?? {};
+    for (const name of selected.keys()) {
+      const targetDir = join(outDir, shortNameOf(name));
+      let rel = relative(dirname(packageJsonPath), targetDir).replace(/\\/g, '/');
+      if (!rel.startsWith('.')) rel = `./${rel}`;
+      packageJson.dependencies[name] = `file:${rel}`;
+    }
+    writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
+    console.log(`updated ${relative(process.cwd(), packageJsonPath)} dependencies -> file:${relative(process.cwd(), outDir).replace(/\\/g, '/')}/*`);
+  }
+  console.log(`done：${selected.size} 个代码包已同步到 ${relative(process.cwd(), outDir) || '.'}；随后执行 pnpm install`);
+}
+
+main().catch(error => {
+  fail(error instanceof Error ? error.stack ?? error.message : String(error));
+});

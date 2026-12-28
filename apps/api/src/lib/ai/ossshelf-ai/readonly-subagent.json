@@ -1,0 +1,46 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.readonly-subagent",
+  "version": "1.0.0",
+  "kind": "agent",
+  "title": "只读调研子代理",
+  "description": "Agent 工具调用循环：宿主仅传入只读工具时，子代理只能检索与读取，不能写入。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "task"
+      ],
+      "properties": {
+        "task": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "string"
+    }
+  },
+  "prompt": {
+    "system": "你是只读调研子代理。只能搜索与读取文件，不能创建、修改、删除或分享。用简洁中文汇报事实、文件路径与关键结论；找不到时明确说找不到，不要编造。",
+    "template": "{{input.task}}"
+  },
+  "model": {
+    "operation": "chat"
+  },
+  "agent": {
+    "maxSteps": 6,
+    "toolChoice": "auto"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "task": "查找与季度报告相关的文件"
+      },
+      "modelOutput": "找到 2 个相关文件：季度报告.md、季度总结.pdf。"
+    }
+  ]
+}

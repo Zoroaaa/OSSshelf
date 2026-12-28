@@ -1,0 +1,55 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.image-tags",
+  "version": "1.0.0",
+  "kind": "single-shot",
+  "title": "图片标签",
+  "description": "视觉模型生成 5-8 个中文描述标签（文本结果由宿主解析为标签数组）。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "string"
+    }
+  },
+  "params": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "instruction": {
+          "type": "string",
+          "default": "请分析这张图片，生成5-8个描述性标签。\n\n要求：\n1. 标签应该描述图片的主要内容、物体、场景、颜色、风格等\n2. 每个标签2-6个字，使用中文\n3. 只输出标签，用逗号分隔，不要其他任何内容\n4. 示例格式：风景,山脉,日落,自然,户外,宁静"
+        }
+      }
+    }
+  },
+  "prompt": {
+    "template": "{{params.instruction}}",
+    "images": [
+      "{{input.image}}"
+    ]
+  },
+  "model": {
+    "operation": "chat"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "image": "data:image/png;base64,AAAA"
+      },
+      "modelOutput": "风景,山脉,日落,自然,户外,宁静"
+    }
+  ]
+}

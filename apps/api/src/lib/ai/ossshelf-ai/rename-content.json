@@ -1,0 +1,52 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.rename-content",
+  "version": "1.0.0",
+  "kind": "single-shot",
+  "title": "智能重命名（基于文件内容）",
+  "description": "上传前按内容生成 3 个文件名建议。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "mimeType",
+        "extension",
+        "content"
+      ],
+      "properties": {
+        "mimeType": {
+          "type": "string"
+        },
+        "extension": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "string"
+    }
+  },
+  "prompt": {
+    "system": "你是文件命名助手。根据提供的文件内容，建议3个简洁、有意义的中文文件名。\n规则：\n1. 每个文件名不超过20个字\n2. 保留文件扩展名 {{input.extension}}\n3. 每行一个文件名，不加编号、不加解释\n4. 文件名要能反映文件主要内容\n5. 只输出文件名，不输出其他任何内容",
+    "template": "文件类型：{{input.mimeType}}\n文件内容：\n{{input.content}}"
+  },
+  "model": {
+    "operation": "chat"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "mimeType": "text/markdown",
+        "extension": ".md",
+        "content": "项目季度总结与下季度规划"
+      },
+      "modelOutput": "项目季度总结.md\n季度总结.md\n工作总结.md"
+    }
+  ]
+}

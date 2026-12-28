@@ -1,0 +1,47 @@
+{
+  "specVersion": "0.1",
+  "id": "ossshelf.file-summary",
+  "version": "1.0.0",
+  "kind": "single-shot",
+  "title": "文件摘要",
+  "description": "按文件内容生成简洁中文摘要（文本/代码/文档等统一入口，系统提示词可由宿主覆盖）。",
+  "input": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "fileName",
+        "content"
+      ],
+      "properties": {
+        "fileName": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "output": {
+    "schema": {
+      "type": "string"
+    }
+  },
+  "prompt": {
+    "system": "你是文件助手。请用简洁的中文（不超过3句话）概括文件主要内容。",
+    "template": "文件名：{{input.fileName}}\n\n{{input.content}}"
+  },
+  "model": {
+    "operation": "chat"
+  },
+  "tests": [
+    {
+      "name": "minimal",
+      "input": {
+        "fileName": "report.md",
+        "content": "# 季度报告\n本季度完成三项核心改造。"
+      },
+      "modelOutput": "这是一份季度报告，概括了本季度完成的三项核心改造。"
+    }
+  ]
+}

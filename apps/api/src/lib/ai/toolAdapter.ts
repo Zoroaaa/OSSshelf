@@ -65,7 +65,7 @@ interface ToolSelection {
  * 工具定义里仍有大量 `_confirmed`（含 required），若原样下发，弱模型会漏传导致
  * JSON Schema 校验失败，或自行传 true 绕过确认语义。统一在适配层剥离，避免逐个文件改定义。
  */
-function normalizeParameters(parameters: unknown): Record<string, unknown> {
+export function normalizeParameters(parameters: unknown): Record<string, unknown> {
   const cloned = JSON.parse(JSON.stringify(parameters ?? {})) as Record<string, unknown>;
   const properties = cloned.properties as Record<string, unknown> | undefined;
   if (properties && LEGACY_CONFIRM_FIELD in properties) {
