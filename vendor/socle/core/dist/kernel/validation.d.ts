@@ -9,13 +9,13 @@ export type JsonParseResult = {
 } | {
     ok: false;
 };
-/** 从模型输出文本中提取 JSON：裸 JSON、```json 代码块、或夹带说明文字的首个对象/数组。 */
+/** 从模型输出文本中提取 JSON：裸 JSON、任意 ```json/``` 代码块、或夹带说明文字的首个合法对象/数组。 */
 export declare function extractJson(text: string): JsonParseResult;
 export declare function deepEqual(a: unknown, b: unknown): boolean;
 /**
  * JSON Schema 子集校验：type / enum / const / properties / required / additionalProperties /
- * items / minItems / maxItems / minLength / maxLength / pattern / minimum / maximum /
- * exclusiveMinimum / exclusiveMaximum / allOf / anyOf / oneOf / not / boolean schema。
+ * items（单 schema 与元组） / uniqueItems / minItems / maxItems / minLength / maxLength / pattern /
+ * minimum / maximum / exclusiveMinimum / exclusiveMaximum / allOf / anyOf / oneOf / not / boolean schema。
  * 未知关键字忽略；不依赖 eval，可在 Workers 与 Node 下运行。
  */
 export declare function validateJsonSchema(schema: JsonSchema, value: unknown, path?: string): ValidationIssue[];

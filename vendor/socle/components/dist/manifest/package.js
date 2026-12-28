@@ -5,6 +5,7 @@ import { isPlainObject } from './schema.js';
 import { checkSpecCompatibility, isValidSemver, parseSpecVersion } from './version.js';
 /** package.json 中承载组件包描述符的字段名 */
 export const COMPONENT_PACKAGE_FIELD = 'socle';
+const PACKAGE_NAME_MAX_LENGTH = 214;
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const PERMISSION_RE = /^[a-z][a-z0-9:_-]*$/;
 const PACKAGE_KEYS = ['name', 'version', 'description', 'specVersion', 'components', 'plugin'];
@@ -82,8 +83,10 @@ export function validateComponentPackageDescriptor(value) {
         return { ok: false, issues: [{ path: '$', message: '组件包描述符必须是对象' }] };
     }
     checkUnknownKeys(value, PACKAGE_KEYS, '$', issues);
-    if (typeof value.name !== 'string' || !PACKAGE_NAME_RE.test(value.name)) {
-        issues.push({ path: '$.name', message: 'name 必须是小写 npm 包名（可带 @scope/ 前缀）' });
+    if (typeof value.name !== 'string' ||
+        value.name.length > PACKAGE_NAME_MAX_LENGTH ||
+        !PACKAGE_NAME_RE.test(value.name)) {
+        issues.push({ path: '$.name', message: 'name 必须是小写 npm 包名（可带 @scope/ 前缀，不超过 214 字符）' });
     }
     if (!isValidSemver(value.version)) {
         issues.push({ path: '$.version', message: 'version 必须是 semver（如 1.0.0）' });

@@ -1,11 +1,12 @@
 import { DEFAULT_OPERATION, resolveModelPolicy, validateJsonSchema, } from '@socle/core';
 import { describeIssues, makeFailure, messageOf } from './errors.js';
-import { readDefaultParams, resolveOutputFormat, } from '../manifest/manifest.js';
+import { BUILTIN_EXECUTOR_OPERATIONS, readDefaultParams, resolveOutputFormat, } from '../manifest/manifest.js';
 import { cloneJsonValue, isPlainObject, schemaProperties } from '../manifest/schema.js';
 import { validatePromptTemplate } from '../manifest/template.js';
 const LAYER_NAMES = ['host', 'user', 'call'];
-const OVERRIDE_KEYS = ['params', 'prompt', 'model'];
-const PROMPT_KEYS = ['template', 'system'];
+const OVERRIDE_KEYS = ['params', 'prompt', 'model', 'agent'];
+const PROMPT_KEYS = ['template', 'system', 'images'];
+const AGENT_KEYS = ['maxSteps', 'toolChoice'];
 const MODEL_OVERRIDE_KEYS = [
     'targets',
     'maxTokens',
@@ -78,7 +79,56 @@ function sanitizeLayers(layers, issues) {
                         prompt.system = raw.prompt.system;
                     }
                 }
+                if (raw.prompt.images !== undefined) {
+                    if (!Array.isArray(raw.prompt.images)) {
+                        issues.push({ path: `$.${layerName}.prompt.images`, message: 'images 必须是字符串数组' });
+                    }
+                    else {
+                        const images = [];
+                        raw.prompt.images.forEach((item, index) => {
+                            if (typeof item !== 'string' || !item.trim()) {
+                                issues.push({ path: `$.${layerName}.prompt.images[${index}]`, message: '图片模板必须是非空字符串' });
+                                return;
+                            }
+                            images.push(item);
+                        });
+                        prompt.images = images;
+                    }
+                }
                 override.prompt = prompt;
+            }
+        }
+        if (raw.agent !== undefined) {
+            if (!isPlainObject(raw.agent)) {
+                issues.push({ path: `$.${layerName}.agent`, message: 'agent 必须是对象' });
+            }
+            else {
+                for (const key of Object.keys(raw.agent)) {
+                    if (!AGENT_KEYS.includes(key)) {
+                        issues.push({ path: `$.${layerName}.agent`, message: `不支持的 agent 覆盖字段「${key}」` });
+                    }
+                }
+                const agent = {};
+                if (raw.agent.maxSteps !== undefined) {
+                    if (typeof raw.agent.maxSteps !== 'number' ||
+                        !Number.isInteger(raw.agent.maxSteps) ||
+                        raw.agent.maxSteps < 1 ||
+                        raw.agent.maxSteps > 32) {
+                        issues.push({ path: `$.${layerName}.agent.maxSteps`, message: 'maxSteps 必须是 1-32 的整数' });
+                    }
+                    else {
+                        agent.maxSteps = raw.agent.maxSteps;
+                    }
+                }
+                if (raw.agent.toolChoice !== undefined) {
+                    if (raw.agent.toolChoice !== 'auto' && raw.agent.toolChoice !== 'none' && raw.agent.toolChoice !== 'required') {
+                        issues.push({ path: `$.${layerName}.agent.toolChoice`, message: 'toolChoice 仅支持 auto / none / required' });
+                    }
+                    else {
+                        agent.toolChoice = raw.agent.toolChoice;
+                    }
+                }
+                override.agent = agent;
             }
         }
         if (raw.model !== undefined) {
@@ -165,6 +215,36 @@ export function resolveComponentConfig(manifest, layers) {
             };
         }
     }
+    const effectiveExecutor = manifest.requires?.executor ?? manifest.kind;
+    const expectedOperation = BUILTIN_EXECUTOR_OPERATIONS[effectiveExecutor];
+    const executorIssues = [];
+    if (expectedOperation !== undefined) {
+        for (const layerName of LAYER_NAMES) {
+            const layer = clean[layerName];
+            if (!layer)
+                continue;
+            if (effectiveExecutor !== 'agent' && layer.agent !== undefined) {
+                executorIssues.push({
+                    path: `$.${layerName}.agent`,
+                    message: `agent 覆盖仅适用于 agent 执行器，当前执行器为「${effectiveExecutor}」`,
+                });
+            }
+            if (expectedOperation !== 'chat' && layer.prompt?.images && layer.prompt.images.length > 0) {
+                executorIssues.push({
+                    path: `$.${layerName}.prompt.images`,
+                    message: `内置执行器「${effectiveExecutor}」不支持 prompt.images 图片附件覆盖`,
+                });
+            }
+        }
+    }
+    if (executorIssues.length > 0) {
+        return {
+            ok: false,
+            failure: makeFailure('INVALID_OVERRIDES', `组件覆盖层无效：${describeIssues(executorIssues)}`, {
+                issues: executorIssues,
+            }),
+        };
+    }
     // ── prompt ──
     const prompt = {
         template: manifest.prompt.template,
@@ -179,6 +259,12 @@ export function resolveComponentConfig(manifest, layers) {
             prompt.template = layerPrompt.template;
         if (layerPrompt.system !== undefined)
             prompt.system = layerPrompt.system;
+        if (layerPrompt.images !== undefined) {
+            if (layerPrompt.images.length === 0)
+                delete prompt.images;
+            else
+                prompt.images = [...layerPrompt.images];
+        }
     }
     const promptIssues = [];
     for (const field of ['template', 'system']) {
@@ -197,6 +283,18 @@ export function resolveComponentConfig(manifest, layers) {
             promptIssues.push({ path: `$.prompt.${field}`, message: issue.message });
         }
     }
+    for (let index = 0; index < (prompt.images?.length ?? 0); index += 1) {
+        const imageTemplate = prompt.images?.[index];
+        if (typeof imageTemplate !== 'string')
+            continue;
+        const templateIssues = validatePromptTemplate(imageTemplate, {
+            inputSchema: manifest.input.schema,
+            paramsSchema: manifest.params?.schema,
+        });
+        for (const issue of templateIssues) {
+            promptIssues.push({ path: `$.prompt.images[${index}]`, message: issue.message });
+        }
+    }
     if (promptIssues.length > 0) {
         return {
             ok: false,
@@ -204,6 +302,19 @@ export function resolveComponentConfig(manifest, layers) {
                 issues: promptIssues,
             }),
         };
+    }
+    // ── agent ──
+    const agentMerged = { ...(manifest.agent ?? {}) };
+    let hasAgent = manifest.agent !== undefined;
+    for (const layerName of LAYER_NAMES) {
+        const layerAgent = clean[layerName]?.agent;
+        if (!layerAgent)
+            continue;
+        hasAgent = true;
+        if (layerAgent.maxSteps !== undefined)
+            agentMerged.maxSteps = layerAgent.maxSteps;
+        if (layerAgent.toolChoice !== undefined)
+            agentMerged.toolChoice = layerAgent.toolChoice;
     }
     // ── model policy ──
     const operation = manifest.model?.operation ?? DEFAULT_OPERATION;
@@ -260,6 +371,7 @@ export function resolveComponentConfig(manifest, layers) {
             outputFormat,
             params,
             prompt,
+            ...(hasAgent ? { agent: agentMerged } : {}),
             policyLayers,
             policy,
         },

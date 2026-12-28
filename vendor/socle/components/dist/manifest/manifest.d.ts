@@ -73,6 +73,8 @@ export type ManifestValidationResult = {
     ok: false;
     issues: ManifestValidationIssue[];
 };
+/** 内置执行器各自绑定的操作契约：声明错操作在 manifest 校验期拒绝 */
+export declare const BUILTIN_EXECUTOR_OPERATIONS: Readonly<Record<string, string>>;
 /** 仅识别「格式合法但主版本不受支持」的情况；格式错误留给通用校验报错 */
 export declare function unsupportedSpecVersionMessage(value: unknown): string | undefined;
 /**
@@ -80,7 +82,7 @@ export declare function unsupportedSpecVersionMessage(value: unknown): string | 
  * prompt 仅允许 input/params 变量替换，params 默认值必须满足自身 schema。
  */
 export declare function validateComponentManifest(value: unknown): ManifestValidationResult;
-/** 输出格式：显式声明优先，否则 string schema 视为 text，其余为 json */
+/** 输出格式：显式声明优先，否则仅显式 type: "string" 视为 text，其余为 json */
 export declare function resolveOutputFormat(manifest: Pick<ComponentManifest, 'output'>): ComponentOutputFormat;
 /** 解析 manifest，校验失败或 specVersion 主版本不受支持时抛 ComponentError */
 export declare function parseComponentManifest(value: unknown): ComponentManifest;

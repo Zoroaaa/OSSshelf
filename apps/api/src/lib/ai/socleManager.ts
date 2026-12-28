@@ -689,6 +689,21 @@ export async function uninstallSoclePackage(env: Env, name: string): Promise<Soc
   return buildSocleOverview(env);
 }
 
+function findStoredManifestById(json: string, id: string): ComponentManifest | undefined {
+  try {
+    const raw: unknown = JSON.parse(json);
+    if (!Array.isArray(raw)) return undefined;
+    for (const item of raw) {
+      if (!isRecord(item) || !isRecord(item.manifest) || item.manifest.id !== id) continue;
+      const result = validateComponentManifest(item.manifest);
+      if (result.ok) return result.manifest;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 解析运行时生效的组件 manifest：D1 中存在同 id 的注册中心覆盖版本时优先使用；
  * 读取 / 解析失败（含迁移未执行）不影响内置组件调用。
@@ -703,8 +718,8 @@ export async function resolveSocleComponentManifest(
       .prepare('SELECT manifests_json FROM socle_component_packages')
       .all<{ manifests_json: string }>();
     for (const row of result.results ?? []) {
-      const match = parseStoredManifests(row.manifests_json).find(entry => entry.manifest.id === fallback.id);
-      if (match) return match.manifest;
+      const match = findStoredManifestById(row.manifests_json, fallback.id);
+      if (match) return match;
     }
   } catch (error) {
     logger.warn('AI', 'Failed to load socle component override', {

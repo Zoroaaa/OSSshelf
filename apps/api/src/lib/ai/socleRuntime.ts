@@ -527,10 +527,7 @@ export async function runOssShelfReadonlySubagent(options: {
   const runtime = createComponentRuntime({ kernel, tools });
   const baseManifest = await resolveSocleComponentManifest(env, OSSSHELF_COMPONENTS.readonlySubagent);
   const maxSteps = Math.max(1, Math.min(32, Math.floor(options.maxSteps || 6)));
-  runtime.register({
-    ...baseManifest,
-    agent: { ...(baseManifest.agent ?? {}), maxSteps, toolChoice: 'auto' },
-  });
+  runtime.register(baseManifest);
 
   const result = await runtime.run(baseManifest.id, {
     input: { task },
@@ -540,6 +537,7 @@ export async function runOssShelfReadonlySubagent(options: {
           targets: chain.targets,
           maxRetriesPerTarget: runtimeSettings.maxRetries,
         },
+        agent: { maxSteps, toolChoice: 'auto' },
       },
     },
     ...(options.signal ? { ctx: { signal: options.signal } } : {}),

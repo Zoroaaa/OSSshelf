@@ -1,6 +1,6 @@
 import { type InvocationContext, type InvocationTrace, type Kernel, type Ports } from '@socle/core';
 import { type ComponentFailure } from './errors.js';
-import { type ComponentRunRequest, type ComponentRunResult, type ExecutorDefinition, type RetrieverDefinition, type ToolDefinition } from './executor.js';
+import { type ComponentAgentSummary, type ComponentPreviewResult, type ComponentRunRequest, type ComponentRunResult, type ExecutorDefinition, type RetrieverDefinition, type ToolDefinition } from './executor.js';
 import type { HookDefinition } from './hooks.js';
 import { type ComponentManifest, type ComponentRequires } from '../manifest/manifest.js';
 import type { ComponentOverrideLayers } from './overrides.js';
@@ -62,6 +62,8 @@ export interface ComponentTestOptions {
     /** 宿主 / 用户覆盖层；样例 params 作为 call 层参数并优先于 layers.call.params */
     layers?: ComponentOverrideLayers;
     ctx?: InvocationContext;
+    /** 可选宿主附加输出校验，保持测试与正式 run() 口径一致 */
+    outputValidator?: (value: unknown) => boolean;
 }
 export interface ComponentTestCaseResult {
     name: string;
@@ -69,6 +71,7 @@ export interface ComponentTestCaseResult {
     value?: unknown;
     error?: ComponentFailure;
     trace?: InvocationTrace;
+    agent?: ComponentAgentSummary;
     message?: string;
 }
 export interface ComponentTestReport {
@@ -88,12 +91,16 @@ export interface CapabilitySnapshot {
 export interface ComponentRuntime {
     /** 校验并注册组件；manifest 非法 / specVersion 不支持 / id 重复抛 ComponentError，缺依赖则登记为禁用并给出原因 */
     register(manifest: unknown): ComponentRegistration;
+    /** 原子替换已有组件（先完成校验再替换，失败保留原注册） */
+    replace(manifest: unknown): ComponentRegistration;
     unregister(id: string): boolean;
     get(id: string): ComponentRegistration | undefined;
     list(): ComponentRegistration[];
     /** 注册插件；插件 requires 未满足或能力冲突时整体拒绝并返回原因 */
     registerPlugin(plugin: ComponentPlugin): PluginRegistrationResult;
     listCapabilities(): CapabilitySnapshot;
+    /** 无副作用预览：校验输入、合并四层覆盖并渲染 prompt，不发起任何模型调用 */
+    preview(id: string, request: Pick<ComponentRunRequest, 'input' | 'layers'>): ComponentPreviewResult;
     run(id: string, request: ComponentRunRequest): Promise<ComponentRunResult>;
     /** 组件测试：固定样例与正式调用走同一执行器路径 */
     test(id: string, options?: ComponentTestOptions): Promise<ComponentTestReport>;

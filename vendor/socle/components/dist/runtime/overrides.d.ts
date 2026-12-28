@@ -1,9 +1,11 @@
 import { type ModelPolicyLayers, type ModelPolicyOverrides, type OperationId, type ResolvedModelPolicy } from '@socle/core';
 import { type ComponentFailure } from './errors.js';
-import { type ComponentManifest, type ComponentOutputFormat } from '../manifest/manifest.js';
+import { type ComponentAgentConfig, type ComponentManifest, type ComponentOutputFormat } from '../manifest/manifest.js';
 export interface ComponentPromptOverride {
     template?: string;
     system?: string;
+    /** 覆盖图片附件模板列表（传 [] 可清空继承的图片附件） */
+    images?: string[];
 }
 /** 覆盖层可以改已声明的模型策略，但不能改 operation（组件操作契约）与 output（组件输出契约） */
 export type ComponentModelOverride = Omit<ModelPolicyOverrides, 'operation' | 'output'>;
@@ -11,6 +13,8 @@ export interface ComponentLayerOverrides {
     params?: Record<string, unknown>;
     prompt?: ComponentPromptOverride;
     model?: ComponentModelOverride;
+    /** 仅 agent 执行器组件可覆盖 maxSteps / toolChoice */
+    agent?: ComponentAgentConfig;
 }
 export interface ComponentOverrideLayers {
     host?: ComponentLayerOverrides;
@@ -26,6 +30,7 @@ export interface ResolvedComponentConfig {
         system?: string;
         images?: string[];
     };
+    agent?: ComponentAgentConfig;
     policyLayers: ModelPolicyLayers;
     policy: ResolvedModelPolicy;
 }

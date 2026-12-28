@@ -17,14 +17,14 @@
   "publishConfig": {
     "access": "public"
   },
+  "dependencies": {
+    "@socle/spec": "file:../spec"
+  },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "sync:models": "node scripts/sync-models-dev.mjs"
-  },
-  "dependencies": {
-    "@socle/spec": "file:../spec"
   }
 }

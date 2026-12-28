@@ -324,7 +324,7 @@ function manifestBaseName(path) {
 async function fetchRegistryJson(url, label) {
   let response;
   try {
-    response = await fetch(url, { headers: { accept: 'application/json' } });
+    response = await fetchWithTimeout(url, { headers: { accept: 'application/json' } });
   } catch (error) {
     fail(`无法连接控制台 ${url}：${error instanceof Error ? error.message : String(error)}`);
   }
@@ -506,6 +506,33 @@ async function main() {
     console.log(`socle-sync: 检测到代码包更新：${outdated.join('、')}`);
   }
 
+  // 先完整下载并校验全部 tarball，再替换本地目录，避免中途失败留下半更新 vendor
+  const downloaded = [];
+  for (const [name, entry] of [...selected.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const downloadUrl = new URL(entry.downloadPath, `${consoleUrl}/`).toString();
+    let response;
+    try {
+      response = await fetchWithTimeout(downloadUrl, {}, 30000);
+    } catch (error) {
+      softOrFail(`下载 ${name}@${entry.version} 失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!response.ok) softOrFail(`下载 ${name}@${entry.version} 失败（HTTP ${response.status}）`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const sha1 = hashHex('sha1', bytes);
+    const sha512 = hashHex('sha512', bytes);
+    const sha512Base64 = hashBase64('sha512', bytes);
+    if (sha1 !== entry.sha1 || sha512Base64 !== entry.sha512) {
+      softOrFail(`${name}@${entry.version} 校验失败：tarball 哈希与索引不一致`);
+    }
+    let tar;
+    try {
+      tar = gunzipSync(bytes);
+    } catch (error) {
+      softOrFail(`解压 ${name}@${entry.version} 失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+    downloaded.push({ name, entry, sha1, sha512, files: parseTar(tar) });
+  }
+
   if (args.clean && existsSync(outDir)) {
     rmSync(outDir, { recursive: true, force: true });
   }
@@ -516,24 +543,7 @@ async function main() {
     packages: {},
   };
 
-  for (const [name, entry] of [...selected.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const downloadUrl = new URL(entry.downloadPath, `${consoleUrl}/`).toString();
-    const response = await fetchWithTimeout(downloadUrl, {}, 30000);
-    if (!response.ok) fail(`下载 ${name}@${entry.version} 失败（HTTP ${response.status}）`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    const sha1 = hashHex('sha1', bytes);
-    const sha512 = hashHex('sha512', bytes);
-    const sha512Base64 = hashBase64('sha512', bytes);
-    if (sha1 !== entry.sha1 || sha512Base64 !== entry.sha512) {
-      fail(`${name}@${entry.version} 校验失败：tarball 哈希与索引不一致`);
-    }
-    let tar;
-    try {
-      tar = gunzipSync(bytes);
-    } catch (error) {
-      fail(`解压 ${name}@${entry.version} 失败：${error instanceof Error ? error.message : String(error)}`);
-    }
-    const files = parseTar(tar);
+  for (const { name, entry, sha1, sha512, files } of downloaded) {
     const targetDir = join(outDir, shortNameOf(name));
     rmSync(targetDir, { recursive: true, force: true });
     for (const file of files) {
@@ -580,12 +590,15 @@ async function main() {
     console.log(`updated ${relative(process.cwd(), packageJsonPath)} dependencies -> file:${relative(process.cwd(), outDir).replace(/\\/g, '/')}/*`);
   }
   if (args.autoInstall) {
+    const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+    const spawnOpts = { cwd: process.cwd(), encoding: 'utf8', shell: process.platform === 'win32' };
     console.log('socle-sync: 刷新本地依赖（pnpm install --frozen-lockfile --prefer-offline）');
-    const install = spawnSync(
-      process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
-      ['install', '--frozen-lockfile', '--prefer-offline'],
-      { cwd: process.cwd(), encoding: 'utf8', shell: process.platform === 'win32' }
-    );
+    let install = spawnSync(pnpmCmd, ['install', '--frozen-lockfile', '--prefer-offline'], spawnOpts);
+    if (install.status !== 0) {
+      // 代码包版本或内部依赖变更时 lockfile 需要同步刷新，回退一次普通安装
+      console.warn('socle-sync: --frozen-lockfile 安装未通过，尝试 pnpm install --prefer-offline 刷新 lockfile');
+      install = spawnSync(pnpmCmd, ['install', '--prefer-offline'], spawnOpts);
+    }
     if (install.status !== 0) {
       fail(`刷新依赖失败：${(install.stderr || install.stdout || '').trim()}`);
     }

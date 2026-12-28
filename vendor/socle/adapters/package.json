@@ -17,13 +17,13 @@
   "publishConfig": {
     "access": "public"
   },
+  "dependencies": {
+    "@socle/core": "file:../core"
+  },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
-  },
-  "dependencies": {
-    "@socle/core": "file:../core"
   }
 }

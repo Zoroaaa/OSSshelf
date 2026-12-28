@@ -1,7 +1,7 @@
-import { type InvocationContext, type InvocationTrace, type JsonSchema, type Kernel, type LoggerPort } from '@socle/core';
+import { type InvocationContext, type InvocationTrace, type JsonSchema, type Kernel, type LoggerPort, type OperationId, type ResolvedModelPolicy } from '@socle/core';
 import { type ComponentFailure } from './errors.js';
 import { type HookDefinition } from './hooks.js';
-import type { ComponentManifest } from '../manifest/manifest.js';
+import type { ComponentAgentConfig, ComponentManifest, ComponentOutputFormat } from '../manifest/manifest.js';
 import { type ComponentOverrideLayers } from './overrides.js';
 export interface ToolContext {
     componentId?: string;
@@ -49,10 +49,32 @@ export interface AgentToolCallRecord {
     name: string;
     arguments: string;
     result?: string;
+    ok?: boolean;
+    durationMs?: number;
+    error?: string;
 }
 export interface ComponentAgentSummary {
     steps: number;
     toolCalls: AgentToolCallRecord[];
+}
+export interface ComponentPreviewResult {
+    ok: boolean;
+    componentId: string;
+    componentVersion: string;
+    executorId: string;
+    enabled?: boolean;
+    reasons?: string[];
+    operation?: OperationId;
+    outputFormat?: ComponentOutputFormat;
+    params?: Record<string, unknown>;
+    prompt?: {
+        system?: string;
+        user: string;
+        images: string[];
+    };
+    policy?: ResolvedModelPolicy;
+    agent?: ComponentAgentConfig;
+    error?: ComponentFailure;
 }
 export interface ComponentRunResult<TValue = unknown> {
     ok: boolean;
@@ -78,6 +100,11 @@ export declare function runSingleShot(request: ExecutorRequest, context: Executo
 export declare function runEmbed(request: ExecutorRequest, context: ExecutorContext): Promise<ComponentRunResult>;
 export declare function runTranscribe(request: ExecutorRequest, context: ExecutorContext): Promise<ComponentRunResult>;
 export declare function runImage(request: ExecutorRequest, context: ExecutorContext): Promise<ComponentRunResult>;
+/**
+ * 组件无副作用预览：校验输入、合并四层覆盖、渲染 prompt（含图片附件模板）并返回生效策略，
+ * 不发起任何模型调用，适合调试台与控制台在运行前确认最终提示词与参数。
+ */
+export declare function previewComponent(manifest: ComponentManifest, request: Pick<ComponentRunRequest, 'input' | 'layers'>): ComponentPreviewResult;
 /**
  * 内置 agent 执行器：
  * 渲染系统提示词与输入消息 → 把宿主注册的工具转成 chat tools → 循环调用内核 chat

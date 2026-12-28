@@ -231,10 +231,22 @@ export function resolvePolicyForTarget(input, fallbackOperation, settings) {
         return resolveModelPolicy(input, fallbackOperation);
     const layers = isPolicyLayers(input) ? input : input ? { call: input } : {};
     const host = layers.host;
-    const settingsOverrides = { ...settings };
-    if (host?.thinking || settings.thinking) {
-        settingsOverrides.thinking = { ...(host?.thinking ?? {}), ...(settings.thinking ?? {}) };
+    const hostMerged = { ...(host ?? {}) };
+    // 跳过 undefined 键，避免 { temperature: undefined } 把 host 默认值冲掉
+    for (const [key, value] of Object.entries(settings)) {
+        if (value === undefined)
+            continue;
+        if (key === 'thinking') {
+            const thinkingMerged = { ...(host?.thinking ?? {}) };
+            for (const [tKey, tValue] of Object.entries(value)) {
+                if (tValue !== undefined)
+                    thinkingMerged[tKey] = tValue;
+            }
+            hostMerged.thinking = thinkingMerged;
+            continue;
+        }
+        hostMerged[key] = value;
     }
-    return resolveModelPolicy({ ...layers, host: { ...(host ?? {}), ...settingsOverrides } }, fallbackOperation);
+    return resolveModelPolicy({ ...layers, host: hostMerged }, fallbackOperation);
 }
 //# sourceMappingURL=policy.js.map

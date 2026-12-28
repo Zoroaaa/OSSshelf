@@ -38,7 +38,7 @@ const PROMPT_KEYS = ['template', 'system', 'images'];
 const AGENT_KEYS = ['maxSteps', 'toolChoice'];
 const TEST_SAMPLE_KEYS = ['name', 'input', 'params', 'modelOutput', 'expected'];
 /** 内置执行器各自绑定的操作契约：声明错操作在 manifest 校验期拒绝 */
-const BUILTIN_EXECUTOR_OPERATIONS = {
+export const BUILTIN_EXECUTOR_OPERATIONS = {
     'single-shot': 'chat',
     agent: 'chat',
     embed: 'embed',
@@ -224,6 +224,10 @@ function isStringSchema(schema) {
         return typeValue.includes('string');
     return false;
 }
+/** 自动推断 text 输出仅针对显式 type: "string"，避免 schema: true 或联合类型被误判为纯文本 */
+function isExactStringSchema(schema) {
+    return isPlainObject(schema) && schema.type === 'string';
+}
 function validateOutputConfig(output, issues) {
     if (!isPlainObject(output)) {
         issues.push({ path: '$.output', message: 'output 必须是对象' });
@@ -247,7 +251,7 @@ function validateOutputConfig(output, issues) {
         }
     }
     if (schema !== undefined) {
-        const effectiveFormat = format ?? (isStringSchema(schema) ? 'text' : 'json');
+        const effectiveFormat = format ?? (isExactStringSchema(schema) ? 'text' : 'json');
         if (effectiveFormat === 'text' && !isStringSchema(schema)) {
             issues.push({ path: '$.output.schema', message: 'text 输出要求 output.schema 为 string 类型' });
         }
@@ -477,6 +481,18 @@ export function validateComponentManifest(value) {
                 : `内置执行器「${effectiveExecutor}」需要 operation 为「${expectedOperation}」，当前为「${operation}」`;
             issues.push({ path: '$.model.operation', message });
         }
+        if (expectedOperation !== 'chat' && promptConfig?.images && promptConfig.images.length > 0) {
+            issues.push({
+                path: '$.prompt.images',
+                message: `内置执行器「${effectiveExecutor}」不支持 prompt.images 图片附件`,
+            });
+        }
+        if (effectiveExecutor !== 'agent' && agentConfig !== undefined) {
+            issues.push({
+                path: '$.agent',
+                message: `agent 配置仅适用于 agent 执行器，当前执行器为「${effectiveExecutor}」`,
+            });
+        }
     }
     if (issues.length > 0 || outputConfig === undefined || promptConfig === undefined) {
         return { ok: false, issues };
@@ -500,11 +516,11 @@ export function validateComponentManifest(value) {
     };
     return { ok: true, manifest };
 }
-/** 输出格式：显式声明优先，否则 string schema 视为 text，其余为 json */
+/** 输出格式：显式声明优先，否则仅显式 type: "string" 视为 text，其余为 json */
 export function resolveOutputFormat(manifest) {
     if (manifest.output.format !== undefined)
         return manifest.output.format;
-    return isStringSchema(manifest.output.schema) ? 'text' : 'json';
+    return isExactStringSchema(manifest.output.schema) ? 'text' : 'json';
 }
 /** 解析 manifest，校验失败或 specVersion 主版本不受支持时抛 ComponentError */
 export function parseComponentManifest(value) {

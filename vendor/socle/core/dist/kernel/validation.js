@@ -6,7 +6,44 @@ function tryParse(text) {
         return { ok: false };
     }
 }
-/** 从模型输出文本中提取 JSON：裸 JSON、```json 代码块、或夹带说明文字的首个对象/数组。 */
+/**
+ * 寻找从 start 开始的配对 JSON 结束位置（尊重双引号字符串与转义）。
+ * 遇到括号不匹配或未闭合时返回 -1。
+ */
+function findBalancedJsonEnd(text, start) {
+    const stack = [];
+    let inString = false;
+    let escaped = false;
+    for (let index = start; index < text.length; index += 1) {
+        const char = text[index];
+        if (inString) {
+            if (escaped)
+                escaped = false;
+            else if (char === '\\')
+                escaped = true;
+            else if (char === '"')
+                inString = false;
+            continue;
+        }
+        if (char === '"') {
+            inString = true;
+            continue;
+        }
+        if (char === '{')
+            stack.push('}');
+        else if (char === '[')
+            stack.push(']');
+        else if (char === '}' || char === ']') {
+            const expected = stack.pop();
+            if (expected !== char)
+                return -1;
+            if (stack.length === 0)
+                return index;
+        }
+    }
+    return -1;
+}
+/** 从模型输出文本中提取 JSON：裸 JSON、任意 ```json/``` 代码块、或夹带说明文字的首个合法对象/数组。 */
 export function extractJson(text) {
     if (typeof text !== 'string')
         return { ok: false };
@@ -16,24 +53,40 @@ export function extractJson(text) {
     const direct = tryParse(trimmed);
     if (direct.ok)
         return direct;
-    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-    const fencedBody = fenced?.[1];
-    if (fencedBody !== undefined) {
-        const parsed = tryParse(fencedBody.trim());
+    // 优先尝试带 json 语言标记的代码块，其次尝试其他代码块，避免前置说明代码块遮挡真实结果
+    const fenceRe = /```([A-Za-z0-9_-]*)\s*([\s\S]*?)```/g;
+    const otherFences = [];
+    for (let match = fenceRe.exec(trimmed); match !== null; match = fenceRe.exec(trimmed)) {
+        const lang = (match[1] ?? '').toLowerCase();
+        const body = (match[2] ?? '').trim();
+        if (!body)
+            continue;
+        if (lang === 'json') {
+            const parsed = tryParse(body);
+            if (parsed.ok)
+                return parsed;
+        }
+        else {
+            otherFences.push(body);
+        }
+    }
+    for (const body of otherFences) {
+        const parsed = tryParse(body);
         if (parsed.ok)
             return parsed;
     }
-    const objectStart = trimmed.indexOf('{');
-    const arrayStart = trimmed.indexOf('[');
-    const start = objectStart === -1 ? arrayStart : arrayStart === -1 ? objectStart : Math.min(objectStart, arrayStart);
-    if (start === -1)
-        return { ok: false };
-    const open = trimmed[start];
-    const close = open === '{' ? '}' : ']';
-    const end = trimmed.lastIndexOf(close);
-    if (end <= start)
-        return { ok: false };
-    return tryParse(trimmed.slice(start, end + 1));
+    for (let index = 0; index < trimmed.length; index += 1) {
+        const char = trimmed[index];
+        if (char !== '{' && char !== '[')
+            continue;
+        const end = findBalancedJsonEnd(trimmed, index);
+        if (end === -1)
+            continue;
+        const parsed = tryParse(trimmed.slice(index, end + 1));
+        if (parsed.ok)
+            return parsed;
+    }
+    return { ok: false };
 }
 function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -69,6 +122,8 @@ function matchesType(type, value) {
     }
 }
 export function deepEqual(a, b) {
+    if (Object.is(a, b))
+        return true;
     if (a === b)
         return true;
     if (typeof a !== typeof b)
@@ -90,8 +145,8 @@ function childPath(path, key) {
 }
 /**
  * JSON Schema 子集校验：type / enum / const / properties / required / additionalProperties /
- * items / minItems / maxItems / minLength / maxLength / pattern / minimum / maximum /
- * exclusiveMinimum / exclusiveMaximum / allOf / anyOf / oneOf / not / boolean schema。
+ * items（单 schema 与元组） / uniqueItems / minItems / maxItems / minLength / maxLength / pattern /
+ * minimum / maximum / exclusiveMinimum / exclusiveMaximum / allOf / anyOf / oneOf / not / boolean schema。
  * 未知关键字忽略；不依赖 eval，可在 Workers 与 Node 下运行。
  */
 export function validateJsonSchema(schema, value, path = '$') {
@@ -159,7 +214,32 @@ export function validateJsonSchema(schema, value, path = '$') {
         if (typeof s.maxItems === 'number' && value.length > s.maxItems) {
             issues.push({ path, message: `元素个数不能多于 ${s.maxItems}` });
         }
-        if (s.items !== undefined && !Array.isArray(s.items)) {
+        if (s.uniqueItems === true) {
+            for (let i = 0; i < value.length; i += 1) {
+                for (let j = i + 1; j < value.length; j += 1) {
+                    if (deepEqual(value[i], value[j])) {
+                        issues.push({ path: `${path}[${j}]`, message: `数组元素不能重复（与下标 ${i} 相同）` });
+                        break;
+                    }
+                }
+            }
+        }
+        if (Array.isArray(s.items)) {
+            const tupleSchemas = s.items;
+            value.forEach((item, index) => {
+                const itemSchema = tupleSchemas[index];
+                if (itemSchema !== undefined) {
+                    issues.push(...validateJsonSchema(itemSchema, item, `${path}[${index}]`));
+                }
+                else if (s.additionalItems === false) {
+                    issues.push({ path: `${path}[${index}]`, message: '不允许超出元组长度的额外元素' });
+                }
+                else if (typeof s.additionalItems === 'object' || s.additionalItems === true) {
+                    issues.push(...validateJsonSchema(s.additionalItems, item, `${path}[${index}]`));
+                }
+            });
+        }
+        else if (s.items !== undefined) {
             const itemSchema = s.items;
             value.forEach((item, index) => {
                 issues.push(...validateJsonSchema(itemSchema, item, `${path}[${index}]`));

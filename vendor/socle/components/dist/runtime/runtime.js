@@ -1,6 +1,6 @@
 import { DEFAULT_OPERATION, createDefaultPorts, createKernel, deepEqual, } from '@socle/core';
 import { ComponentError, describeIssues, makeFailure, messageOf, } from './errors.js';
-import { createAgentExecutor, createEmbedExecutor, createImageExecutor, createSingleShotExecutor, createTranscribeExecutor, } from './executor.js';
+import { createAgentExecutor, createEmbedExecutor, createImageExecutor, createSingleShotExecutor, createTranscribeExecutor, previewComponent, } from './executor.js';
 import { unsupportedSpecVersionMessage, validateComponentManifest, } from '../manifest/manifest.js';
 import { isPlainObject } from '../manifest/schema.js';
 const KERNEL_PORT_KEYS = Object.keys(createDefaultPorts());
@@ -97,9 +97,12 @@ function fixtureOperationValue(operation, text, model) {
         let embeddings = [];
         try {
             const parsed = JSON.parse(text);
-            if (Array.isArray(parsed)) {
-                embeddings = parsed.filter((item) => Array.isArray(item) && item.every(value => typeof value === 'number'));
-            }
+            const rawList = Array.isArray(parsed)
+                ? parsed
+                : isPlainObject(parsed) && Array.isArray(parsed.embeddings)
+                    ? parsed.embeddings
+                    : [];
+            embeddings = rawList.filter((item) => Array.isArray(item) && item.every(value => typeof value === 'number'));
         }
         catch {
             // 非 JSON 文本按空向量处理，交由组件 output schema 判定
@@ -329,9 +332,12 @@ export function createComponentRuntime(options) {
     const applySampleOverrides = (sample, testOptions) => {
         if (testOptions.params === undefined && testOptions.modelOutput === undefined)
             return sample;
+        const mergedParams = sample.params !== undefined && testOptions.params !== undefined
+            ? { ...sample.params, ...testOptions.params }
+            : (testOptions.params ?? sample.params);
         return {
             ...sample,
-            ...(testOptions.params !== undefined ? { params: testOptions.params } : {}),
+            ...(mergedParams !== undefined ? { params: mergedParams } : {}),
             ...(testOptions.modelOutput !== undefined ? { modelOutput: testOptions.modelOutput } : {}),
         };
     };
@@ -371,6 +377,7 @@ export function createComponentRuntime(options) {
             input: sample.input,
             ...(finalLayers !== undefined ? { layers: finalLayers } : {}),
             ...(testOptions.ctx !== undefined ? { ctx: testOptions.ctx } : {}),
+            ...(testOptions.outputValidator !== undefined ? { outputValidator: testOptions.outputValidator } : {}),
         };
         const result = await executeRequest(registration, request, kernelOverride);
         if (!result.ok) {
@@ -379,6 +386,7 @@ export function createComponentRuntime(options) {
                 ok: false,
                 ...(result.error !== undefined ? { error: result.error } : {}),
                 ...(result.trace !== undefined ? { trace: result.trace } : {}),
+                ...(result.agent !== undefined ? { agent: result.agent } : {}),
             };
         }
         if (Object.prototype.hasOwnProperty.call(sample, 'expected') && !deepEqual(result.value, sample.expected)) {
@@ -387,6 +395,7 @@ export function createComponentRuntime(options) {
                 ok: false,
                 value: result.value,
                 ...(result.trace !== undefined ? { trace: result.trace } : {}),
+                ...(result.agent !== undefined ? { agent: result.agent } : {}),
                 message: `输出与 expected 不一致：期望 ${previewValue(sample.expected)}，实际 ${previewValue(result.value)}`,
             };
         }
@@ -395,26 +404,54 @@ export function createComponentRuntime(options) {
             ok: true,
             value: result.value,
             ...(result.trace !== undefined ? { trace: result.trace } : {}),
+            ...(result.agent !== undefined ? { agent: result.agent } : {}),
         };
+    };
+    const validateManifestForRegistration = (manifestInput) => {
+        if (isPlainObject(manifestInput)) {
+            const unsupported = unsupportedSpecVersionMessage(manifestInput.specVersion);
+            if (unsupported)
+                throw new ComponentError('UNSUPPORTED_SPEC_VERSION', unsupported);
+        }
+        const validation = validateComponentManifest(manifestInput);
+        if (!validation.ok) {
+            throw new ComponentError('INVALID_MANIFEST', `组件 manifest 校验失败：${describeIssues(validation.issues)}`, { issues: validation.issues });
+        }
+        return validation.manifest;
     };
     const runtime = {
         register(manifestInput) {
-            if (isPlainObject(manifestInput)) {
-                const unsupported = unsupportedSpecVersionMessage(manifestInput.specVersion);
-                if (unsupported)
-                    throw new ComponentError('UNSUPPORTED_SPEC_VERSION', unsupported);
-            }
-            const validation = validateComponentManifest(manifestInput);
-            if (!validation.ok) {
-                throw new ComponentError('INVALID_MANIFEST', `组件 manifest 校验失败：${describeIssues(validation.issues)}`, { issues: validation.issues });
-            }
-            const manifest = validation.manifest;
+            const manifest = validateManifestForRegistration(manifestInput);
             if (registrations.has(manifest.id)) {
                 throw new ComponentError('DUPLICATE_COMPONENT', `组件「${manifest.id}」已注册`);
             }
             const registration = buildRegistration(manifest);
             registrations.set(manifest.id, registration);
             return registration;
+        },
+        replace(manifestInput) {
+            const manifest = validateManifestForRegistration(manifestInput);
+            const registration = buildRegistration(manifest);
+            registrations.set(manifest.id, registration);
+            return registration;
+        },
+        preview(id, request) {
+            const registration = registrations.get(id);
+            if (!registration) {
+                return {
+                    ok: false,
+                    componentId: id,
+                    componentVersion: '',
+                    executorId: '',
+                    error: makeFailure('COMPONENT_NOT_FOUND', `未注册组件「${id}」`),
+                };
+            }
+            const preview = previewComponent(registration.manifest, request);
+            return {
+                ...preview,
+                enabled: registration.enabled,
+                reasons: [...registration.reasons],
+            };
         },
         unregister(id) {
             return registrations.delete(id);

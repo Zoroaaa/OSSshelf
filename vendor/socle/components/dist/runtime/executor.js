@@ -5,6 +5,7 @@ import { resolveComponentConfig } from './overrides.js';
 import { isPlainObject } from '../manifest/schema.js';
 import { renderPromptTemplate } from '../manifest/template.js';
 const DATA_URL_RE = /^data:[\w.+-]+\/[\w.+-]+;base64,/i;
+const PDF_DATA_URL_RE = /^data:application\/pdf;base64,/i;
 function extractOutputText(value) {
     if (typeof value === 'string')
         return value;
@@ -279,6 +280,110 @@ export async function runTranscribe(request, context) {
 export async function runImage(request, context) {
     return runOperationExecutor(request, context, 'image');
 }
+/**
+ * 组件无副作用预览：校验输入、合并四层覆盖、渲染 prompt（含图片附件模板）并返回生效策略，
+ * 不发起任何模型调用，适合调试台与控制台在运行前确认最终提示词与参数。
+ */
+export function previewComponent(manifest, request) {
+    const base = baseResult(manifest);
+    const executorId = manifest.requires?.executor ?? manifest.kind;
+    const prepared = prepareExecution({ manifest, input: request.input, ...(request.layers !== undefined ? { layers: request.layers } : {}) });
+    if (!prepared.ok) {
+        return {
+            ok: false,
+            ...base,
+            executorId,
+            ...(prepared.result.error !== undefined ? { error: prepared.result.error } : {}),
+        };
+    }
+    const { config } = prepared;
+    let rendered;
+    try {
+        rendered = renderPromptContent(config, request.input);
+    }
+    catch (error) {
+        return {
+            ok: false,
+            ...base,
+            executorId,
+            operation: config.operation,
+            outputFormat: config.outputFormat,
+            params: config.params,
+            error: makeFailure('TEMPLATE_ERROR', messageOf(error)),
+        };
+    }
+    return {
+        ok: true,
+        ...base,
+        executorId,
+        operation: config.operation,
+        outputFormat: config.outputFormat,
+        params: config.params,
+        prompt: {
+            ...(rendered.systemContent !== undefined ? { system: rendered.systemContent } : {}),
+            user: rendered.userContent,
+            images: rendered.imageUrls,
+        },
+        policy: config.policy,
+        ...(config.agent !== undefined ? { agent: config.agent } : {}),
+    };
+}
+function normalizeAgentContentParts(raw, basePath, issues) {
+    if (!Array.isArray(raw)) {
+        issues.push({ path: basePath, message: 'content 必须是字符串或内容数组' });
+        return undefined;
+    }
+    const parts = [];
+    raw.forEach((part, index) => {
+        const partPath = `${basePath}[${index}]`;
+        if (!isPlainObject(part)) {
+            issues.push({ path: partPath, message: '内容项必须是对象' });
+            return;
+        }
+        if (part.type === 'text') {
+            if (typeof part.text !== 'string') {
+                issues.push({ path: `${partPath}.text`, message: 'text 必须是字符串' });
+                return;
+            }
+            parts.push({ type: 'text', text: part.text });
+            return;
+        }
+        if (part.type === 'image') {
+            if (typeof part.dataUrl !== 'string' || !DATA_URL_RE.test(part.dataUrl)) {
+                issues.push({ path: `${partPath}.dataUrl`, message: '图片 dataUrl 必须是 base64 data URL' });
+                return;
+            }
+            if (part.detail !== undefined && part.detail !== 'auto' && part.detail !== 'low' && part.detail !== 'high') {
+                issues.push({ path: `${partPath}.detail`, message: 'detail 仅支持 auto / low / high' });
+                return;
+            }
+            parts.push({
+                type: 'image',
+                dataUrl: part.dataUrl,
+                ...(part.detail !== undefined ? { detail: part.detail } : {}),
+            });
+            return;
+        }
+        if (part.type === 'file') {
+            if (typeof part.dataUrl !== 'string' || !PDF_DATA_URL_RE.test(part.dataUrl)) {
+                issues.push({ path: `${partPath}.dataUrl`, message: '文件 dataUrl 必须是 base64 PDF data URL' });
+                return;
+            }
+            if (part.filename !== undefined && (typeof part.filename !== 'string' || !part.filename.trim())) {
+                issues.push({ path: `${partPath}.filename`, message: 'filename 必须是非空字符串' });
+                return;
+            }
+            parts.push({
+                type: 'file',
+                dataUrl: part.dataUrl,
+                ...(part.filename !== undefined ? { filename: part.filename } : {}),
+            });
+            return;
+        }
+        issues.push({ path: `${partPath}.type`, message: 'type 仅支持 text / image / file' });
+    });
+    return parts;
+}
 function normalizeAgentInputMessages(raw, issues) {
     if (!Array.isArray(raw)) {
         issues.push({ path: '$.messages', message: 'messages 必须是数组' });
@@ -296,13 +401,38 @@ function normalizeAgentInputMessages(raw, issues) {
             return;
         }
         const content = item.content;
-        if (typeof content !== 'string') {
-            issues.push({ path: `$.messages[${index}].content`, message: 'content 必须是字符串' });
+        if (typeof content === 'string') {
+            messages.push({ role, content });
             return;
         }
-        messages.push({ role, content });
+        const parts = normalizeAgentContentParts(content, `$.messages[${index}].content`, issues);
+        if (parts !== undefined)
+            messages.push({ role, content: parts });
     });
     return messages;
+}
+function mergeInvocationTrace(previous, current) {
+    if (!previous) {
+        return {
+            operation: current.operation,
+            attempts: [...current.attempts],
+            skipped: [...current.skipped],
+            usage: { ...current.usage },
+            startedAt: current.startedAt,
+            durationMs: current.durationMs,
+        };
+    }
+    return {
+        operation: current.operation,
+        attempts: [...previous.attempts, ...current.attempts],
+        skipped: [...previous.skipped, ...current.skipped],
+        usage: {
+            inputTokens: previous.usage.inputTokens + current.usage.inputTokens,
+            outputTokens: previous.usage.outputTokens + current.usage.outputTokens,
+        },
+        startedAt: Math.min(previous.startedAt, current.startedAt),
+        durationMs: previous.durationMs + current.durationMs,
+    };
 }
 function serializeToolResult(value) {
     if (typeof value === 'string')
@@ -371,13 +501,15 @@ export async function runAgent(request, context) {
     else {
         selectedTools.push(...context.tools.values());
     }
+    // 执行期严格限定在 allowedToolMap：防止模型幻觉或提示词注入越权调用 requires.tools 之外的宿主工具
+    const allowedToolMap = new Map(selectedTools.map(tool => [tool.name, tool]));
     const toolDefinitions = selectedTools.map(tool => ({
         name: tool.name,
         ...(tool.description !== undefined ? { description: tool.description } : {}),
         parameters: tool.inputSchema ?? { type: 'object', properties: {} },
     }));
-    const maxSteps = manifest.agent?.maxSteps ?? 8;
-    const toolChoice = manifest.agent?.toolChoice ?? 'auto';
+    const maxSteps = config.agent?.maxSteps ?? manifest.agent?.maxSteps ?? 8;
+    const toolChoice = config.agent?.toolChoice ?? manifest.agent?.toolChoice ?? 'auto';
     // agent 中间步骤可能返回 toolCalls（无正文），不能把输出 schema 交给内核预校验
     const callLayer = { ...(config.policyLayers.call ?? {}) };
     delete callLayer.output;
@@ -385,7 +517,7 @@ export async function runAgent(request, context) {
     const toolCallRecords = [];
     let steps = 0;
     let finalText = '';
-    let lastTrace;
+    let totalTrace;
     while (steps < maxSteps) {
         steps += 1;
         const payload = {
@@ -396,9 +528,9 @@ export async function runAgent(request, context) {
         };
         const handle = context.kernel.invoke('chat', payload, layers, request.ctx ?? {});
         const result = await handle.result;
-        lastTrace = result.trace;
+        totalTrace = mergeInvocationTrace(totalTrace, result.trace);
         if (!result.ok) {
-            return invocationFailure(manifest, result, {
+            return invocationFailure(manifest, { ...result, trace: totalTrace }, {
                 params: config.params,
                 agent: { steps, toolCalls: toolCallRecords },
             });
@@ -407,7 +539,7 @@ export async function runAgent(request, context) {
         if (!value || typeof value.content !== 'string') {
             return failResult(base, makeFailure('INVALID_OUTPUT', '模型调用成功但未返回可用文本'), {
                 params: config.params,
-                trace: result.trace,
+                trace: totalTrace,
                 agent: { steps, toolCalls: toolCallRecords },
             });
         }
@@ -422,17 +554,37 @@ export async function runAgent(request, context) {
                 cause: 'AGENT_MAX_STEPS',
             }), {
                 params: config.params,
-                trace: result.trace,
+                trace: totalTrace,
                 ...(content ? { rawText: content } : {}),
                 agent: { steps, toolCalls: toolCallRecords },
             });
         }
         messages = [...messages, { role: 'assistant', content, toolCalls }];
         for (const call of toolCalls) {
-            const tool = context.tools.get(call.name);
+            if (request.ctx?.signal?.aborted) {
+                return failResult(base, makeFailure('INVOCATION_FAILED', '调用已取消', { cause: 'ABORTED' }), {
+                    params: config.params,
+                    trace: totalTrace,
+                    agent: { steps, toolCalls: toolCallRecords },
+                });
+            }
+            if (request.ctx?.deadlineAt !== undefined && Date.now() >= request.ctx.deadlineAt) {
+                return failResult(base, makeFailure('INVOCATION_FAILED', 'AI 调用超出请求时间预算', { cause: 'DEADLINE_EXCEEDED' }), {
+                    params: config.params,
+                    trace: totalTrace,
+                    agent: { steps, toolCalls: toolCallRecords },
+                });
+            }
+            const tool = allowedToolMap.get(call.name);
+            const toolStartedAt = Date.now();
             let resultText;
+            let toolOk = false;
+            let toolError;
             if (!tool) {
-                resultText = JSON.stringify({ error: `未注册工具「${call.name}」` });
+                toolError = requiredToolNames.length > 0 && context.tools.has(call.name)
+                    ? `工具「${call.name}」未在组件 requires.tools 授权`
+                    : `未注册工具「${call.name}」`;
+                resultText = JSON.stringify({ error: toolError });
             }
             else {
                 let parsedArgs;
@@ -445,28 +597,42 @@ export async function runAgent(request, context) {
                     parsedArgs = undefined;
                 }
                 if (!argsValid) {
-                    resultText = JSON.stringify({ error: '工具参数不是合法 JSON' });
+                    toolError = '工具参数不是合法 JSON';
+                    resultText = JSON.stringify({ error: toolError });
                 }
                 else {
-                    try {
-                        const output = await tool.execute(parsedArgs, {
-                            componentId: manifest.id,
-                            logger: context.logger,
-                            ...(request.ctx?.signal !== undefined ? { signal: request.ctx.signal } : {}),
-                            ...(request.ctx?.meta !== undefined ? { meta: request.ctx.meta } : {}),
-                        });
-                        resultText = serializeToolResult(output);
+                    const argIssues = tool.inputSchema !== undefined ? validateJsonSchema(tool.inputSchema, parsedArgs) : [];
+                    if (argIssues.length > 0) {
+                        toolError = `工具参数不满足 schema：${describeIssues(argIssues)}`;
+                        resultText = JSON.stringify({ error: toolError, issues: argIssues });
                     }
-                    catch (error) {
-                        resultText = JSON.stringify({ error: `工具执行失败：${messageOf(error)}` });
+                    else {
+                        try {
+                            const output = await tool.execute(parsedArgs, {
+                                componentId: manifest.id,
+                                logger: context.logger,
+                                ...(request.ctx?.signal !== undefined ? { signal: request.ctx.signal } : {}),
+                                ...(request.ctx?.meta !== undefined ? { meta: request.ctx.meta } : {}),
+                            });
+                            resultText = serializeToolResult(output);
+                            toolOk = true;
+                        }
+                        catch (error) {
+                            toolError = `工具执行失败：${messageOf(error)}`;
+                            resultText = JSON.stringify({ error: toolError });
+                        }
                     }
                 }
             }
+            const durationMs = Math.max(0, Date.now() - toolStartedAt);
             toolCallRecords.push({
                 id: call.id,
                 name: call.name,
                 arguments: call.arguments,
                 result: resultText,
+                ok: toolOk,
+                durationMs,
+                ...(toolError !== undefined ? { error: toolError } : {}),
             });
             messages.push({
                 role: 'tool',
@@ -476,7 +642,7 @@ export async function runAgent(request, context) {
             });
         }
     }
-    if (lastTrace === undefined) {
+    if (totalTrace === undefined) {
         return failResult(base, makeFailure('EXECUTOR_FAILED', 'agent 未执行任何模型调用'), {
             params: config.params,
             agent: { steps, toolCalls: toolCallRecords },
@@ -490,7 +656,7 @@ export async function runAgent(request, context) {
             input,
             rawText: finalText,
             value: finalText,
-            trace: lastTrace,
+            trace: totalTrace,
             context,
             ctx: request.ctx,
             extra: { agent: agentSummary },
@@ -501,7 +667,7 @@ export async function runAgent(request, context) {
     if (!parsed.ok) {
         return failResult(base, makeFailure('INVALID_OUTPUT', '模型输出不是有效 JSON'), {
             params: config.params,
-            trace: lastTrace,
+            trace: totalTrace,
             rawText: finalText,
             agent: agentSummary,
         });
@@ -512,7 +678,7 @@ export async function runAgent(request, context) {
         input,
         rawText: finalText,
         value: parsed.value,
-        trace: lastTrace,
+        trace: totalTrace,
         context,
         ctx: request.ctx,
         extra: { agent: agentSummary },
