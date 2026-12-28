@@ -4,6 +4,9 @@ node_modules/
 
 # Build outputs
 dist/
+# vendored Socle 代码包由控制台同步生成，其构建产物必须随仓提交
+!vendor/socle/*/dist/
+!vendor/socle/*/dist/**
 build/
 .output/
 .next/
