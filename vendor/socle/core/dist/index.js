@@ -1,9 +1,9 @@
 export * from '@socle/spec';
-export * from './errors.js';
-export * from './policy.js';
-export * from './validation.js';
-export * from './ports.js';
-export * from './memory-throttle.js';
-export * from './async-queue.js';
-export * from './kernel.js';
+export * from './shared/errors.js';
+export * from './policy/policy.js';
+export * from './kernel/validation.js';
+export * from './ports/ports.js';
+export * from './ports/memory-throttle.js';
+export * from './ports/async-queue.js';
+export * from './kernel/kernel.js';
 //# sourceMappingURL=index.js.map

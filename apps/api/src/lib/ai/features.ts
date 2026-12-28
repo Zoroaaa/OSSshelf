@@ -1,17 +1,11 @@
 /**
  * features.ts
- * AI 文件处理功能模块（重构版）
+ * AI 文件处理功能：摘要 / 图片标签与描述 / OCR / 转写 / 重命名 / 自动处理流程。
  *
- * 功能:
- * - 文件摘要生成（支持自定义模型）
- * - 图片智能标签+描述（支持自定义模型）
- * - 智能重命名建议（支持自定义模型）
- * - 自动文件处理流程
- *
- * 改进:
- * - 统一使用 modelRuntime 调用模型
- * - 支持功能级模型配置
- * - 完善默认回退机制
+ * 设计：
+ * - 模型调用经 Socle 组件运行时（socleRuntime.ts + ossshelfComponents.ts）执行，提示词与输出契约在组件 manifest；
+ * - 仅 PDF 原生文件输入与主 Agent 等 AI SDK 能力仍走 modelRuntime；
+ * - 功能级模型配置、缓存、配额、用量与领域后处理留在本模块。
  */
 
 import type { Env } from '../../types/env';
@@ -107,7 +101,7 @@ export async function extractDocumentTextWithAi(
 }
 
 const SUMMARY_PROMPTS: Record<string, string> = {
-  default: '你是文件助手。请用简洁的中文（不超过3句话）概括文件主要内容。',
+  default: OSSSHELF_COMPONENTS.fileSummary.prompt.system ?? '你是文件助手。请用简洁的中文（不超过3句话）概括文件主要内容。',
   code: '你是代码分析助手。请概括以下代码的功能、主要类/函数/接口、核心逻辑。（不超过4句话）',
   markdown: '你是技术文档助手。请概括 Markdown 文档的结构、主要章节和核心内容。（不超过3句话）',
   data: '你是数据分析助手。请概括数据/配置文件的结构、关键字段和主要内容。（不超过3句话）',
@@ -378,11 +372,12 @@ async function callVisionModel(
   userId: string,
   defaultModelId: string,
   imageData: number[],
-  prompt: string,
   mimeType: string = 'image/jpeg',
   /** 依次取第一个已配置的功能模型；OCR 可回退到图片描述模型 */
   featureKeys: Array<keyof FeatureModelConfig> = ['imageCaption'],
-  manifest: ComponentManifest = OSSSHELF_COMPONENTS.imageCaption
+  manifest: ComponentManifest = OSSSHELF_COMPONENTS.imageCaption,
+  /** 需要定制提示词时才覆盖 manifest 默认 instruction */
+  prompt?: string
 ): Promise<string> {
   const featureConfig = await getFeatureModelConfig(env, userId);
   const visionModelId = featureKeys.map((key) => featureConfig[key]).find(Boolean) || defaultModelId;
@@ -395,7 +390,7 @@ async function callVisionModel(
       manifest,
       input: { image: `data:${mimeType};base64,${uint8ArrayToBase64(imageData)}` },
       modelId: visionModelId,
-      paramsOverride: { instruction: prompt },
+      ...(prompt ? { paramsOverride: { instruction: prompt } } : {}),
       vision: true,
     });
     return result.content.trim() || '';
@@ -420,24 +415,15 @@ export async function describeDocumentImage(
     userId,
     defaultModels.imageCaption,
     Array.from(image.bytes),
-    '请描述这张图片的内容，并提取图片中的所有文字。输出简洁纯文本，不要客套或解释；如果是图表，请概括图表表达的信息。',
     image.mimeType,
-    ['ocr', 'imageCaption']
+    ['ocr', 'imageCaption'],
+    OSSSHELF_COMPONENTS.imageCaption,
+    '请描述这张图片的内容，并提取图片中的所有文字。输出简洁纯文本，不要客套或解释；如果是图表，请概括图表表达的信息。'
   );
   return raw.trim().slice(0, 1200);
 }
 
-const IMAGE_TAG_PROMPT = `请分析这张图片，生成5-8个描述性标签。
-
-要求：
-1. 标签应该描述图片的主要内容、物体、场景、颜色、风格等
-2. 每个标签2-6个字，使用中文
-3. 只输出标签，用逗号分隔，不要其他任何内容
-4. 示例格式：风景,山脉,日落,自然,户外,宁静`;
-
-/**
- * 调用视觉模型生成图片标签（统一走 AI SDK）
- */
+/** 调用视觉模型生成图片标签（提示词由 ossshelf.image-tags manifest 提供） */
 async function callVisionModelForTags(
   env: Env,
   userId: string,
@@ -456,7 +442,6 @@ async function callVisionModelForTags(
       manifest: OSSSHELF_COMPONENTS.imageTags,
       input: { image: `data:${mimeType};base64,${uint8ArrayToBase64(imageData)}` },
       modelId: visionModelId,
-      paramsOverride: { instruction: IMAGE_TAG_PROMPT },
       vision: true,
     });
     return parseTagsFromText(result.content);
@@ -706,7 +691,6 @@ export async function generateImageTags(
         effectiveUserId,
         defaultModels.imageCaption,
         Array.from(uint8Array),
-        '请详细描述这张图片的内容，包括画面主体、颜色、构图等。如果有文字请准确转录。使用中文回答。',
         actualMimeType
       ),
       callVisionModelForTags(env, effectiveUserId, defaultModels.imageTag, Array.from(uint8Array), actualMimeType),
@@ -786,7 +770,6 @@ export async function generateImageOcr(
       effectiveUserId,
       defaultModels.imageCaption,
       Array.from(uint8Array),
-      '请提取图片中的所有文字，按自然阅读顺序输出纯文本。不要描述图片，不要添加解释；没有文字则只输出空内容。',
       file.mimeType || 'image/jpeg',
       ['ocr', 'imageCaption'],
       OSSSHELF_COMPONENTS.imageOcr

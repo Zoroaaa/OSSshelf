@@ -3,9 +3,9 @@
  * AI 模型运行时：解析 → 调用 → 记账（唯一调用链路）
  *
  * 设计：
- * - 所有模型调用（Agent 流式 / 后台功能）都经由此处解析出 AI SDK LanguageModel
- * - 后台非流式调用统一走 completeText，重试、超时、思考参数、错误映射、用量记账集中在这里
- * - Agent 流式调用复用 resolveModelRuntime 与 buildProviderOptions，记账在流结束后进行
+ * - 负责 AI SDK 模型解析、密钥解密与配置归一化，供主 Agent 流式会话、PDF 原生摘要等场景使用
+ * - 后台 AI 功能（摘要 / 图片理解 / 重命名 / 转写 / 向量化）与只读子代理已迁至 Socle 组件运行时（socleRuntime.ts）
+ * - completeText / 流式调用仍复用统一配额预扣、超时、思考参数、错误映射与用量记账
  */
 
 import { generateText, type LanguageModel, type ModelMessage } from 'ai';
@@ -657,66 +657,6 @@ export async function completeTextWithConfig(
     record: false,
     timeoutMs,
   });
-}
-
-/**
- * 音频转写（N-5）：Workers AI Whisper 是独立模态，不经过 AI SDK 的 LanguageModel。
- * 仍复用配额预扣与用量记账，保证与聊天调用同一口径；模型 ID 可通过
- * `ai.default_model.transcription` 覆盖，默认 @cf/openai/whisper。
- */
-export async function transcribeAudio(
-  env: Env,
-  userId: string,
-  audio: ArrayBuffer,
-  options: { modelId?: string; signal?: AbortSignal } = {}
-): Promise<{ text: string; modelId: string }> {
-  if (!env.AI) {
-    throw new AiError('AI_CONFIG_INVALID', '未配置 Workers AI，无法进行音频转写');
-  }
-
-  const modelId =
-    options.modelId ?? (await getAiConfigString(env, 'ai.default_model.transcription', '@cf/openai/whisper'));
-  const reservation = await reserveAiQuota(env, userId, { estimatedTokens: 2000 });
-  if (!reservation.allowed) {
-    throw new AiError('AI_RATE_LIMIT', 'AI 配额或频率超限，请稍后重试');
-  }
-
-  const startedAt = Date.now();
-  try {
-    const result = await env.AI.run(modelId as never, {
-      audio: [...new Uint8Array(audio)],
-    } as never);
-    const output = result as unknown as { text?: unknown };
-    const text = typeof output?.text === 'string' ? output.text : '';
-
-    await recordUsage(env, {
-      userId,
-      feature: 'transcription',
-      provider: 'workers-ai',
-      modelId,
-      inputTokens: 0,
-      outputTokens: 0,
-      latencyMs: Date.now() - startedAt,
-      status: 'completed',
-    });
-    await reservation.reservation?.settle(0);
-    return { text, modelId };
-  } catch (error) {
-    const mapped = mapAiError(error);
-    await recordUsage(env, {
-      userId,
-      feature: 'transcription',
-      provider: 'workers-ai',
-      modelId,
-      inputTokens: 0,
-      outputTokens: 0,
-      latencyMs: Date.now() - startedAt,
-      status: 'error',
-      errorCode: mapped.code,
-    });
-    await reservation.reservation?.release();
-    throw mapped;
-  }
 }
 
 /** 配置校验：替代三个 adapter 各自的 validateConfig */
