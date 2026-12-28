@@ -19,7 +19,8 @@ import { recordUsage } from '../lib/ai/usage';
 import type { Env, Variables } from '../types/env';
 import { z } from 'zod';
 import { getActiveModel, getAllModels, getModelById } from '../lib/ai/modelService';
-import { completeTextWithConfig, validateModelConfig } from '../lib/ai/modelRuntime';
+import { validateModelConfig } from '../lib/ai/modelRuntime';
+import { probeChatWithSocle } from '../lib/ai/socleProbe';
 import { getWorkersAiCatalog } from '../lib/ai/workersAiCatalog';
 import { probeVisionModel } from '../lib/ai/visionProbe';
 import { MODEL_ID_FORMAT_HINT, pickSupportedModelId } from '../lib/ai/modelId';
@@ -1168,8 +1169,9 @@ app.post('/test', async (c) => {
 
     // 执行测试请求
     const startTime = Date.now();
-    const response = await completeTextWithConfig(c.env, testConfig, {
+    const response = await probeChatWithSocle(c.env, testConfig, {
       messages: [{ role: 'user', content: 'Hello, 请用一句话介绍你自己。' }],
+      featureType: 'chat',
     });
     const latencyMs = Date.now() - startTime;
     c.set('aiUsageTokens', (response.usage?.inputTokens ?? 0) + (response.usage?.outputTokens ?? 0));

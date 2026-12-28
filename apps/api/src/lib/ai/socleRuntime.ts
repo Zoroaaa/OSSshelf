@@ -63,7 +63,8 @@ function parseThinkingValue(value: string | undefined, format: string): string |
   return value;
 }
 
-function buildSocleThinking(
+/** 供 socleProbe.ts 复用：模型思考配置 → 内核 ThinkingPolicy */
+export function buildSocleThinking(
   config: ModelConfig,
   featureType: AiFeatureType,
   budgetTokens: number
@@ -105,6 +106,55 @@ function buildSocleThinking(
   };
 }
 
+export interface SocleTargetSetup {
+  target: ModelTarget;
+  provider?: ExternalProviderConfig;
+}
+
+/**
+ * 单条模型配置 → 内核目标与外部 provider 配置。
+ * target.settings 注入温度、超时与思考参数；外部配置缺少 Endpoint / API Key 时抛 AiError。
+ */
+export async function buildSocleTarget(
+  env: Env,
+  config: ModelConfig,
+  options: { featureType: AiFeatureType; timeoutMs: number; thinkingBudget: number }
+): Promise<SocleTargetSetup> {
+  const settings: TargetSettings = { temperature: config.temperature, timeoutMs: options.timeoutMs };
+  const thinking = buildSocleThinking(config, options.featureType, options.thinkingBudget);
+  if (thinking) settings.thinking = thinking;
+
+  if (config.provider === 'workers_ai') {
+    return { target: { kind: 'workers', model: config.modelId, settings } };
+  }
+
+  if (!config.apiEndpoint) {
+    throw new AiError(
+      'AI_CONFIG_INVALID',
+      config.provider === 'anthropic' ? 'Anthropic 模型缺少 API Endpoint' : 'OpenAI 兼容模型缺少 API Endpoint'
+    );
+  }
+  const apiKey = await resolveSocleModelApiKey(env, config);
+  if (!apiKey && config.requiresApiKey !== false) {
+    throw new AiError(
+      'AI_CONFIG_INVALID',
+      config.provider === 'anthropic' ? 'Anthropic 模型缺少 API Key' : 'OpenAI 兼容模型缺少 API Key'
+    );
+  }
+  return {
+    target: { kind: 'external', providerId: config.id, model: config.modelId, settings },
+    provider: {
+      id: config.id,
+      name: config.name,
+      protocol: config.provider === 'anthropic' ? 'anthropic' : 'openai_compatible',
+      baseUrl: config.apiEndpoint,
+      ...(apiKey ? { apiKey } : {}),
+      ...(config.headers ? { headers: config.headers } : {}),
+      requiresApiKey: config.requiresApiKey !== false,
+    },
+  };
+}
+
 async function buildModelChain(
   env: Env,
   userId: string,
@@ -136,49 +186,13 @@ async function buildModelChain(
 
   for (const config of configs) {
     try {
-      const settings: TargetSettings = { temperature: config.temperature, timeoutMs };
-      const thinking = buildSocleThinking(config, featureType, options.budgetTokens);
-      if (thinking) settings.thinking = thinking;
-
-      if (config.provider === 'workers_ai') {
-        entries.push({
-          config,
-          target: { kind: 'workers', model: config.modelId, settings },
-        });
-        continue;
-      }
-
-      if (!config.apiEndpoint) {
-        throw new AiError(
-          'AI_CONFIG_INVALID',
-          config.provider === 'anthropic' ? 'Anthropic 模型缺少 API Endpoint' : 'OpenAI 兼容模型缺少 API Endpoint'
-        );
-      }
-      const apiKey = await resolveSocleModelApiKey(env, config);
-      if (!apiKey && config.requiresApiKey !== false) {
-        throw new AiError(
-          'AI_CONFIG_INVALID',
-          config.provider === 'anthropic' ? 'Anthropic 模型缺少 API Key' : 'OpenAI 兼容模型缺少 API Key'
-        );
-      }
-      providers.push({
-        id: config.id,
-        name: config.name,
-        protocol: config.provider === 'anthropic' ? 'anthropic' : 'openai_compatible',
-        baseUrl: config.apiEndpoint,
-        ...(apiKey ? { apiKey } : {}),
-        ...(config.headers ? { headers: config.headers } : {}),
-        requiresApiKey: config.requiresApiKey !== false,
+      const setup = await buildSocleTarget(env, config, {
+        featureType,
+        timeoutMs,
+        thinkingBudget: options.budgetTokens,
       });
-      entries.push({
-        config,
-        target: {
-          kind: 'external',
-          providerId: config.id,
-          model: config.modelId,
-          settings,
-        },
-      });
+      entries.push({ config, target: setup.target });
+      if (setup.provider) providers.push(setup.provider);
     } catch (error) {
       lastError = error;
       if (config === primary && fallbackIds.length > 0) {
@@ -203,10 +217,15 @@ async function buildModelChain(
   };
 }
 
-function mapComponentFailure(failure: { code?: string; message: string; cause?: string } | undefined): AiError {
+/** 供 socleProbe.ts 复用：内核 / 组件失败 → 业务 AiError */
+export function mapComponentFailure(failure: { code?: string; message: string; cause?: string } | undefined): AiError {
   if (!failure) return new AiError('AI_UPSTREAM_ERROR', 'AI 调用失败');
   const cause = failure.cause ?? '';
-  if (failure.code === 'INVOCATION_FAILED' && cause === 'DEADLINE_EXCEEDED') {
+  // 组件运行时把内核失败包成 INVOCATION_FAILED，直接调内核时 code 就是 DEADLINE_EXCEEDED
+  if (
+    failure.code === 'DEADLINE_EXCEEDED' ||
+    (failure.code === 'INVOCATION_FAILED' && cause === 'DEADLINE_EXCEEDED')
+  ) {
     return new AiError('AI_TIMEOUT', 'AI 模型响应超时');
   }
   if (cause === 'TIMEOUT') return new AiError('AI_TIMEOUT', 'AI 模型响应超时');
@@ -243,7 +262,8 @@ function sumTraceUsage(trace: { attempts: Array<{ usage?: { inputTokens: number;
   return { inputTokens, outputTokens };
 }
 
-function createChatDrivers(env: Env) {
+/** 供 socleProbe.ts 复用：chat 三协议 driver（OpenAI 兼容 / Anthropic / Workers AI） */
+export function createChatDrivers(env: Env) {
   const binding = { binding: () => env.AI as unknown as WorkersAiBinding | undefined };
   return [
     createOpenAiCompatibleChatDriver(),

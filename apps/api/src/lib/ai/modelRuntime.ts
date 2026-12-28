@@ -3,8 +3,9 @@
  * AI 模型运行时：解析 → 调用 → 记账（唯一调用链路）
  *
  * 设计：
- * - 负责 AI SDK 模型解析、密钥解密与配置归一化，供主 Agent 流式会话、PDF 原生摘要等场景使用
+ * - 负责 AI SDK 模型解析、密钥解密与配置归一化，供主 Agent 流式会话、PDF 原生摘要与后台辅助文本使用
  * - 后台 AI 功能（摘要 / 图片理解 / 重命名 / 转写 / 向量化）与只读子代理已迁至 Socle 组件运行时（socleRuntime.ts）
+ * - 模型测试 / 视觉探测 / 批量探测已迁至 Socle 内核直调（socleProbe.ts），不再经本文件的 AI SDK 链路
  * - completeText / 流式调用仍复用统一配额预扣、超时、思考参数、错误映射与用量记账
  */
 
@@ -122,6 +123,11 @@ function normalizeWorkersAiConfig(config: ModelConfig): ModelConfig {
   }
 
   return config;
+}
+
+/** 供 Socle 探测路径复用：Workers AI 模型 ID 归一化（与后台功能同一口径） */
+export function normalizeSocleModelConfig(config: ModelConfig): ModelConfig {
+  return config.provider === 'workers_ai' ? normalizeWorkersAiConfig(config) : config;
 }
 
 async function resolveApiKey(env: Env, config: ModelConfig): Promise<string | undefined> {
@@ -476,8 +482,7 @@ async function getRuntimeSettings(
 }
 
 async function resolveNormalizedConfig(env: Env, userId: string, modelId?: string): Promise<ModelConfig> {
-  const resolved = await resolveModelConfig(env, userId, modelId);
-  return resolved.provider === 'workers_ai' ? normalizeWorkersAiConfig(resolved) : resolved;
+  return normalizeSocleModelConfig(await resolveModelConfig(env, userId, modelId));
 }
 
 /** 视觉请求独立超时：截图/大图比纯文本慢一个数量级，复用普通请求超时会误杀 */
@@ -636,27 +641,6 @@ export async function completeText(
   }
 
   throw lastError ?? new AiError('AI_UPSTREAM_ERROR', '没有可用的模型配置');
-}
-
-/**
- * 指定配置直接调用（模型连通性测试用），不解析用户配置、不记账。
- */
-export async function completeTextWithConfig(
-  env: Env,
-  config: ModelConfig,
-  request: CompleteRequest,
-  options: { signal?: AbortSignal } = {}
-): Promise<CompleteResult> {
-  const normalized = config.provider === 'workers_ai' ? normalizeWorkersAiConfig(config) : config;
-  const timeoutMs = hasImageContent(request.messages) ? await getVisionTimeoutMs(env) : undefined;
-
-  const model = await createLanguageModel(env, normalized);
-  return runCompletion(env, model, normalized, request, {
-    userId: normalized.userId,
-    signal: options.signal,
-    record: false,
-    timeoutMs,
-  });
 }
 
 /** 配置校验：替代三个 adapter 各自的 validateConfig */

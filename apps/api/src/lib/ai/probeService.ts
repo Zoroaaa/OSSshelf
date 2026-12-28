@@ -9,13 +9,12 @@
  */
 
 import { and, eq, sql } from 'drizzle-orm';
-import { streamText } from 'ai';
 import type { Env, AiTaskMessage } from '../../types/env';
 import { getDb, aiModelProbeResults, aiModelProbeRuns } from '../../db';
 import { logger } from '@osshelf/shared';
 import { AI_PROBE_DEFAULTS, getAiConfigNumber } from './aiConfigService';
 import { getAllModels, getModelById } from './modelService';
-import { resolveModelRuntime } from './modelRuntime';
+import { probeChatWithSocle } from './socleProbe';
 import { probeVisionModel } from './visionProbe';
 import { recordUsage, reserveAiQuota } from './usage';
 import { mapAiError } from './aiErrors';
@@ -148,28 +147,19 @@ async function probeTextModel(
     };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1_000, timeoutMs));
   const startedAt = Date.now();
 
   try {
-    const { model } = await resolveModelRuntime(env, userId, config.id);
-    const result = streamText({
-      model,
-      prompt: PROBE_PROMPT,
+    const result = await probeChatWithSocle(env, config, {
+      messages: [{ role: 'user', content: PROBE_PROMPT }],
+      featureType: 'chat',
       temperature: 0,
       maxRetries: 0,
-      abortSignal: controller.signal,
+      timeoutMs: Math.max(1_000, timeoutMs),
+      stream: true,
     });
-
-    let ttftMs: number | null = null;
-    for await (const chunk of result.textStream) {
-      if (ttftMs === null && chunk.trim()) ttftMs = Date.now() - startedAt;
-    }
     const latencyMs = Date.now() - startedAt;
-    const usage = await result.usage;
-    const inputTokens = usage?.inputTokens ?? 0;
-    const outputTokens = usage?.outputTokens ?? 0;
+    const { inputTokens, outputTokens } = result.usage;
 
     await quota.reservation.settle(inputTokens + outputTokens);
     await recordUsage(env, {
@@ -186,7 +176,7 @@ async function probeTextModel(
     return {
       ok: true,
       latencyMs,
-      ttftMs: ttftMs ?? latencyMs,
+      ttftMs: result.ttftMs ?? latencyMs,
       inputTokens,
       outputTokens,
       errorCode: null,
@@ -204,8 +194,6 @@ async function probeTextModel(
       errorCode: mapped.code,
       errorMessage: mapped.message,
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

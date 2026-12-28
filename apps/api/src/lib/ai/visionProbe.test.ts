@@ -4,7 +4,7 @@
  *
  * 覆盖：
  * - 颜色答案判定（红 / red / 看不到图片）
- * - 真实图片探测走视觉链路而非纯文本
+ * - 真实图片探测经 Socle 内核发给 Workers AI（messages + image_url data URL）
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -28,11 +28,8 @@ function visionConfig(): ModelConfig {
   };
 }
 
-function chatResponse(content: string): Response {
-  return new Response(JSON.stringify({ response: content }), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  });
+function chatResult(content: string) {
+  return { response: content, usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } };
 }
 
 describe('视觉探测', () => {
@@ -44,7 +41,7 @@ describe('视觉探测', () => {
   });
 
   it('能看见图片的模型通过探测', async () => {
-    const run = vi.fn(async () => chatResponse('红色'));
+    const run = vi.fn(async () => chatResult('红色'));
     const env = { AI: { run } } as unknown as Env;
 
     const result = await probeVisionModel(env, 'user-1', { config: visionConfig() });
@@ -55,7 +52,7 @@ describe('视觉探测', () => {
   });
 
   it('只回文本的模型不通过探测', async () => {
-    const run = vi.fn(async () => chatResponse('我无法查看图片，请提供图片内容。'));
+    const run = vi.fn(async () => chatResult('我无法查看图片，请提供图片内容。'));
     const env = { AI: { run } } as unknown as Env;
 
     const result = await probeVisionModel(env, 'user-1', { config: visionConfig() });

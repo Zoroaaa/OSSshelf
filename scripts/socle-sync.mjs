@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * socle-sync.mjs — 从 Socle 控制台代码组件包分发口同步 @socle/* 代码包到项目 vendor 目录
+ * socle-sync.mjs — 从 Socle 控制台同步 @socle/* 代码包与声明式组件包 manifest
  * 用法：
  *   node scripts/socle-sync.mjs --console https://<控制台域名> --packages core,adapters,catalog,components
  *   node scripts/socle-sync.mjs --console http://127.0.0.1:8787 --all --out vendor/socle --package-json apps/api/package.json
- * 约束：零依赖；校验 sha512；只写入 out 目录；不调用 npm / .npmrc，也不需要注册中心写入密钥（分发口公开只读）
+ *   node scripts/socle-sync.mjs --console https://<控制台域名> --component-packages @socle/inkseek-ai --components-out apps/api/src/providers/inkseek-ai --check
+ * 约束：零依赖；代码包校验 sha512；组件包只读注册中心公开接口（含 --check 漂移校验，不写文件）；
+ * 只写入 out / components-out 目录；不调用 npm / .npmrc，也不需要注册中心写入密钥（分发口公开只读）
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
@@ -29,6 +31,9 @@ function parseArgs(argv) {
     packages: '',
     out: 'vendor/socle',
     packageJson: '',
+    componentPackages: '',
+    componentsOut: '',
+    check: false,
     all: false,
     clean: false,
   };
@@ -47,13 +52,25 @@ function parseArgs(argv) {
     } else if (arg === '--package-json' && next) {
       args.packageJson = next;
       i += 1;
+    } else if (arg === '--component-packages' && next) {
+      args.componentPackages = next;
+      i += 1;
+    } else if (arg === '--components-out' && next) {
+      args.componentsOut = next;
+      i += 1;
+    } else if (arg === '--check') {
+      args.check = true;
     } else if (arg === '--all') {
       args.all = true;
     } else if (arg === '--clean') {
       args.clean = true;
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        '用法：node scripts/socle-sync.mjs --console <url> (--packages core,adapters,... | --all) [--out vendor/socle] [--package-json apps/api/package.json] [--clean]'
+        [
+          '用法：',
+          '  代码包：node scripts/socle-sync.mjs --console <url> (--packages core,adapters,... | --all) [--out vendor/socle] [--package-json apps/api/package.json] [--clean]',
+          '  组件包：node scripts/socle-sync.mjs --console <url> --component-packages @socle/<name>[,<name>] --components-out <dir> [--check]',
+        ].join('\n')
       );
       process.exit(0);
     }
@@ -155,10 +172,130 @@ function parseTar(buffer) {
   return entries;
 }
 
+/** 递归按 key 排序序列化：比较本地与注册中心 manifest 时忽略 key 顺序与格式空白 */
+function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function manifestBaseName(path) {
+  const segments = String(path).split('/');
+  return segments[segments.length - 1] ?? '';
+}
+
+async function fetchRegistryJson(url, label) {
+  let response;
+  try {
+    response = await fetch(url, { headers: { accept: 'application/json' } });
+  } catch (error) {
+    fail(`无法连接控制台 ${url}：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!response.ok) fail(`${label}失败（HTTP ${response.status}）`);
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    fail(`${label}返回非 JSON：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!payload || payload.ok !== true || payload.data === undefined) fail(`${label}返回格式无效`);
+  return payload.data;
+}
+
+/**
+ * 从注册中心同步 / 校验声明式组件包 manifest：
+ * 每个组件写成 <components-out>/<文件名>.json；--check 只比对（缺文件、内容漂移、多余文件均失败）。
+ */
+async function syncComponentPackages(args, consoleUrl) {
+  if (!args.componentsOut) fail('缺少 --components-out <目录>（与 --component-packages 配套使用）');
+  const names = args.componentPackages.split(',').map(normalizeRequestedName).filter(Boolean);
+  if (names.length === 0) fail('--component-packages 不能为空');
+  const outDir = resolve(process.cwd(), args.componentsOut);
+  let drift = false;
+
+  for (const name of names) {
+    const encoded = encodeURIComponent(name);
+    const summary = await fetchRegistryJson(
+      `${consoleUrl}/registry/v1/packages/${encoded}`,
+      `读取组件包 ${name} `
+    );
+    const version = summary.latestCompatible ?? summary.latest;
+    if (!version) fail(`组件包 ${name} 没有可用版本`);
+    const record = await fetchRegistryJson(
+      `${consoleUrl}/registry/v1/packages/${encoded}/${encodeURIComponent(version)}`,
+      `读取组件包 ${name}@${version} `
+    );
+    if (!Array.isArray(record.manifests)) fail(`组件包 ${name}@${version} 的 manifests 格式无效`);
+    const remoteFiles = new Map();
+    for (const entry of record.manifests) {
+      const base = manifestBaseName(entry?.path);
+      if (!base || !base.endsWith('.json') || base.includes('..') || base.includes('/') || base.includes('\\')) {
+        fail(`组件包 ${name}@${version} 的 manifest 路径无效：${entry?.path}`);
+      }
+      if (remoteFiles.has(base)) fail(`组件包 ${name}@${version} 存在重名 manifest：${base}`);
+      remoteFiles.set(base, entry.manifest);
+    }
+    if (remoteFiles.size === 0) fail(`组件包 ${name}@${version} 没有声明任何 manifest`);
+
+    if (!args.check) mkdirSync(outDir, { recursive: true });
+    for (const [base, manifest] of remoteFiles) {
+      const target = join(outDir, base);
+      if (args.check) {
+        if (!existsSync(target)) {
+          console.error(`missing ${relative(process.cwd(), target)}（${name}@${version}）`);
+          drift = true;
+          continue;
+        }
+        let local;
+        try {
+          local = JSON.parse(readFileSync(target, 'utf8'));
+        } catch {
+          console.error(`invalid JSON ${relative(process.cwd(), target)}`);
+          drift = true;
+          continue;
+        }
+        if (stableStringify(local) !== stableStringify(manifest)) {
+          console.error(`differs ${relative(process.cwd(), target)}（${name}@${version}）`);
+          drift = true;
+        }
+      } else {
+        writeFileSync(target, `${JSON.stringify(manifest, null, 2)}\n`);
+      }
+    }
+    if (args.check && existsSync(outDir)) {
+      for (const file of readdirSync(outDir).filter(item => item.endsWith('.json'))) {
+        if (!remoteFiles.has(file)) {
+          console.error(`extra ${relative(process.cwd(), join(outDir, file))}（不在 ${name}@${version}）`);
+          drift = true;
+        }
+      }
+    }
+    console.log(
+      `${args.check ? 'checked' : 'synced'} ${name}@${version} -> ${relative(process.cwd(), outDir)} (${remoteFiles.size} manifests)`
+    );
+  }
+
+  if (args.check) {
+    if (drift) fail('声明式组件 manifest 与注册中心不一致');
+    console.log('ok：声明式组件 manifest 与注册中心一致');
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.console) fail('缺少 --console <控制台地址>（或设置 SOCLE_CONSOLE_URL）');
   const consoleUrl = args.console.replace(/\/+$/, '');
+
+  if (args.componentPackages) {
+    await syncComponentPackages(args, consoleUrl);
+    return;
+  }
+
   const outDir = resolve(process.cwd(), args.out);
 
   let indexResponse;

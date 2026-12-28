@@ -25,10 +25,12 @@
 
 ## Socle 组件化接入（2026-12-28）
 
-- **代码包分发**：`@socle/*`（core / spec / adapters / catalog / components）不再通过 npm / `.npmrc` 安装；根目录 `pnpm socle:sync` 运行 `scripts/socle-sync.mjs`，从 Socle 控制台「组件包」分发口同步到 `vendor/socle/`，`apps/api/package.json` 用 `file:` 依赖。
+- **代码包分发**：`@socle/*`（core / spec / adapters / catalog / components）不再通过 npm / `.npmrc` 安装；根目录 `pnpm socle:sync` 运行 `scripts/socle-sync.mjs`，从 Socle 控制台「组件包」分发口同步到 `vendor/socle/`，`apps/api/package.json` 用 `file:` 依赖。同一脚本支持 `--component-packages @socle/ossshelf-ai --components-out apps/api/src/lib/ai/ossshelf-ai [--check]`（`pnpm socle:sync:manifests` / `pnpm socle:check:manifests`，配合 `--console <控制台地址>` 或 `SOCLE_CONSOLE_URL`）校验或同步 `apps/api/src/lib/ai/ossshelf-ai/*.json`。
 - **后台 AI 功能**：摘要（`ossshelf.file-summary`）、图片描述（`ossshelf.image-caption`）、图片标签（`ossshelf.image-tags`）、OCR（`ossshelf.image-ocr`）、重命名（`ossshelf.rename-file` / `ossshelf.rename-content`）、转写（`ossshelf.transcribe`，transcribe 执行器）、向量化（`ossshelf.embed`，embed 执行器）改由 `lib/ai/socleRuntime.ts` / `socleEmbed.ts` 经 Socle 组件运行时 + 内核执行；模型配置、密钥解密、feature 级模型、思考参数、视觉超时映射到组件 host/user/call 覆盖层；配额预扣、结算与 `ai_usage_events` 记账仍在 OSSshelf。
+- **模型测试 / 视觉探测 / 批量探测**：`lib/ai/socleProbe.ts` 经 Socle 内核直调单模型配置（不解析用户配置、不做 fallback、不记账）；`/api/ai-config/test` 文本连通性测试、视觉探测（`visionProbe.ts`）与批量探测的文本流式 TTFT（`probeService.ts`）统一走该入口；按 `modelId` 的视觉探测复用 `ossshelf.image-caption` 组件（含配额与记账）。
 - **只读子代理**：`run_subagent` 改由 `ossshelf.readonly-subagent` + Socle `agent` 执行器运行工具调用循环（OpenAI 兼容 / Anthropic / Workers AI 工具调用协议）；只读工具子集由 `buildAgentTools` 生成并经 `ToolDefinition` 注入，永不注入写工具；步数预算与配额口径不变。
 - **主 Agent 与流式对话**：`OSSShelfAgent` 的 DO 会话、流式 UI 消息与写操作审批仍留在 OSSshelf，工具目录与实现仍以 `lib/ai/agentTools` / `toolAdapter.ts` 为事实源；只读调研路径与后台功能已统一使用 Socle 内核与组件。
+- **仍走 AI SDK 的边界（`lib/ai/modelRuntime.ts`）**：`OSSShelfAgent` 流式会话（`streamText` + DO 审批/UI 消息流）不迁 Socle；`completeText` 仍服务会话标题生成、历史压缩、记忆提取、工具内文本生成与 PDF 原生摘要（socle 组件附件当前仅支持图片，不支持 PDF file part）；模型测试与探测不再走该链路。
 
 ## 2026-11-26 增量：任务编排内核与配置化
 
@@ -1042,7 +1044,7 @@ addToolApprovalResponse({ id, approved: true })
 - 描述：vision 模型，默认 Llama 4 Scout
 - 标签：同一 vision 模型（标签与描述各调一次）
 
-> Workers AI 视觉请求统一走 chat `messages` + `image_url`（由 AI SDK 组装），不按模型 ID 做分支。已实测可用：llama-4-scout、qwen3.8、mistral-small、llama-3.2-11b-vision；moondream3.1 的 chat 接口不可用（非流式恒返回空、任务式接口需流式），当前不支持。输入格式不匹配时模型不会报错，只会忽略图片返回空内容，因此保存图片描述/标签模型、修改默认视觉模型、模型「测试」都会用内置纯红 PNG 做一次真实图片探测；需接受许可的模型（llama-3.2-11b-vision）必须先发一次 `{"prompt":"agree"}`；已下线模型（如 llava-1.5）返回明确的「模型已下线」错误。图片超过 `ai.tool.max_image_size_bytes`（默认 5MB）时在发送前明确失败；视觉请求使用独立超时 `ai.request.vision_timeout_ms`（默认 120 秒）。
+> Workers AI 视觉请求统一走 chat `messages` + `image_url`（后台组件与探测由 `@socle/adapters` 组装，Agent 主链路由 AI SDK 组装），不按模型 ID 做分支。已实测可用：llama-4-scout、qwen3.8、mistral-small、llama-3.2-11b-vision；moondream3.1 的 chat 接口不可用（非流式恒返回空、任务式接口需流式），当前不支持。输入格式不匹配时模型不会报错，只会忽略图片返回空内容，因此保存图片描述/标签模型、修改默认视觉模型、模型「测试」都会用内置纯红 PNG 做一次真实图片探测；需接受许可的模型（llama-3.2-11b-vision）必须先发一次 `{"prompt":"agree"}`；已下线模型（如 llava-1.5）返回明确的「模型已下线」错误。图片超过 `ai.tool.max_image_size_bytes`（默认 5MB）时在发送前明确失败；视觉请求使用独立超时 `ai.request.vision_timeout_ms`（默认 120 秒）。
 
 **使用方式**：
 
@@ -1444,7 +1446,12 @@ GET    /api/ai/index/sample/:fileId       # 获取文件索引样本
 apps/api/src/lib/ai/
 ├── types.ts                    # 类型定义
 ├── modelService.ts             # 模型配置读取（D1）
-├── modelRuntime.ts             # 统一模型运行时（解析 / 调用 / 记账）
+├── modelRuntime.ts             # AI SDK 模型运行时（主 Agent 流式 / completeText 辅助文本 / PDF 原生摘要）
+├── socleRuntime.ts             # Socle 组件运行时适配（摘要 / 图片 / OCR / 重命名 / 转写 / 子代理）
+├── socleProbe.ts               # 模型测试 / 视觉探测 / 批量探测经 Socle 内核直调
+├── socleEmbed.ts               # 向量化经 Socle embed 执行器
+├── ossshelfComponents.ts       # ossshelf-ai 声明式组件 manifest 加载校验
+├── ossshelf-ai/                # 组件 manifest 副本（与 Socle component-packages/ossshelf-ai 同源）
 ├── toolAdapter.ts              # 工具 → AI SDK tools
 ├── agentMemory.ts              # 跨会话记忆管理
 ├── aiConfigService.ts          # AI 配置服务（含历史配置清理）
@@ -1498,7 +1505,7 @@ apps/web/src/
 
 #### modelService / modelRuntime（模型配置与运行时）
 
-读取配置与调用模型分离，调用链路只有一条：
+读取配置与调用分离；AI SDK 仅承担主 Agent 流式会话、`completeText` 辅助文本与 PDF 原生摘要，后台功能 / 向量 / 模型测试探测走 Socle 内核与组件（`socleRuntime.ts` / `socleEmbed.ts` / `socleProbe.ts`），三条路径复用同一份模型配置解析与密钥解密：
 
 ```typescript
 // modelService.ts — 只读 D1 配置
@@ -1506,12 +1513,18 @@ getActiveModel(env, userId): Promise<ModelConfig | null>;
 getModelById(env, userId, modelId): Promise<ModelConfig | null>;
 getAllModels(env, userId): Promise<ModelConfig[]>;
 
-// modelRuntime.ts — 解析 / 调用 / 记账
+// modelRuntime.ts — AI SDK 解析 / 调用 / 记账（主 Agent、辅助文本、PDF 原生摘要）
 resolveModelRuntime(env, userId, modelId?): Promise<{ model, config }>;
 buildProviderOptions(featureType, config): ProviderOptions | undefined;
 completeText(env, userId, request, options?): Promise<CompleteResult>;
-completeTextWithConfig(env, config, request, options?): Promise<CompleteResult>;
-resolveEmbeddingProvider(env): Promise<EmbeddingProvider>;
+resolveEmbeddingProvider(env): Promise<EmbeddingProvider>; // 实现已切 socleEmbed
+
+// socleRuntime.ts / socleProbe.ts / socleEmbed.ts — Socle 内核与组件
+runOsshelfChatComponent(options): Promise<OssshelfChatComponentResult>;
+transcribeWithSocle(env, userId, audio, options?): Promise<OssshelfTranscribeResult>;
+runOssShelfReadonlySubagent(options): Promise<OssshelfSubagentRunResult>;
+probeChatWithSocle(env, config, options): Promise<SocleProbeResult>;
+createSocleEmbeddingProvider(env, modelKey, options?): Promise<SocleEmbeddingProvider>;
 ```
 
 #### OSSShelfAgent（Agent 运行时）v3.2.0

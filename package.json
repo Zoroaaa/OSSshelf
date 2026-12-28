@@ -6,6 +6,8 @@
   "scripts": {
     "dev:setup": "node scripts/dev-setup.mjs",
     "socle:sync": "node scripts/socle-sync.mjs",
+    "socle:sync:manifests": "node scripts/socle-sync.mjs --component-packages @socle/ossshelf-ai --components-out apps/api/src/lib/ai/ossshelf-ai",
+    "socle:check:manifests": "node scripts/socle-sync.mjs --component-packages @socle/ossshelf-ai --components-out apps/api/src/lib/ai/ossshelf-ai --check",
     "smoke": "node scripts/smoke-test.mjs",
     "dev:web": "pnpm --filter web dev",
     "dev:api": "pnpm --filter api dev",

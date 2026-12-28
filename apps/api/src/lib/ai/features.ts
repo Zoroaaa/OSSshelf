@@ -334,8 +334,8 @@ async function resolveFeatureModelId(
 }
 
 /**
- * 通过统一模型运行时调用聊天模型
- * 自定义模型与 Workers AI 均走 AI SDK，记账在 modelRuntime 内完成
+ * PDF 原生摘要等仍需 AI SDK file part 的调用入口
+ * 记账在 modelRuntime 内完成；纯文本后台功能已迁至 runOsshelfChatComponent
  */
 async function callChatModel(
   env: Env,
@@ -365,7 +365,7 @@ async function callChatModel(
 }
 
 /**
- * 调用图片理解模型（统一走 AI SDK；Workers AI 视觉由 runtime 走原生输入）
+ * 调用图片理解模型：经 ossshelf.image-caption 等声明式组件与 Socle 内核执行（含配额预扣与记账）
  */
 async function callVisionModel(
   env: Env,
