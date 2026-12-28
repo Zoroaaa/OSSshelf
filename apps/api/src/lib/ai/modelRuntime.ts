@@ -1,15 +1,15 @@
 /**
  * modelRuntime.ts
- * AI 模型运行时：解析 → 调用 → 记账（唯一调用链路）
+ * AI 模型运行时：主 Agent 流式的模型配置解析与 AI SDK 实例构造
  *
  * 设计：
- * - 负责 AI SDK 模型解析、密钥解密与配置归一化，供主 Agent 流式会话、PDF 原生摘要与后台辅助文本使用
- * - 后台 AI 功能（摘要 / 图片理解 / 重命名 / 转写 / 向量化）与只读子代理已迁至 Socle 组件运行时（socleRuntime.ts）
- * - 模型测试 / 视觉探测 / 批量探测已迁至 Socle 内核直调（socleProbe.ts），不再经本文件的 AI SDK 链路
- * - completeText / 流式调用仍复用统一配额预扣、超时、思考参数、错误映射与用量记账
+ * - 负责 AI SDK 模型解析、密钥解密与配置归一化，仅服务主 Agent 流式会话（OSSShelfAgent）
+ * - 后台 AI 功能（摘要 / 图片理解 / 重命名 / 转写 / 向量化）、只读子代理与后台通用文本（含 PDF 原生摘要）
+ *   已迁至 Socle 组件 / 内核（socleRuntime.ts / socleProbe.ts / socleEmbed.ts）
+ * - resolveSocle* 解析函数仍由后台链路复用，保证各路径的模型配置、密钥解密与超时口径一致
  */
 
-import { generateText, type LanguageModel, type ModelMessage } from 'ai';
+import type { LanguageModel, streamText } from 'ai';
 import { createAI, type CloudflareLanguageModelId } from 'agents/models/ai-sdk';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -24,12 +24,10 @@ import {
   getAiConfigString,
 } from './aiConfigService';
 import { decryptCredential, getEncryptionKey, isAesGcmFormat } from '../crypto';
-import { AiError, mapAiError } from './aiErrors';
+import { AiError } from './aiErrors';
 import { MODEL_ID_FORMAT_HINT, pickSupportedModelId } from './modelId';
-import { recordUsage, reserveAiQuota, type QuotaReservation } from './usage';
-import { estimateTokens, extractThinkingContent } from './utils';
 import { buildWorkersAiConfig, getActiveModel, getModelById } from './modelService';
-import type { AiFeatureType, ChatContentPart, ChatMessage, ModelConfig, TokenUsage } from './types';
+import type { AiFeatureType, ModelConfig } from './types';
 import { AI_LOG_MODULE } from './constants';
 import { createSocleEmbeddingProvider } from './socleEmbed';
 
@@ -41,22 +39,8 @@ const DEFAULT_MAX_RETRIES = AI_REQUEST_DEFAULTS.maxRetries;
 const DEFAULT_REQUEST_TIMEOUT_MS = AI_REQUEST_DEFAULTS.timeoutMs;
 const DEFAULT_EMBEDDING_MODEL = '@cf/baai/bge-m3';
 
-/** AI SDK 未导出 ProviderOptions 类型，从 generateText 参数推导 */
-type ModelProviderOptions = NonNullable<Parameters<typeof generateText>[0]['providerOptions']>;
-
-export interface CompleteRequest {
-  messages: ChatMessage[];
-  temperature?: number;
-  signal?: AbortSignal;
-  featureType?: AiFeatureType;
-}
-
-export interface CompleteResult {
-  content: string;
-  reasoning?: string;
-  modelId: string;
-  usage: TokenUsage;
-}
+/** AI SDK 未导出 ProviderOptions 类型，从 streamText 参数推导 */
+type ModelProviderOptions = NonNullable<Parameters<typeof streamText>[0]['providerOptions']>;
 
 interface ResolvedModelRuntime {
   model: LanguageModel;
@@ -199,7 +183,7 @@ export async function resolveModelRuntime(env: Env, userId: string, modelId?: st
 
 /**
  * 回退模型列表：只读配置，去重、去空、排除主模型，最多 3 个。
- * 放在 modelRuntime 内，保证 Agent 流式与后台 completeText 共用同一份策略。
+ * 放在 modelRuntime 内，保证 Agent 流式与 Socle 后台链路共用同一份策略。
  */
 export async function resolveFallbackModelIds(env: Env, primaryModelId: string): Promise<string[]> {
   const [enabled, raw] = await Promise.all([
@@ -306,162 +290,6 @@ export function buildProviderOptions(
   return { [OPENAI_COMPAT_PROVIDER_NAME]: payload } as ModelProviderOptions;
 }
 
-function flattenText(content: ChatMessage['content']): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text ?? '')
-    .join('\n');
-}
-
-function parseDataUrl(value: string): { mediaType: string; data: string } | null {
-  const match = /^data:(.+?);base64,(.+)$/s.exec(value);
-  if (!match) return null;
-  return { mediaType: match[1], data: match[2] };
-}
-
-function toUserContent(
-  parts: ChatContentPart[]
-): Array<
-  | { type: 'text'; text: string }
-  | { type: 'file'; data: string | URL; mediaType: string; filename?: string }
-> {
-  const content: Array<
-    { type: 'text'; text: string } | { type: 'file'; data: string | URL; mediaType: string; filename?: string }
-  > = [];
-
-  for (const part of parts) {
-    if (part.type === 'text') {
-      content.push({ type: 'text', text: part.text ?? '' });
-      continue;
-    }
-
-    if (part.type === 'image_url' && part.image_url?.url) {
-      const dataUrl = parseDataUrl(part.image_url.url);
-      if (dataUrl) {
-        // AI SDK v7 起 image part 已废弃，统一用 file part + mediaType
-        content.push({ type: 'file', data: dataUrl.data, mediaType: dataUrl.mediaType });
-      } else {
-        content.push({ type: 'file', data: new URL(part.image_url.url), mediaType: 'image' });
-      }
-      continue;
-    }
-
-    if (part.type === 'file' && part.file?.data) {
-      const dataUrl = parseDataUrl(part.file.data);
-      content.push({
-        type: 'file',
-        data: dataUrl?.data ?? part.file.data,
-        mediaType: dataUrl?.mediaType ?? part.file.mediaType,
-        ...(part.file.filename ? { filename: part.file.filename } : {}),
-      });
-    }
-  }
-
-  return content;
-}
-
-function toModelMessages(messages: ChatMessage[]): { system?: string; messages: ModelMessage[] } {
-  let system: string | undefined;
-  const converted: ModelMessage[] = [];
-
-  for (const message of messages) {
-    if (message.role === 'system') {
-      const text = flattenText(message.content);
-      system = system ? `${system}\n${text}` : text;
-      continue;
-    }
-
-    if (message.role === 'assistant') {
-      converted.push({ role: 'assistant', content: flattenText(message.content) });
-      continue;
-    }
-
-    if (message.role === 'tool') {
-      throw new AiError('AI_CONFIG_INVALID', '非 Agent 调用不支持 tool 消息');
-    }
-
-    converted.push({
-      role: 'user',
-      content:
-        typeof message.content === 'string' || message.content === null
-          ? (message.content ?? '')
-          : toUserContent(message.content),
-    });
-  }
-
-  return { system, messages: converted };
-}
-
-function injectSystemPrompt(messages: ChatMessage[], systemPrompt?: string): ChatMessage[] {
-  if (!systemPrompt || messages.some((message) => message.role === 'system')) {
-    return messages;
-  }
-  return [{ role: 'system', content: systemPrompt }, ...messages];
-}
-
-function collectPromptText(messages: ChatMessage[]): string {
-  return messages.map((message) => flattenText(message.content)).join('\n');
-}
-
-function hasImageContent(messages: ChatMessage[]): boolean {
-  return messages.some(
-    (message) =>
-      Array.isArray(message.content) &&
-      message.content.some((part) => {
-        if (part.type === 'image_url' && part.image_url?.url) return true;
-        if (part.type !== 'file') return false;
-        const mediaType = part.file?.mediaType ?? '';
-        return mediaType.startsWith('image/') || mediaType === 'application/pdf';
-      })
-  );
-}
-
-function toTokenUsage(
-  usage: { inputTokens?: number; outputTokens?: number; inputTokenDetails?: { cacheReadTokens?: number } } | undefined,
-  promptText: string,
-  outputText: string
-): TokenUsage {
-  return {
-    inputTokens: usage?.inputTokens ?? estimateTokens(promptText),
-    outputTokens: usage?.outputTokens ?? estimateTokens(outputText),
-    cachedTokens: usage?.inputTokenDetails?.cacheReadTokens ?? 0,
-  };
-}
-
-function createTimeoutSignal(
-  timeoutMs: number,
-  externalSignal?: AbortSignal
-): { signal: AbortSignal; clear: () => void } {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => {
-    controller.abort(new DOMException(`AI request timeout after ${timeoutMs}ms`, 'TimeoutError'));
-    logger.warn(AI_LOG_MODULE, 'Request timeout', { timeoutMs });
-  }, timeoutMs);
-
-  const clear = () => clearTimeout(timeoutId);
-
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      clear();
-      controller.abort(externalSignal.reason);
-      return { signal: controller.signal, clear };
-    }
-
-    externalSignal.addEventListener(
-      'abort',
-      () => {
-        clear();
-        controller.abort(externalSignal.reason);
-      },
-      { once: true }
-    );
-  }
-
-  return { signal: controller.signal, clear };
-}
-
 async function getRuntimeSettings(
   env: Env
 ): Promise<{ maxRetries: number; timeoutMs: number; thinkingBudget: number }> {
@@ -492,155 +320,6 @@ async function getVisionTimeoutMs(env: Env): Promise<number> {
   } catch {
     return AI_REQUEST_DEFAULTS.visionTimeoutMs;
   }
-}
-
-async function runCompletion(
-  env: Env,
-  model: LanguageModel,
-  config: ModelConfig,
-  request: CompleteRequest,
-  options: { userId: string; signal?: AbortSignal; record: boolean; timeoutMs?: number }
-): Promise<CompleteResult> {
-  const featureType = request.featureType ?? 'chat';
-  const messages = injectSystemPrompt(request.messages, config.systemPrompt);
-  const { system, messages: modelMessages } = toModelMessages(messages);
-  const promptText = collectPromptText(messages);
-
-  const runtimeSettings = await getRuntimeSettings(env);
-  const maxRetries = runtimeSettings.maxRetries;
-  const timeoutMs = options.timeoutMs ?? runtimeSettings.timeoutMs;
-
-  // 记账型调用统一在此预扣 token 配额：调用前预扣、调用后按真实 usage 结算。
-  // countRequest=false —— 一次用户消息只占一次「每日请求数」，轮内二次调用不重复计请求。
-  const estimatedInput = estimateTokens(promptText);
-  let reservation: QuotaReservation | null = null;
-  if (options.record) {
-    const quota = await reserveAiQuota(env, options.userId, {
-      estimatedTokens: estimatedInput,
-      countRequest: false,
-    });
-    if (!quota.allowed || !quota.reservation) {
-      throw new AiError('AI_RATE_LIMIT', '今日 AI Token 配额已用完，请稍后再试');
-    }
-    reservation = quota.reservation;
-  }
-
-  const timeoutSignal = createTimeoutSignal(timeoutMs, options.signal);
-  const startedAt = Date.now();
-
-  try {
-    const result = await generateText({
-      model,
-      system,
-      messages: modelMessages,
-      temperature: request.temperature ?? config.temperature,
-      providerOptions: buildProviderOptions(featureType, config, runtimeSettings.thinkingBudget),
-      maxRetries,
-      abortSignal: timeoutSignal.signal,
-    });
-
-    const extracted = extractThinkingContent(result.text ?? '');
-    const reasoning = [result.reasoningText?.trim(), extracted.reasoning].filter(Boolean).join('\n') || undefined;
-    const usage = toTokenUsage(result.usage, promptText, result.text ?? '');
-
-    if (options.record) {
-      await recordUsage(env, {
-        userId: options.userId,
-        feature: featureType,
-        provider: config.provider,
-        modelId: config.modelId,
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        cachedTokens: usage.cachedTokens ?? 0,
-        latencyMs: Date.now() - startedAt,
-        status: 'completed',
-      });
-    }
-
-    await reservation?.settle(usage.inputTokens + usage.outputTokens);
-
-    return {
-      content: extracted.content,
-      reasoning,
-      modelId: config.modelId,
-      usage,
-    };
-  } catch (error) {
-    const mapped = mapAiError(error);
-
-    if (options.record) {
-      await recordUsage(env, {
-        userId: options.userId,
-        feature: featureType,
-        provider: config.provider,
-        modelId: config.modelId,
-        inputTokens: estimateTokens(promptText),
-        outputTokens: 0,
-        latencyMs: Date.now() - startedAt,
-        status: 'error',
-        errorCode: mapped.code,
-      });
-    }
-
-    // 配置/鉴权错误时请求未真正发出：释放预扣；其余错误按估算值结算，避免"失败免费"
-    if (mapped.code === 'AI_CONFIG_INVALID' || mapped.code === 'AI_UNAUTHORIZED') {
-      await reservation?.release();
-    } else {
-      await reservation?.settle(estimatedInput);
-    }
-
-    throw mapped;
-  } finally {
-    timeoutSignal.clear();
-  }
-}
-
-/**
- * 后台功能统一入口：解析用户配置 → AI SDK 生成 → 记账。
- * 视觉请求（含图片 part）统一走 chat-completions，使用独立的视觉超时；
- * 不做按模型 ID 的分支，避免每接入一个新模型就要加一条特例。
- */
-export async function completeText(
-  env: Env,
-  userId: string,
-  request: CompleteRequest,
-  options: { modelId?: string; signal?: AbortSignal } = {}
-): Promise<CompleteResult> {
-  const primary = await resolveNormalizedConfig(env, userId, options.modelId);
-  const fallbackIds = await resolveFallbackModelIds(env, primary.modelId);
-
-  const configs: ModelConfig[] = [primary];
-  for (const fallbackId of fallbackIds) {
-    try {
-      configs.push(await resolveNormalizedConfig(env, userId, fallbackId));
-    } catch (error) {
-      logger.warn(AI_LOG_MODULE, 'Failed to resolve fallback model', { fallbackId, error: String(error) });
-    }
-  }
-
-  let lastError: unknown;
-  for (const config of configs) {
-    try {
-      const timeoutMs = hasImageContent(request.messages) ? await getVisionTimeoutMs(env) : undefined;
-      const model = await createLanguageModel(env, config);
-      return await runCompletion(env, model, config, request, {
-        userId,
-        signal: options.signal,
-        record: true,
-        timeoutMs,
-      });
-    } catch (error) {
-      lastError = error;
-      if (config === primary && fallbackIds.length > 0) {
-        logger.warn(AI_LOG_MODULE, 'Primary model call failed, trying fallback', {
-          modelId: config.modelId,
-          error: String(error),
-        });
-      }
-    }
-  }
-
-  throw lastError ?? new AiError('AI_UPSTREAM_ERROR', '没有可用的模型配置');
 }
 
 /** 配置校验：替代三个 adapter 各自的 validateConfig */

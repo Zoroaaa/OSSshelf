@@ -424,7 +424,7 @@ export class AiEnhanceTools {
 
     try {
       const { searchChunkContent } = await import('../vectorIndex');
-      const { completeText } = await import('../modelRuntime');
+      const { completeText } = await import('../socleRuntime');
 
       const chunks = await searchChunkContent(env, question, userId, { limit: topK });
 

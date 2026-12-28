@@ -14,7 +14,7 @@ import type { Env } from '../../types/env';
 import { logger } from '@osshelf/shared';
 import { AI_AGENT_DEFAULTS, getAiConfigBoolean, getAiConfigNumber, getAiConfigString } from './aiConfigService';
 import { estimateMessageTokens, type ContextBudget } from './contextBuilder';
-import { completeText } from './modelRuntime';
+import { completeText } from './socleRuntime';
 
 export interface SplitMessagesResult {
   kept: UIMessage[];

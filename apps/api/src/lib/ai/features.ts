@@ -4,7 +4,7 @@
  *
  * 设计：
  * - 模型调用经 Socle 组件运行时（socleRuntime.ts + ossshelfComponents.ts）执行，提示词与输出契约在组件 manifest；
- * - 仅 PDF 原生文件输入与主 Agent 等 AI SDK 能力仍走 modelRuntime；
+ * - 仅主 Agent 流式会话仍走 modelRuntime（AI SDK）；后台文本与 PDF 原生摘要经 socleRuntime.completeText 走 Socle 内核；
  * - 功能级模型配置、缓存、配额、用量与领域后处理留在本模块。
  */
 
@@ -16,10 +16,9 @@ import { isEditableFile, logger, logAiError } from '@osshelf/shared';
 import { indexFileVector, buildFileTextForVector } from './vectorIndex';
 import { createTaskRecord } from './aiTaskQueue';
 import { invalidateAsset } from './assetInvalidation';
-import { completeText, type CompleteRequest } from './modelRuntime';
 import type { ComponentManifest } from '@socle/components';
 import { OSSSHELF_COMPONENTS } from './ossshelfComponents';
-import { runOsshelfChatComponent, transcribeWithSocle } from './socleRuntime';
+import { completeText, runOsshelfChatComponent, transcribeWithSocle, type CompleteRequest } from './socleRuntime';
 import { decryptSecret } from '../s3client';
 import { AI_EXTRACT_DEFAULTS, getAiConfigString, getAiConfigBoolean, getAiConfigNumber } from './aiConfigService';
 import {
@@ -334,8 +333,8 @@ async function resolveFeatureModelId(
 }
 
 /**
- * PDF 原生摘要等仍需 AI SDK file part 的调用入口
- * 记账在 modelRuntime 内完成；纯文本后台功能已迁至 runOsshelfChatComponent
+ * PDF 原生摘要等文件附件调用入口：经 completeText 走 Socle 内核（PDF 作为 file 内容块发送）
+ * 配额与记账在 socleRuntime 内完成；纯文本后台功能走 runOsshelfChatComponent
  */
 async function callChatModel(
   env: Env,

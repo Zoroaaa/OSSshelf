@@ -21,7 +21,7 @@ export interface OpenAiMessage {
     tool_call_id?: string;
     name?: string;
 }
-/** 内核消息 → OpenAI 兼容 / Workers AI 的 messages 形状（图片转 image_url part，assistant toolCalls 转 tool_calls） */
+/** 内核消息 → OpenAI 兼容 / Workers AI 的 messages 形状（图片转 image_url、PDF 文件转 file part，assistant toolCalls 转 tool_calls） */
 export declare function toOpenAiMessages(messages: ChatMessage[]): OpenAiMessage[];
 /** 内核工具定义 → OpenAI 兼容 / Workers AI 的 tools 数组 */
 export declare function toOpenAiTools(tools: readonly ChatToolDefinition[]): Array<Record<string, unknown>>;

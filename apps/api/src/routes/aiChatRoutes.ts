@@ -25,7 +25,7 @@ import {
   aiTaskEvents,
 } from '../db';
 import { AgentMemory } from '../lib/ai/agentMemory';
-import { completeText } from '../lib/ai/modelRuntime';
+import { completeText } from '../lib/ai/socleRuntime';
 import { getActiveRun, getRunView, listRunEvents, resumeRun } from '../lib/ai/planRuntime';
 import { buildToolCatalog } from '../lib/ai/toolCatalog';
 import { getIngestAsset, registerIngestAsset, retryIngestAsset } from '../lib/ai/ingestAssets';

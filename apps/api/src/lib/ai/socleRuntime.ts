@@ -3,12 +3,17 @@
  *
  * 设计：
  * - 后台摘要/图片理解/OCR/重命名/转写/子代理统一走 @socle/components 声明式组件；
+ * - 后台通用文本（会话标题 / 压缩 / 记忆 / 工具内文本）与 PDF 原生摘要走 completeText → @socle/core 内核；
  * - 模型配置、密钥解密、超时/思考参数复用 modelRuntime 的解析逻辑；
  * - 内核降级 / 重试 / 输出校验由 Socle 负责；配额预扣、recordUsage 与业务后处理仍留在 OSSshelf。
  */
 import {
   createKernel,
+  type ChatContentPart as SocleContentPart,
+  type ChatMessage as SocleChatMessage,
+  type ChatOperationOutput,
   type ExternalProviderConfig,
+  type InvocationTrace,
   type ModelTarget,
   type TargetSettings,
   type ThinkingParamConfig,
@@ -39,8 +44,8 @@ import {
 } from './modelRuntime';
 import { OSSSHELF_COMPONENTS, OSSSHELF_COMPONENT_IDS } from './ossshelfComponents';
 import { recordUsage, reserveAiQuota } from './usage';
-import { estimateTokens } from './utils';
-import type { AiFeatureType, ModelConfig } from './types';
+import { estimateTokens, extractThinkingContent } from './utils';
+import type { AiFeatureType, ChatMessage, ModelConfig, TokenUsage } from './types';
 import { getAiConfigString } from './aiConfigService';
 
 interface ChainEntry {
@@ -227,6 +232,9 @@ export function mapComponentFailure(failure: { code?: string; message: string; c
     (failure.code === 'INVOCATION_FAILED' && cause === 'DEADLINE_EXCEEDED')
   ) {
     return new AiError('AI_TIMEOUT', 'AI 模型响应超时');
+  }
+  if (failure.code === 'ABORTED' || cause === 'ABORTED') {
+    return new AiError('AI_TIMEOUT', 'AI 请求已取消或超时');
   }
   if (cause === 'TIMEOUT') return new AiError('AI_TIMEOUT', 'AI 模型响应超时');
   if (cause === 'AUTH') return new AiError('AI_UNAUTHORIZED', 'AI 服务鉴权失败，请检查模型配置');
@@ -563,4 +571,254 @@ export async function runOssShelfReadonlySubagent(options: {
     modelId: used?.config.modelId ?? '',
     usage: traceUsage,
   };
+}
+
+export interface CompleteRequest {
+  messages: ChatMessage[];
+  temperature?: number;
+  signal?: AbortSignal;
+  featureType?: AiFeatureType;
+}
+
+export interface CompleteResult {
+  content: string;
+  reasoning?: string;
+  modelId: string;
+  usage: TokenUsage;
+}
+
+function flattenText(content: ChatMessage['content']): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text ?? '')
+    .join('\n');
+}
+
+function promptTextOf(messages: ChatMessage[]): string {
+  return messages.map((message) => flattenText(message.content)).join('\n');
+}
+
+function hasAttachment(messages: ChatMessage[]): boolean {
+  return messages.some(
+    (message) =>
+      Array.isArray(message.content) &&
+      message.content.some((part) => part.type === 'image_url' || part.type === 'file')
+  );
+}
+
+/** OSSshelf 消息 → Socle 消息：system 合并前置，图片/PDF 文件转成内核内容块 */
+function toSocleMessages(messages: ChatMessage[]): SocleChatMessage[] {
+  const converted: SocleChatMessage[] = [];
+  let system = '';
+  for (const message of messages) {
+    if (message.role === 'system') {
+      const text = flattenText(message.content);
+      system = system ? `${system}\n${text}` : text;
+      continue;
+    }
+    if (message.role === 'assistant') {
+      converted.push({ role: 'assistant', content: flattenText(message.content) });
+      continue;
+    }
+    if (message.role === 'tool') {
+      throw new AiError('AI_CONFIG_INVALID', '非 Agent 调用不支持 tool 消息');
+    }
+    converted.push({ role: 'user', content: toSocleUserContent(message.content) });
+  }
+  return system ? [{ role: 'system', content: system }, ...converted] : converted;
+}
+
+function toSocleUserContent(content: ChatMessage['content']): SocleChatMessage['content'] {
+  if (typeof content === 'string' || !Array.isArray(content)) return content ?? '';
+  const parts: SocleContentPart[] = [];
+  for (const part of content) {
+    if (part.type === 'text') {
+      parts.push({ type: 'text', text: part.text ?? '' });
+      continue;
+    }
+    if (part.type === 'image_url' && part.image_url?.url) {
+      if (!/^data:[\w.+-]+\/[\w.+-]+;base64,/i.test(part.image_url.url)) {
+        throw new AiError('AI_CONFIG_INVALID', '图片输入仅支持 base64 data URL');
+      }
+      parts.push({
+        type: 'image',
+        dataUrl: part.image_url.url,
+        ...(part.image_url.detail ? { detail: part.image_url.detail } : {}),
+      });
+      continue;
+    }
+    if (part.type === 'file' && part.file?.data) {
+      const raw = part.file.data;
+      const dataUrl = raw.startsWith('data:')
+        ? raw
+        : `data:${part.file.mediaType || 'application/octet-stream'};base64,${raw}`;
+      if (!/^data:application\/pdf;base64,/i.test(dataUrl)) {
+        throw new AiError('AI_CONFIG_INVALID', '文件附件仅支持 PDF');
+      }
+      parts.push({
+        type: 'file',
+        dataUrl,
+        ...(part.file.filename ? { filename: part.file.filename } : {}),
+      });
+    }
+  }
+  return parts.length > 0 ? parts : '';
+}
+
+function lastAttemptEntry(chain: ModelChain, trace: InvocationTrace | undefined): ChainEntry {
+  const attempts = trace?.attempts ?? [];
+  for (let index = attempts.length - 1; index >= 0; index -= 1) {
+    const attempt = attempts[index];
+    if (!attempt) continue;
+    const entry = chain.entries[attempt.targetIndex];
+    if (entry) return entry;
+  }
+  const first = chain.entries[0];
+  if (!first) throw new AiError('AI_CONFIG_INVALID', DEFAULT_CONFIG_ERROR);
+  return first;
+}
+
+/**
+ * 后台通用文本（会话标题 / 历史压缩 / 记忆提取 / 工具内文本）与 PDF 原生摘要统一入口：
+ * 解析配置 → Socle 内核降级链 → 配额预扣与用量记账（口径与原 AI SDK 实现保持一致）。
+ */
+export async function completeText(
+  env: Env,
+  userId: string,
+  request: CompleteRequest,
+  options: { modelId?: string; signal?: AbortSignal } = {}
+): Promise<CompleteResult> {
+  const featureType = request.featureType ?? 'chat';
+  const primary = await resolveSocleModelConfig(env, userId, options.modelId);
+  const configs: ModelConfig[] = [primary];
+  const fallbackIds = await resolveFallbackModelIds(env, primary.modelId);
+  for (const fallbackId of fallbackIds) {
+    try {
+      configs.push(await resolveSocleModelConfig(env, userId, fallbackId));
+    } catch (error) {
+      logger.warn('AI', 'Failed to resolve fallback model', { fallbackId, error: String(error) });
+    }
+  }
+
+  const runtimeSettings = await resolveSocleRequestSettings(env);
+  const messages = toSocleMessages(request.messages);
+  const timeoutMs = hasAttachment(request.messages)
+    ? await resolveSocleVisionTimeoutMs(env)
+    : runtimeSettings.timeoutMs;
+
+  const entries: ChainEntry[] = [];
+  const providers: ExternalProviderConfig[] = [];
+  let lastError: unknown;
+  for (const config of configs) {
+    try {
+      const setup = await buildSocleTarget(env, config, {
+        featureType,
+        timeoutMs,
+        thinkingBudget: runtimeSettings.thinkingBudget,
+      });
+      const target: ModelTarget = config.systemPrompt
+        ? { ...setup.target, settings: { ...(setup.target.settings ?? {}), systemPrompt: config.systemPrompt } }
+        : setup.target;
+      entries.push({ config, target });
+      if (setup.provider) providers.push(setup.provider);
+    } catch (error) {
+      lastError = error;
+      if (config === primary && fallbackIds.length > 0) {
+        logger.warn('AI', 'Primary model unavailable, trying fallback', {
+          modelId: config.modelId,
+          error: String(error),
+        });
+      }
+    }
+  }
+  if (entries.length === 0) {
+    if (lastError instanceof AiError) throw lastError;
+    throw new AiError('AI_UPSTREAM_ERROR', lastError ? String(lastError) : DEFAULT_CONFIG_ERROR);
+  }
+
+  const promptText = promptTextOf(request.messages);
+  const estimatedInput = estimateTokens(promptText);
+  const quota = await reserveAiQuota(env, userId, { estimatedTokens: estimatedInput, countRequest: false });
+  if (!quota.allowed || !quota.reservation) {
+    throw new AiError('AI_RATE_LIMIT', '今日 AI Token 配额已用完，请稍后再试');
+  }
+  const reservation = quota.reservation;
+
+  const chain: ModelChain = {
+    entries,
+    providers,
+    targets: entries.map((entry) => entry.target),
+    primary,
+  };
+  const kernel = createKernel({ drivers: createChatDrivers(env), providers });
+  const startedAt = Date.now();
+  const signal = options.signal ?? request.signal;
+  const result = await kernel
+    .invoke<ChatOperationOutput>(
+      'chat',
+      { messages },
+      {
+        targets: chain.targets,
+        maxRetriesPerTarget: runtimeSettings.maxRetries,
+        ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+      },
+      {
+        deadlineAt: startedAt + timeoutMs,
+        ...(signal ? { signal } : {}),
+      }
+    )
+    .result;
+  const latencyMs = Date.now() - startedAt;
+
+  if (result.ok) {
+    const value = result.value;
+    const extracted = extractThinkingContent(value?.content ?? '');
+    const reasoning = [value?.reasoning?.trim(), extracted.reasoning].filter(Boolean).join('\n') || undefined;
+    const usage: TokenUsage = {
+      inputTokens: result.trace.usage.inputTokens || estimateTokens(promptText),
+      outputTokens: result.trace.usage.outputTokens || estimateTokens(extracted.content),
+      cachedTokens: 0,
+    };
+    const used = usedEntryFromTrace(chain, result.trace);
+    await recordUsage(env, {
+      userId,
+      feature: featureType,
+      provider: used.config.provider,
+      modelId: used.config.modelId,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cachedTokens: 0,
+      latencyMs,
+      status: 'completed',
+    });
+    await reservation.settle(usage.inputTokens + usage.outputTokens);
+    return {
+      content: extracted.content,
+      ...(reasoning !== undefined ? { reasoning } : {}),
+      modelId: used.config.modelId,
+      usage,
+    };
+  }
+
+  const mapped = mapComponentFailure(result.error);
+  const failed = lastAttemptEntry(chain, result.trace);
+  await recordUsage(env, {
+    userId,
+    feature: featureType,
+    provider: failed.config.provider,
+    modelId: failed.config.modelId,
+    inputTokens: estimatedInput,
+    outputTokens: 0,
+    latencyMs,
+    status: 'error',
+    errorCode: mapped.code,
+  });
+  if (mapped.code === 'AI_CONFIG_INVALID' || mapped.code === 'AI_UNAUTHORIZED') {
+    await reservation.release();
+  } else {
+    await reservation.settle(estimatedInput);
+  }
+  throw mapped;
 }

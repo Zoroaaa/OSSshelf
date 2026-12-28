@@ -40,7 +40,25 @@ function normalizeMessageContent(content, path) {
             });
             continue;
         }
-        throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].type 仅支持 text 或 image`, {
+        if (record.type === 'file') {
+            if (typeof record.dataUrl !== 'string' || !/^data:application\/pdf;base64,/i.test(record.dataUrl)) {
+                throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].dataUrl 必须是 base64 PDF data URL`, {
+                    retryable: false,
+                });
+            }
+            if (record.filename !== undefined && (typeof record.filename !== 'string' || !record.filename.trim())) {
+                throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].filename 必须是非空字符串`, {
+                    retryable: false,
+                });
+            }
+            parts.push({
+                type: 'file',
+                dataUrl: record.dataUrl,
+                ...(record.filename !== undefined ? { filename: record.filename } : {}),
+            });
+            continue;
+        }
+        throw new ModelCallError('INVALID_INPUT', `${path}.content[${index}].type 仅支持 text、image 或 file`, {
             retryable: false,
         });
     }
@@ -200,7 +218,7 @@ export function flattenMessageText(content) {
         .map(part => part.text)
         .join('\n');
 }
-/** 内核消息 → OpenAI 兼容 / Workers AI 的 messages 形状（图片转 image_url part，assistant toolCalls 转 tool_calls） */
+/** 内核消息 → OpenAI 兼容 / Workers AI 的 messages 形状（图片转 image_url、PDF 文件转 file part，assistant toolCalls 转 tool_calls） */
 export function toOpenAiMessages(messages) {
     return messages.map(message => {
         if (message.role === 'tool') {
@@ -228,6 +246,19 @@ export function toOpenAiMessages(messages) {
         const parts = message.content.map(part => {
             if (part.type === 'text')
                 return { type: 'text', text: part.text };
+            if (part.type === 'file') {
+                // OpenAI Chat Completions 的 PDF 原生输入：file_data 为 base64 data URL
+                if (!/^data:application\/pdf;base64,/i.test(part.dataUrl)) {
+                    throw new ModelCallError('INVALID_INPUT', 'chat 文件附件仅支持 base64 PDF data URL', { retryable: false });
+                }
+                return {
+                    type: 'file',
+                    file: {
+                        filename: part.filename ?? 'document.pdf',
+                        file_data: part.dataUrl,
+                    },
+                };
+            }
             return {
                 type: 'image_url',
                 image_url: {

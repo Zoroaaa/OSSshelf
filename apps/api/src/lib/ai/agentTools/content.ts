@@ -19,7 +19,7 @@ import { eq, and, isNull } from 'drizzle-orm';
 import { getDb, files } from '../../../db';
 import type { Env } from '../../../types/env';
 import { logger } from '@osshelf/shared';
-import { completeText } from '../modelRuntime';
+import { completeText } from '../socleRuntime';
 import type { ToolDefinition } from './types';
 import {
   uint8ArrayToBase64,

@@ -32,6 +32,7 @@ import * as modelRuntime from './modelRuntime';
 import {
   buildSocleTarget,
   buildSocleThinking,
+  completeText,
   mapComponentFailure,
   runOsshelfChatComponent,
 } from './socleRuntime';
@@ -354,5 +355,170 @@ describe('runOsshelfChatComponent', () => {
       })
     ).rejects.toMatchObject({ code: 'AI_RATE_LIMIT' });
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('completeText', () => {
+  it('文本调用经 Socle 内核执行并按 trace 结算记账', async () => {
+    const primary = baseConfig();
+    vi.mocked(modelRuntime.resolveSocleModelConfig).mockResolvedValue(primary);
+    const { result: quota, settle, release } = quotaAllowed();
+    vi.mocked(usage.reserveAiQuota).mockResolvedValue(quota);
+    const run = vi.fn(async () => ({
+      response: '新会话',
+      usage: { prompt_tokens: 10, completion_tokens: 4 },
+    }));
+    const env = { AI: { run } } as unknown as Env;
+
+    const result = await completeText(env, 'user-1', {
+      messages: [
+        { role: 'system', content: '你是会话标题生成器' },
+        { role: 'user', content: '帮我总结一下这段对话' },
+      ],
+      featureType: 'chat',
+    });
+
+    expect(result.content).toBe('新会话');
+    expect(result.modelId).toBe(primary.modelId);
+    expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 4, cachedTokens: 0 });
+    expect(settle).toHaveBeenCalledWith(14);
+    expect(release).not.toHaveBeenCalled();
+    expect(vi.mocked(usage.recordUsage)).toHaveBeenCalledWith(
+      env,
+      expect.objectContaining({
+        userId: 'user-1',
+        feature: 'chat',
+        provider: 'workers_ai',
+        modelId: primary.modelId,
+        inputTokens: 10,
+        outputTokens: 4,
+        status: 'completed',
+      })
+    );
+  });
+
+  it('主模型失败降级到备用模型：返回与记账都用实际模型', async () => {
+    const primary = baseConfig();
+    const fallback = baseConfig({
+      id: 'fallback-model',
+      name: '备用文本模型',
+      modelId: '@cf/meta/llama-4-scout-17b-16e-instruct',
+    });
+    vi.mocked(modelRuntime.resolveSocleModelConfig).mockImplementation(async (_env, _userId, modelId) =>
+      modelId === fallback.modelId ? fallback : primary
+    );
+    vi.mocked(modelRuntime.resolveFallbackModelIds).mockResolvedValue([fallback.modelId]);
+    const { result: quota, settle } = quotaAllowed();
+    vi.mocked(usage.reserveAiQuota).mockResolvedValue(quota);
+    const run = vi.fn(async (model: string) => {
+      if (model === primary.modelId) throw new Error('upstream boom');
+      return { response: '压缩后的摘要', usage: { prompt_tokens: 20, completion_tokens: 6 } };
+    });
+    const env = { AI: { run } } as unknown as Env;
+
+    const result = await completeText(env, 'user-1', {
+      messages: [{ role: 'user', content: '压缩历史' }],
+      featureType: 'summary',
+    });
+
+    expect(result.content).toBe('压缩后的摘要');
+    expect(result.modelId).toBe(fallback.modelId);
+    expect(settle).toHaveBeenCalledWith(26);
+    expect(vi.mocked(usage.recordUsage)).toHaveBeenCalledWith(
+      env,
+      expect.objectContaining({ feature: 'summary', modelId: fallback.modelId, status: 'completed' })
+    );
+  });
+
+  it('PDF 附件转 OpenAI 兼容 file part 并走视觉超时', async () => {
+    const config = baseConfig({
+      id: 'pdf-provider',
+      provider: 'openai_compatible',
+      modelId: 'gemini-2.5-flash',
+      apiEndpoint: 'https://example.com/v1',
+      apiKeyEncrypted: 'test-key',
+      requiresApiKey: true,
+      systemPrompt: '你是文档分析助手',
+    });
+    vi.mocked(modelRuntime.resolveSocleModelConfig).mockResolvedValue(config);
+    const { result: quota, settle } = quotaAllowed();
+    vi.mocked(usage.reserveAiQuota).mockResolvedValue(quota);
+    const fetchMock = vi.fn(async (_url: unknown, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { messages: unknown[] };
+      expect(body.messages).toEqual([
+        { role: 'system', content: '你是文档分析助手' },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '请总结这个 PDF' },
+            {
+              type: 'file',
+              file: { filename: 'book.pdf', file_data: 'data:application/pdf;base64,JVBERi0xLjQ=' },
+            },
+          ],
+        },
+      ]);
+      return new Response(
+        JSON.stringify({
+          id: 'resp-1',
+          choices: [{ message: { role: 'assistant', content: '文档摘要' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 30, completion_tokens: 8, total_tokens: 38 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const env = {} as unknown as Env;
+
+    try {
+      const result = await completeText(env, 'user-1', {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '请总结这个 PDF' },
+              {
+                type: 'file',
+                file: { data: 'JVBERi0xLjQ=', mediaType: 'application/pdf', filename: 'book.pdf' },
+              },
+            ],
+          },
+        ],
+        featureType: 'file_summary',
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.content).toBe('文档摘要');
+      expect(result.modelId).toBe('gemini-2.5-flash');
+      expect(modelRuntime.resolveSocleVisionTimeoutMs).toHaveBeenCalled();
+      expect(settle).toHaveBeenCalledWith(38);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('鉴权失败抛 AI_UNAUTHORIZED 并释放配额', async () => {
+    const primary = baseConfig();
+    vi.mocked(modelRuntime.resolveSocleModelConfig).mockResolvedValue(primary);
+    const { result: quota, settle, release } = quotaAllowed();
+    vi.mocked(usage.reserveAiQuota).mockResolvedValue(quota);
+    const run = vi.fn(async () => {
+      throw new Error('unauthorized');
+    });
+    const env = { AI: { run } } as unknown as Env;
+
+    await expect(
+      completeText(env, 'user-1', {
+        messages: [{ role: 'user', content: '你好' }],
+        featureType: 'chat',
+      })
+    ).rejects.toMatchObject({ code: 'AI_UNAUTHORIZED' });
+
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(settle).not.toHaveBeenCalled();
+    expect(vi.mocked(usage.recordUsage)).toHaveBeenCalledWith(
+      env,
+      expect.objectContaining({ status: 'error', errorCode: 'AI_UNAUTHORIZED' })
+    );
   });
 });

@@ -10,7 +10,13 @@ export interface ChatImageContentPart {
     dataUrl: string;
     detail?: 'auto' | 'low' | 'high';
 }
-export type ChatContentPart = ChatTextContentPart | ChatImageContentPart;
+/** 文件附件输入：PDF base64 data URL（data:application/pdf;base64,...）；由 adapter 转成各协议格式 */
+export interface ChatFileContentPart {
+    type: 'file';
+    dataUrl: string;
+    filename?: string;
+}
+export type ChatContentPart = ChatTextContentPart | ChatImageContentPart | ChatFileContentPart;
 export type ChatMessageContent = string | ChatContentPart[];
 /** 暴露给模型的工具（Agent / 工具调用场景）；parameters 为 JSON Schema */
 export interface ChatToolDefinition {

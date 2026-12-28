@@ -60,12 +60,12 @@ function createStreamEventError(record) {
     }
     return new ModelCallError('SERVER', message, { retryable: true });
 }
-function parseImageDataUrl(dataUrl, path) {
+function parseBase64DataUrl(dataUrl, path, label) {
     const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl);
     const mediaType = match?.[1];
     const data = match?.[2];
     if (!mediaType || !data) {
-        throw new ModelCallError('INVALID_INPUT', `${path} 需要 base64 图片 data URL`, { retryable: false });
+        throw new ModelCallError('INVALID_INPUT', `${path} 需要 base64 ${label} data URL`, { retryable: false });
     }
     return { mediaType, data };
 }
@@ -80,7 +80,18 @@ function toAnthropicBlocks(message, path) {
                 blocks.push({ type: 'text', text: part.text });
             continue;
         }
-        const parsed = parseImageDataUrl(part.dataUrl, path);
+        if (part.type === 'file') {
+            const parsedFile = parseBase64DataUrl(part.dataUrl, path, '文件');
+            if (parsedFile.mediaType !== 'application/pdf') {
+                throw new ModelCallError('INVALID_INPUT', `${path} 的文件附件仅支持 application/pdf`, { retryable: false });
+            }
+            blocks.push({
+                type: 'document',
+                source: { type: 'base64', media_type: parsedFile.mediaType, data: parsedFile.data },
+            });
+            continue;
+        }
+        const parsed = parseBase64DataUrl(part.dataUrl, path, '图片');
         blocks.push({
             type: 'image',
             source: { type: 'base64', media_type: parsed.mediaType, data: parsed.data },

@@ -11,7 +11,8 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb, aiMemories } from '../../db';
 import { logger } from '@osshelf/shared';
-import { completeText, resolveEmbeddingProvider } from './modelRuntime';
+import { resolveEmbeddingProvider } from './modelRuntime';
+import { completeText } from './socleRuntime';
 import type { Env } from '../../types/env';
 
 export interface MemoryFact {

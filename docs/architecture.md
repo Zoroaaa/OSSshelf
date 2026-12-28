@@ -502,17 +502,17 @@ v3.0 AI 模块基于 Cloudflare Agents SDK：对话由 `OSSShelfAgent`（Durable
 │  │  - 后台功能：socleRuntime.ts → Socle 组件运行时 + @socle/core 内核   │    │
 │  │  - 向量：socleEmbed.ts → @socle/core embed 执行器                   │    │
 │  │  - 模型测试/探测：socleProbe.ts → @socle/core chat 内核             │    │
-│  │  - 辅助文本与 PDF 原生摘要：completeText → AI SDK generateText       │    │
+│  │  - 后台通用文本与 PDF 摘要：socleRuntime.completeText → @socle/core 内核 │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
 │                                      │                                       │
 │                                      ▼                                       │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
-│  │  modelRuntime.ts（AI SDK 链路） / socleRuntime.ts（Socle 链路）      │    │
+│  │  modelRuntime.ts（AI SDK，仅主 Agent） / socleRuntime.ts（Socle 后台）│    │
 │  │                                                                      │    │
 │  │  共用职责（配置与记账留在 OSSshelf）：                               │    │
 │  │  - 配置解析（modelService.ts：D1 ai_models / ai_providers）          │    │
 │  │  - 思考参数：AI SDK → providerOptions；Socle → target.settings       │    │
-│  │  - 视觉：统一 chat messages + image_url（由对应驱动组装）            │    │
+│  │  - 视觉 / 文件：统一 chat messages + image_url / file 内容块        │    │
 │  │  - 重试 / 超时：AI SDK 由 maxRetries 承担；Socle 由内核策略承担      │    │
 │  │  - 用量记账（ai_usage_events，三条路径同一口径）                     │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
