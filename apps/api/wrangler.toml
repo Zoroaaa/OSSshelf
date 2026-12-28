@@ -105,6 +105,8 @@ TRASH_RETENTION_DAYS = "30"
 # 用 `wrangler secret put ALERT_TG_CHAT_ID` 维护；未配置时告警静默关闭。
 # Workers AI 实时模型目录需要账户 ID（可选；账户 ID 非密钥，可明文）
 CF_ACCOUNT_ID = "2f24288827c6b14fac807324df3a4ac2"
+# Socle 控制台地址：scripts/socle-sync.mjs 同步代码包 / 校验组件 manifest 的默认控制台（--console 可覆盖）
+SOCLE_CONSOLE_URL = "https://socle.wold.workers.dev"
 
 # ── Cron Triggers (定时任务) ─────────────────────────────────────────────
 # 每天凌晨 3 点执行回收站清理

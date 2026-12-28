@@ -2,9 +2,11 @@
 /**
  * socle-sync.mjs — 从 Socle 控制台同步 @socle/* 代码包与声明式组件包 manifest
  * 用法：
- *   node scripts/socle-sync.mjs --console https://<控制台域名> --packages core,adapters,catalog,components
+ *   node scripts/socle-sync.mjs --packages core,adapters,catalog,components
  *   node scripts/socle-sync.mjs --console http://127.0.0.1:8787 --all --out vendor/socle --package-json apps/api/package.json
- *   node scripts/socle-sync.mjs --console https://<控制台域名> --component-packages @socle/inkseek-ai --components-out apps/api/src/providers/inkseek-ai --check
+ *   node scripts/socle-sync.mjs --component-packages @socle/inkseek-ai --components-out apps/api/src/providers/inkseek-ai --check
+ * 控制台地址优先级：--console > 环境变量 SOCLE_CONSOLE_URL > wrangler 配置 vars.SOCLE_CONSOLE_URL
+ *   （--wrangler 指定文件；缺省自动探测 apps/api/wrangler.jsonc / apps/api/wrangler.toml / wrangler.*）
  * 约束：零依赖；代码包校验 sha512；组件包只读注册中心公开接口（含 --check 漂移校验，不写文件）；
  * 只写入 out / components-out 目录；不调用 npm / .npmrc，也不需要注册中心写入密钥（分发口公开只读）
  */
@@ -28,6 +30,7 @@ const BUILTIN_SHORT_NAMES = [
 function parseArgs(argv) {
   const args = {
     console: process.env.SOCLE_CONSOLE_URL ?? '',
+    wrangler: '',
     packages: '',
     out: 'vendor/socle',
     packageJson: '',
@@ -42,6 +45,9 @@ function parseArgs(argv) {
     const next = argv[i + 1];
     if (arg === '--console' && next) {
       args.console = next;
+      i += 1;
+    } else if (arg === '--wrangler' && next) {
+      args.wrangler = next;
       i += 1;
     } else if (arg === '--packages' && next) {
       args.packages = next;
@@ -68,8 +74,9 @@ function parseArgs(argv) {
       console.log(
         [
           '用法：',
-          '  代码包：node scripts/socle-sync.mjs --console <url> (--packages core,adapters,... | --all) [--out vendor/socle] [--package-json apps/api/package.json] [--clean]',
-          '  组件包：node scripts/socle-sync.mjs --console <url> --component-packages @socle/<name>[,<name>] --components-out <dir> [--check]',
+          '  代码包：node scripts/socle-sync.mjs [--console <url>] (--packages core,adapters,... | --all) [--out vendor/socle] [--package-json apps/api/package.json] [--clean]',
+          '  组件包：node scripts/socle-sync.mjs [--console <url>] --component-packages @socle/<name>[,<name>] --components-out <dir> [--check]',
+          '控制台地址优先级：--console > 环境变量 SOCLE_CONSOLE_URL > wrangler 配置 vars.SOCLE_CONSOLE_URL（--wrangler <file> 指定，缺省自动探测）',
         ].join('\n')
       );
       process.exit(0);
@@ -81,6 +88,90 @@ function parseArgs(argv) {
 function fail(message) {
   console.error(`socle-sync: ${message}`);
   process.exit(1);
+}
+
+/** 逐字符去掉 JSONC 注释（保留字符串内的 // 与 /*），并移除尾随逗号后按 JSON 解析 */
+function parseJsonc(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    const next = text[index + 1];
+    if (inString) {
+      out += char;
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      out += char;
+      continue;
+    }
+    if (char === '/' && next === '/') {
+      while (index < text.length && text[index] !== '\n') index += 1;
+      out += '\n';
+      continue;
+    }
+    if (char === '/' && next === '*') {
+      index += 2;
+      while (index < text.length && !(text[index] === '*' && text[index + 1] === '/')) index += 1;
+      index += 1;
+      continue;
+    }
+    out += char;
+  }
+  return JSON.parse(out.replace(/,\s*([}\]])/g, '$1'));
+}
+
+/** 读取 wrangler 配置的 vars.SOCLE_CONSOLE_URL（.jsonc / .json / .toml） */
+function readConsoleUrlFromWrangler(filePath) {
+  if (!existsSync(filePath)) return '';
+  const text = readFileSync(filePath, 'utf8');
+  if (/\.toml$/i.test(filePath)) {
+    const match = /^\s*SOCLE_CONSOLE_URL\s*=\s*(?:"([^"]*)"|'([^']*)')/m.exec(text);
+    return (match?.[1] ?? match?.[2] ?? '').trim();
+  }
+  let parsed;
+  try {
+    parsed = parseJsonc(text);
+  } catch (error) {
+    fail(`解析 ${filePath} 失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+  const value = parsed?.vars?.SOCLE_CONSOLE_URL;
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeConsoleUrl(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+/**
+ * 解析控制台地址：--console / 环境变量 SOCLE_CONSOLE_URL 优先；
+ * 否则读 --wrangler 指定文件或自动探测的 wrangler 配置 vars.SOCLE_CONSOLE_URL。
+ */
+function resolveConsoleUrl(args) {
+  const direct = normalizeConsoleUrl(args.console);
+  if (direct) return direct;
+  if (args.wrangler) {
+    return normalizeConsoleUrl(readConsoleUrlFromWrangler(resolve(process.cwd(), args.wrangler)));
+  }
+  const candidates = [
+    'apps/api/wrangler.jsonc',
+    'apps/api/wrangler.toml',
+    'wrangler.jsonc',
+    'wrangler.json',
+    'wrangler.toml',
+  ];
+  for (const candidate of candidates) {
+    const fromWrangler = normalizeConsoleUrl(readConsoleUrlFromWrangler(resolve(process.cwd(), candidate)));
+    if (fromWrangler) return fromWrangler;
+  }
+  return '';
 }
 
 function parseSemver(value) {
@@ -288,8 +379,12 @@ async function syncComponentPackages(args, consoleUrl) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (!args.console) fail('缺少 --console <控制台地址>（或设置 SOCLE_CONSOLE_URL）');
-  const consoleUrl = args.console.replace(/\/+$/, '');
+  const consoleUrl = resolveConsoleUrl(args).replace(/\/+$/, '');
+  if (!consoleUrl) {
+    fail(
+      '缺少控制台地址：传 --console <url>、设置 SOCLE_CONSOLE_URL，或在 wrangler 配置的 vars.SOCLE_CONSOLE_URL 中配置'
+    );
+  }
 
   if (args.componentPackages) {
     await syncComponentPackages(args, consoleUrl);
