@@ -43,6 +43,7 @@ import {
   resolveSocleVisionTimeoutMs,
 } from './modelRuntime';
 import { OSSSHELF_COMPONENTS, OSSSHELF_COMPONENT_IDS } from './ossshelfComponents';
+import { resolveSocleComponentManifest } from './socleManager';
 import { recordUsage, reserveAiQuota } from './usage';
 import { estimateTokens, extractThinkingContent } from './utils';
 import type { AiFeatureType, ChatMessage, ModelConfig, TokenUsage } from './types';
@@ -307,7 +308,8 @@ export interface OssshelfChatComponentResult {
 export async function runOsshelfChatComponent(
   options: OssshelfChatComponentOptions
 ): Promise<OssshelfChatComponentResult> {
-  const { env, userId, featureType, manifest, input } = options;
+  const { env, userId, featureType, input } = options;
+  const manifest = await resolveSocleComponentManifest(env, options.manifest);
   const runtimeSettings = await resolveSocleRequestSettings(env);
   const chain = await buildModelChain(env, userId, featureType, {
     ...(options.modelId !== undefined ? { modelId: options.modelId } : {}),
@@ -432,7 +434,8 @@ export async function transcribeWithSocle(
     providers: [],
   });
   const runtime = createComponentRuntime({ kernel });
-  runtime.register(OSSSHELF_COMPONENTS.transcribe);
+  const transcribeManifest = await resolveSocleComponentManifest(env, OSSSHELF_COMPONENTS.transcribe);
+  runtime.register(transcribeManifest);
 
   const bytes = new Uint8Array(audio);
   let base64 = '';
@@ -522,7 +525,7 @@ export async function runOssShelfReadonlySubagent(options: {
     providers: chain.providers,
   });
   const runtime = createComponentRuntime({ kernel, tools });
-  const baseManifest = OSSSHELF_COMPONENTS.readonlySubagent;
+  const baseManifest = await resolveSocleComponentManifest(env, OSSSHELF_COMPONENTS.readonlySubagent);
   const maxSteps = Math.max(1, Math.min(32, Math.floor(options.maxSteps || 6)));
   runtime.register({
     ...baseManifest,

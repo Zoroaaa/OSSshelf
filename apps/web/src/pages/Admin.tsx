@@ -25,6 +25,7 @@ import { cn } from '@/utils';
 import { EmailConfig } from '@/components/admin/EmailConfig';
 import { StorageAuditTab } from '@/components/admin/StorageAuditTab';
 import { CorsConfigTab } from '@/components/admin/CorsConfigTab';
+import { SocleClientManagerPanel } from '@/components/socle/SocleClientManagerPanel';
 import {
   Users,
   Shield,
@@ -50,6 +51,7 @@ import {
   Bell,
   Send,
   Globe,
+  Boxes,
 } from 'lucide-react';
 
 type TabKey =
@@ -61,7 +63,8 @@ type TabKey =
   | 'stats'
   | 'ai-trace'
   | 'storage-audit'
-  | 'alerts';
+  | 'alerts'
+  | 'socle';
 
 export default function Admin() {
   const { user: currentUser } = useAuthStore();
@@ -98,6 +101,7 @@ export default function Admin() {
     { key: 'ai-trace', label: 'AI 执行日志', icon: Brain },
     { key: 'storage-audit', label: '存储审计', icon: HardDrive },
     { key: 'alerts', label: '告警测试', icon: Bell },
+    { key: 'socle', label: 'Socle 管理', icon: Boxes },
   ];
 
   return (
@@ -137,6 +141,18 @@ export default function Admin() {
       {activeTab === 'ai-trace' && <AITraceTab />}
       {activeTab === 'storage-audit' && <StorageAuditTab />}
       {activeTab === 'alerts' && <AlertTestTab />}
+      {activeTab === 'socle' && (
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-base font-semibold">Socle 客户端管理与组件包</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              查看 Socle 组件包集成情况与版本，在线安装、更新和卸载声明式组件包；管理页面本身由 Socle
+              控制台托管并支持自更新。
+            </p>
+          </div>
+          <SocleClientManagerPanel />
+        </div>
+      )}
     </div>
   );
 }

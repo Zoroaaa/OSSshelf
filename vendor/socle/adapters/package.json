@@ -1,6 +1,6 @@
 {
   "name": "@socle/adapters",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Socle 适配器：chat 与 embed / transcribe / image 的 OpenAI 兼容、Anthropic Messages 与 Workers AI driver",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,12 +17,13 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
-    "@socle/core": "file:../core"
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@socle/core": "file:../core"
   }
 }

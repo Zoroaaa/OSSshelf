@@ -1,6 +1,6 @@
 {
   "name": "@socle/catalog",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Socle 目录：供应商预设、models.dev 模型元数据快照、Workers AI 兜底清单与能力派生",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,13 +17,14 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
-    "@socle/spec": "file:../spec"
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "sync:models": "node scripts/sync-models-dev.mjs"
+  },
+  "dependencies": {
+    "@socle/spec": "file:../spec"
   }
 }

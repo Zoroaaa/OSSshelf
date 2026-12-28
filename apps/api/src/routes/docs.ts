@@ -260,6 +260,13 @@ const routeMetadata: Record<string, RouteMeta> = {
   'get  /ai-chat/assets/:fileId': { summary: '读取文件解析状态', tags: ['AI'] },
   'post /ai-chat/assets/:fileId/retry': { summary: '重试失败的解析步骤', tags: ['AI'] },
 
+  // ── Socle ───────────────────────────────────────────
+  'get  /socle/manager': { summary: '读取 Socle 客户端管理组件元数据（管理员）', tags: ['Socle'] },
+  'get  /socle/overview': { summary: '读取 Socle 组件包集成情况与版本（管理员）', tags: ['Socle'] },
+  'post /socle/packages/install': { summary: '安装声明式组件包（管理员）', tags: ['Socle'] },
+  'post /socle/packages/update': { summary: '更新声明式组件包（管理员）', tags: ['Socle'] },
+  'delete /socle/packages': { summary: '卸载声明式组件包或恢复内置版本（管理员）', tags: ['Socle'] },
+
   // ── Telegram ────────────────────────────────────────
   'post /telegram/test': { summary: '测试 Telegram Bot 连接', tags: ['Telegram'] },
 
@@ -300,6 +307,7 @@ const tagDefinitions = [
   { name: 'Tags', description: '标签 — 标签库、文件标签、批量操作与统计' },
   { name: 'Admin', description: '管理员接口 — 用户管理、系统配置、审计日志、邮件服务、邀请码' },
   { name: 'AI', description: 'AI 功能 — 文件摘要、智能标签、语义搜索、Agent 对话引擎' },
+  { name: 'Socle', description: 'Socle 客户端管理 — 声明式组件包集成状态与在线安装、更新、卸载' },
   { name: 'Telegram', description: 'Telegram 集成 — Bot 连接测试与存储' },
   { name: 'Migrate', description: '存储迁移 — 跨存储桶数据迁移与进度追踪' },
   { name: 'Health', description: '健康检查 — 服务状态探针' },

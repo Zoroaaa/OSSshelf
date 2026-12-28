@@ -536,6 +536,10 @@ v3.0 AI 模块基于 Cloudflare Agents SDK：对话由 `OSSShelfAgent`（Durable
 
 ## 数据模型
 
+### Socle 声明式组件包安装记录
+
+`socle_component_packages`（迁移 `134_socle_component_packages.sql`，Drizzle 类型在 `apps/api/src/db/schema.ts`）：`name` 主键、`version`、`spec_version`、`description`、`manifests_json`（manifest JSON 数组）、`installed_at`、`updated_at`。只保存从 Socle 注册中心安装 / 覆盖的声明式组件 manifest 元数据，不保存模型输出、正文或密钥；AI 调用时由 `lib/ai/socleManager.ts` 按组件 id 读取覆盖版本，D1 不可用时回落内置 manifest。内置包 `@socle/ossshelf-ai` 不写入表中，更新时写入覆盖行、卸载时删除覆盖行。
+
 ### 核心表结构
 
 #### 用户相关

@@ -12,6 +12,7 @@ import { createComponentRuntime } from '@socle/components';
 import type { Env } from '../../types/env';
 import { AiError } from './aiErrors';
 import { OSSSHELF_COMPONENTS, OSSSHELF_COMPONENT_IDS } from './ossshelfComponents';
+import { resolveSocleComponentManifest } from './socleManager';
 import { recordUsage, reserveAiQuota } from './usage';
 import { estimateTokens } from './utils';
 
@@ -35,7 +36,8 @@ export async function createSocleEmbeddingProvider(
     providers: [],
   });
   const runtime = createComponentRuntime({ kernel });
-  runtime.register(OSSSHELF_COMPONENTS.embed);
+  const embedManifest = await resolveSocleComponentManifest(env, OSSSHELF_COMPONENTS.embed);
+  runtime.register(embedManifest);
 
   return {
     modelKey,

@@ -1347,3 +1347,14 @@ export const roleTemplates = sqliteTable('role_templates', {
   description: text('description'),
   createdAt: text('created_at').notNull(),
 });
+
+// Socle 声明式组件包运行时安装记录 — 迁移文件 134 是唯一事实源，这里仅做类型推导
+export const socleComponentPackages = sqliteTable('socle_component_packages', {
+  name: text('name').primaryKey(),
+  version: text('version').notNull(),
+  specVersion: text('spec_version').notNull(),
+  description: text('description').notNull().default(''),
+  manifestsJson: text('manifests_json').notNull(),
+  installedAt: text('installed_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});

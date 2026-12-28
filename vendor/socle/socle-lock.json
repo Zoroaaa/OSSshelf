@@ -1,32 +1,32 @@
 {
-  "console": "http://127.0.0.1:56613",
+  "console": "https://socle.wold.workers.dev",
   "packages": {
     "@socle/adapters": {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "sha1": "fc40f5d10334293d8f07967f817748fcea42fa8a",
       "sha512": "06c20fd8bc9356d55f51e8637d5bc6d3375ac8435cdbcd8d0543d09e84e6b3d06563934ec0811a8ba4df262061f0a50fcb515b6f11db638e7d5592e5ce508f74",
       "dir": "adapters"
     },
     "@socle/catalog": {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "sha1": "d47596256496fd2c140b40c0b4130f01efc0adf1",
       "sha512": "b5b38d4af630a2bff3876388b72a3a9d55bde7d154c0323ff9bb923f6dcafaa5a62867844a6bb58c4db90696c1ed812b6ade785b46ae795add57cbe8817283b0",
       "dir": "catalog"
     },
     "@socle/components": {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "sha1": "087b39d599a36182d4b1bdbb1b9d6460ba889d15",
       "sha512": "b2d474a9817e62f52d054765ca629d5d2abf6c734eaec025e5b6f4a92a08bd60316742eb3a01ed48e32a4741bd583f3fc2a4cb5243a1d9cf667d923569fa3a35",
       "dir": "components"
     },
     "@socle/core": {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "sha1": "51725a6abcda961149d834353bd1968a620a6b28",
       "sha512": "a414d7cd3f13379b1dc34e0c58ea23ccc1adb5ea5c8fcdb1503e0d3082703445848891c9237c5e7f56df50d1c925eadf7161a9a6ed1d9b9d26ecb19577f62130",
       "dir": "core"
     },
     "@socle/spec": {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "sha1": "09d1da1f7207be6e5c488d0a8076e5778defe13b",
       "sha512": "961aadaf28f39655c5f7e8c39d04fb0643a581efb93f40c8befadd0a7b599c193c9c433e61be031835e36a6446a3ed31d79d2a08c91ae964ca37c01e247bf2fc",
       "dir": "spec"

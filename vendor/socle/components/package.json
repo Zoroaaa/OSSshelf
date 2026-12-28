@@ -1,6 +1,6 @@
 {
   "name": "@socle/components",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Socle 声明式组件：manifest 校验、prompt 模板渲染、四层覆盖合并、single-shot 执行器、hooks、插件能力协商、组件测试与组件包描述符/信任/兼容检查",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,12 +17,13 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
-    "@socle/core": "file:../core"
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@socle/core": "file:../core"
   }
 }

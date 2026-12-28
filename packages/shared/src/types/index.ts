@@ -174,7 +174,10 @@ export type AuditAction =
   | 'admin.storage_audit'
   | 'admin.storage_audit_force'
   | 'admin.storage_cleanup_orphans'
-  | 'admin.storage_mark_missing_deleted';
+  | 'admin.storage_mark_missing_deleted'
+  | 'socle.package_install'
+  | 'socle.package_update'
+  | 'socle.package_uninstall';
 
 export interface UserDevice {
   id: string;

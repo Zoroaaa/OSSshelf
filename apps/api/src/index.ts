@@ -45,6 +45,7 @@ import aiRoutes from './routes/ai';
 import aiConfigRoutes from './routes/aiConfigRoutes';
 import aiChatRoutes from './routes/aiChatRoutes';
 import aiUsageRoutes from './routes/aiUsageRoutes';
+import socleRoutes from './routes/socle';
 import analyticsRoutes from './routes/analytics';
 import notificationsRoutes from './routes/notifications';
 import commentsRoutes from './routes/comments';
@@ -162,6 +163,7 @@ const subApps = [
   aiRoutes,
   aiConfigRoutes,
   aiChatRoutes,
+  socleRoutes,
   analyticsRoutes,
   notificationsRoutes,
   commentsRoutes,
@@ -211,6 +213,7 @@ app.route('/api/ai/usage', aiUsageRoutes);
 app.route('/api/ai', aiRoutes);
 app.route('/api/ai-config', aiConfigRoutes);
 app.route('/api/ai-chat', aiChatRoutes);
+app.route('/api/socle', socleRoutes);
 app.route('/api/analytics', analyticsRoutes);
 app.route('/api/notifications', notificationsRoutes);
 app.route('/api/comments', commentsRoutes);

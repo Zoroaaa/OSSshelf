@@ -31,6 +31,7 @@
 - **只读子代理**：`run_subagent` 改由 `ossshelf.readonly-subagent` + Socle `agent` 执行器运行工具调用循环（OpenAI 兼容 / Anthropic / Workers AI 工具调用协议）；只读工具子集由 `buildAgentTools` 生成并经 `ToolDefinition` 注入，永不注入写工具；步数预算与配额口径不变。
 - **主 Agent 与流式对话**：`OSSShelfAgent` 的 DO 会话、流式 UI 消息与写操作审批仍留在 OSSshelf，工具目录与实现仍以 `lib/ai/agentTools` / `toolAdapter.ts` 为事实源；只读调研路径与后台功能已统一使用 Socle 内核与组件。
 - **仍走 AI SDK 的边界（`lib/ai/modelRuntime.ts`）**：仅 `OSSShelfAgent` 流式会话（`streamText` + DO 审批/UI 消息流）不迁 Socle。会话标题、历史压缩、记忆提取、工具内文本与 PDF 原生摘要已改由 `socleRuntime.completeText` 走 Socle 内核（含降级链与配额记账）；PDF 原生输入以 Socle chat `file` 内容块（base64 data URL）发送，OpenAI 兼容转 `file` part、Anthropic 转 `document` block；模型测试与探测走 `socleProbe`。
+- **Socle 客户端管理（`lib/ai/socleManager.ts`）**：后台「管理员面板 → Socle 管理」（`/admin/socle`，组件 `components/socle/SocleClientManagerPanel.tsx`）挂载控制台托管的远程管理组件，可查看内置与已安装声明式组件包（`@socle/ossshelf-ai`）的集成状态与版本，在线安装 / 更新 / 卸载 manifest-only 组件包，只读查看 `@socle/*` 代码包版本。安装记录写 D1 `socle_component_packages`（迁移 `134`）；`socleRuntime.ts` / `socleEmbed.ts` 执行组件时按组件 id 优先读取覆盖 manifest（读取失败回落内置），定义代码插件的包拒绝安装，接口均为管理员权限且包变更写审计日志。
 
 ## 2026-11-26 增量：任务编排内核与配置化
 

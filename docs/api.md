@@ -64,6 +64,7 @@ GET /health
 | Notifications | `/api/notifications`                                         | 通知系统                                |
 | Admin         | `/api/admin`                                                 | 管理员接口（含后台 CORS 白名单配置）    |
 | AI            | `/api/ai`, `/api/ai-config`, `/api/ai-chat`, `/api/ai/usage` | AI 功能（含 OCR、失败任务重试）         |
+| Socle         | `/api/socle`                                                 | 管理员：Socle 组件包集成状态与在线安装 / 更新 / 卸载 |
 | Telegram      | `/api/telegram`                                              | Telegram Bot 集成                       |
 | Migrate       | `/api/migrate`                                               | 跨存储桶数据迁移                        |
 | Cron          | `/cron`                                                      | 定时清理任务                            |
@@ -78,6 +79,18 @@ GET /health
 // 错误（统一由 middleware/error.ts 产出）
 { "success": false, "error": { "code": "F404", "name": "FILE_NOT_FOUND", "message": "…", "requestId": "…", "timestamp": "…" } }
 ```
+
+### Socle 客户端管理接口
+
+仅管理员（`requireAdmin`）可调用，供控制台远程管理组件通过同源 Bearer 调用；成功统一返回 `{ success: true, data }`：
+
+- `GET /api/socle/manager`：读取控制台 `/client-manager/manifest.json`，返回管理组件版本与脚本地址。
+- `GET /api/socle/overview`：返回代码包版本（来自 `vendor/socle/socle-lock.json` 与注册中心索引对比）、声明式组件包（内置与 D1 安装覆盖）及注册中心可用包列表；控制台不可达时仍返回本地状态并带错误信息。
+- `POST /api/socle/packages/install`：`{ name, version? }` 安装注册中心 manifest-only 组件包（缺省最新兼容非插件版本），写 D1 `socle_component_packages` 并返回最新概览。
+- `POST /api/socle/packages/update`：`{ name, version? }` 更新已有组件包或覆盖内置包，拒绝同版本与降级。
+- `DELETE /api/socle/packages?name=<包名>`：卸载动态安装的组件包，或移除内置包的覆盖版本恢复内置。
+
+拒绝声明代码插件的包、与宿主 `specVersion` 主版本不兼容的版本与组件 id 冲突（409）；所有变更写审计日志。
 
 ---
 

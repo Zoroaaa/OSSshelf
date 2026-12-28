@@ -1,6 +1,6 @@
 {
   "name": "@socle/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Socle 内核：策略四层合并、降级/重试/节流、结构化输出校验、事件轨迹与调用管线",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,12 +17,13 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
-    "@socle/spec": "file:../spec"
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@socle/spec": "file:../spec"
   }
 }

@@ -53,6 +53,8 @@ export interface Env {
   /** Cloudflare API Token（权限：Workers AI Read）：用于实时拉取 Workers AI 模型目录 */
   CF_API_TOKEN?: string;
   ENVIRONMENT: string;
+  /** Socle 控制台地址（客户端管理页与组件包同步的控制台入口） */
+  SOCLE_CONSOLE_URL?: string;
   JWT_SECRET: string;
   PUBLIC_URL?: string;
   CORS_ORIGINS?: string;
