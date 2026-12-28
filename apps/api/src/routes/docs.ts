@@ -263,6 +263,7 @@ const routeMetadata: Record<string, RouteMeta> = {
   // ── Socle ───────────────────────────────────────────
   'get  /socle/manager': { summary: '读取 Socle 客户端管理组件元数据（管理员）', tags: ['Socle'] },
   'get  /socle/overview': { summary: '读取 Socle 组件包集成情况与版本（管理员）', tags: ['Socle'] },
+  'post /socle/sync': { summary: '一键同步声明式组件包到最新兼容版本（管理员）', tags: ['Socle'] },
   'post /socle/packages/install': { summary: '安装声明式组件包（管理员）', tags: ['Socle'] },
   'post /socle/packages/update': { summary: '更新声明式组件包（管理员）', tags: ['Socle'] },
   'delete /socle/packages': { summary: '卸载声明式组件包或恢复内置版本（管理员）', tags: ['Socle'] },

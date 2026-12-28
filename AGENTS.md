@@ -130,7 +130,8 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 - 模型调用只走 `lib/ai/modelRuntime.ts` 或 Socle 组件运行时（`socleRuntime.ts` 的 `runOsshelfChatComponent` / `transcribeWithSocle` / `runOssShelfReadonlySubagent`、`socleEmbed.ts`）；不直连 `@ai-sdk/*` 或 Workers AI。
 - 后台功能（摘要 / 图片描述 / 标签 / OCR / 重命名 / 转写 / 向量化）经 `ossshelfComponents.ts` 的 `ossshelf.*` manifest 与 Socle 执行器执行；配额预扣、结算与用量记账仍在 OSSshelf（`usage.ts`）。
 - 工具在 `lib/ai/agentTools/*`，经 `index.ts` 聚合、`toolAdapter.ts` 分发；新增要补 `TOOL_DEFINITIONS`、执行分支和 `tools.test.ts`；只读调研子代理的子集经 `ToolDefinition` 注入 Socle `agent` 执行器，永不注入写工具。
-- `@socle/*` 依赖不再经 npm / `.npmrc` 安装：根目录 `pnpm socle:sync` 运行 `scripts/socle-sync.mjs` 同步到 `vendor/socle/`，`apps/api/package.json` 用 `file:` 依赖；修改 Socle 组件包后重新同步再 `pnpm install`。
+- `@socle/*` 依赖不再经 npm / `.npmrc` 安装：根目录 `pnpm socle:sync` 运行 `scripts/socle-sync.mjs` 同步到 `vendor/socle/`，`apps/api/package.json` 用 `file:` 依赖；`build:web` / `build:api` / `deploy:api` 会先执行 `socle:auto-sync`（`--if-outdated --auto-install --soft`），每次部署构建自动检查控制台最新启用版本并跟随更新，控制台不可达时告警保留现有 vendor；脚本副本必须与 Socle 仓库 `scripts/socle-sync.mjs`、`apps/console/public/socle-sync.mjs` 保持一致。
+- Socle 集成 / 构建自动同步 / 客户端管理页面（`/api/socle/*`、运行时覆盖 manifest）变化时，同步更新 Socle 仓库 `docs/integration.md`（公开页 `/docs`）与本仓 `docs/`。
 - 用量写 `ai_usage_events`；改配额、限流、计费要同步前端用量页。
 - 索引：`file_chunks`（FTS5）+ Vectorize，批量任务进 `AI_TASKS_QUEUE`（一条消息一个文件，保持幂等可续跑）。
 - 改召回、rerank、提示词要说明对延迟、token 成本与配额的影响。
@@ -175,6 +176,7 @@ pnpm db:migrate:local                                         # 本地 D1 应用
 | API 模块或对外契约        | `docs/api.md`；新增对外接口必须补 `routes/docs.ts` 的 `routeMetadata`，否则 `/api/docs` 里看不到 |
 | 部署 / 绑定 / 环境变量    | `docs/deployment.md` + `wrangler.toml`                                                           |
 | AI 能力 / 配额 / 模型接入 | `docs/AI_FEATURES.md`                                                                            |
+| Socle 集成 / 构建自动同步 / 客户端管理页 | Socle 仓库 `docs/integration.md`（公开页 `/docs`）+ `docs/AI_FEATURES.md` + `docs/api.md`   |
 | 对外能力 / 命令 / 快速开始 | 根 `README.md`                                                                                   |
 | 发版                      | `CHANGELOG.md` + 根 / api / web 三处 `version`（平时不改）                                       |
 | 新增 / 删除文档           | `docs/README.md` 索引                                                                            |

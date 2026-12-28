@@ -177,7 +177,8 @@ export type AuditAction =
   | 'admin.storage_mark_missing_deleted'
   | 'socle.package_install'
   | 'socle.package_update'
-  | 'socle.package_uninstall';
+  | 'socle.package_uninstall'
+  | 'socle.package_sync';
 
 export interface UserDevice {
   id: string;

@@ -88,6 +88,27 @@ export interface SocleOverview {
   declarativePackages: SocleDeclarativePackageView[];
 }
 
+export interface SocleSyncItem {
+  name: string;
+  fromVersion: string;
+  toVersion: string | null;
+  status: 'updated' | 'up-to-date' | 'skipped' | 'failed';
+  message?: string;
+}
+
+export interface SocleSyncSummary {
+  items: SocleSyncItem[];
+  updated: number;
+  upToDate: number;
+  skipped: number;
+  failed: number;
+}
+
+export interface SocleSyncResult {
+  overview: SocleOverview;
+  sync: SocleSyncSummary;
+}
+
 interface BuiltinPackageSpec {
   name: string;
   version: string;
@@ -443,6 +464,29 @@ function buildDeclarativePackages(rows: InstalledRow[], registry: RegistryPackag
   });
 }
 
+async function upsertInstalledPackage(
+  env: Env,
+  name: string,
+  version: string,
+  descriptor: ComponentPackageDescriptor,
+  entries: ManifestEntry[],
+  now: string
+): Promise<void> {
+  await env.DB
+    .prepare(
+      `INSERT INTO socle_component_packages (name, version, spec_version, description, manifests_json, installed_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET
+         version = excluded.version,
+         spec_version = excluded.spec_version,
+         description = excluded.description,
+         manifests_json = excluded.manifests_json,
+         updated_at = excluded.updated_at`
+    )
+    .bind(name, version, descriptor.specVersion, descriptor.description ?? '', JSON.stringify(entries), now, now)
+    .run();
+}
+
 function buildCodePackages(latest: Map<string, string>, indexError: string | null): SocleCodePackageStatus[] {
   const packages = socleLock.packages as Record<string, { version?: string }>;
   return Object.entries(packages)
@@ -561,29 +605,73 @@ export async function updateSoclePackage(
   const record = await fetchPackageRecord(consoleUrl, input.name, version);
   const parsed = parsePackageRecord(record, input.name, version);
   assertNoComponentConflicts(parsed.entries, buildComponentOwners(rows, input.name));
-  const now = new Date().toISOString();
-  await env.DB
-    .prepare(
-      `INSERT INTO socle_component_packages (name, version, spec_version, description, manifests_json, installed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(name) DO UPDATE SET
-         version = excluded.version,
-         spec_version = excluded.spec_version,
-         description = excluded.description,
-         manifests_json = excluded.manifests_json,
-         updated_at = excluded.updated_at`
-    )
-    .bind(
-      input.name,
-      version,
-      parsed.descriptor.specVersion,
-      parsed.descriptor.description ?? '',
-      JSON.stringify(parsed.entries),
-      now,
-      now
-    )
-    .run();
+  await upsertInstalledPackage(env, input.name, version, parsed.descriptor, parsed.entries, new Date().toISOString());
   return buildSocleOverview(env);
+}
+
+/**
+ * 一键同步声明式组件包（等价客户端在线版 socle:sync --component-packages）：
+ * 把内置组件包与已安装动态包逐个升级到注册中心最新兼容且非插件的版本；
+ * 已是最新或本地领先则跳过，不降级；单个包失败不影响其余包。
+ */
+export async function syncSocleDeclarativePackages(env: Env): Promise<SocleSyncResult> {
+  const consoleUrl = resolveConsoleUrl(env);
+  const registry = await fetchRegistryPackages(consoleUrl);
+  const registryMap = new Map(registry.map(item => [item.name, item]));
+  const builtinMap = new Map(BUILTIN_PACKAGES.map(item => [item.name, item]));
+  const initialRows = await listInstalledRows(env.DB);
+  const names = [...new Set([...builtinMap.keys(), ...initialRows.map(row => row.name)])].sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const items: SocleSyncItem[] = [];
+  for (const name of names) {
+    const builtin = builtinMap.get(name);
+    const currentRows = await listInstalledRows(env.DB);
+    const row = currentRows.find(item => item.name === name);
+    const fromVersion = row?.version ?? builtin?.version ?? '';
+    if (!fromVersion) continue;
+    const summary = registryMap.get(name);
+    if (!summary) {
+      items.push({ name, fromVersion, toVersion: null, status: 'skipped', message: '注册中心中未找到该组件包' });
+      continue;
+    }
+    const target = summary.versions.find(item => item.compatible && !item.plugin);
+    if (!target) {
+      const pluginOnly = summary.versions.some(item => item.compatible && item.plugin);
+      items.push({
+        name,
+        fromVersion,
+        toVersion: null,
+        status: 'skipped',
+        message: pluginOnly ? '注册中心兼容版本声明了代码插件，已跳过' : '注册中心没有与当前宿主兼容的版本',
+      });
+      continue;
+    }
+    if (compareSemver(target.version, fromVersion) <= 0) {
+      items.push({ name, fromVersion, toVersion: null, status: 'up-to-date' });
+      continue;
+    }
+    try {
+      const record = await fetchPackageRecord(consoleUrl, name, target.version);
+      const parsed = parsePackageRecord(record, name, target.version);
+      assertNoComponentConflicts(parsed.entries, buildComponentOwners(currentRows, name));
+      await upsertInstalledPackage(env, name, target.version, parsed.descriptor, parsed.entries, new Date().toISOString());
+      items.push({ name, fromVersion, toVersion: target.version, status: 'updated' });
+    } catch (error) {
+      items.push({ name, fromVersion, toVersion: target.version, status: 'failed', message: errorMessage(error) });
+    }
+  }
+  const overview = await buildSocleOverview(env);
+  return {
+    overview,
+    sync: {
+      items,
+      updated: items.filter(item => item.status === 'updated').length,
+      upToDate: items.filter(item => item.status === 'up-to-date').length,
+      skipped: items.filter(item => item.status === 'skipped').length,
+      failed: items.filter(item => item.status === 'failed').length,
+    },
+  };
 }
 
 export async function uninstallSoclePackage(env: Env, name: string): Promise<SocleOverview> {

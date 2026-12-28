@@ -6,6 +6,7 @@ import {
   buildSocleOverview,
   installSoclePackage,
   resolveSocleComponentManifest,
+  syncSocleDeclarativePackages,
   uninstallSoclePackage,
   updateSoclePackage,
 } from './socleManager';
@@ -261,6 +262,77 @@ describe('socleManager', () => {
 
     await expect(installSoclePackage(env, { name: '@example/conflict' })).rejects.toThrow(/已被组件包/);
     await expect(installSoclePackage(env, { name: '@example/plugin' })).rejects.toThrow(/代码插件/);
+  });
+
+  it('一键同步声明式组件包：内置包与已安装包升级到最新兼容版本，再次同步全部为最新', async () => {
+    const extraV1: ComponentManifest = {
+      ...OSSSHELF_COMPONENTS.imageCaption,
+      id: 'extra.image-caption',
+      title: '扩展图片描述',
+      version: '1.0.0',
+    };
+    const extraV2: ComponentManifest = { ...extraV1, version: '1.1.0', title: '扩展图片描述 v2' };
+    const pluginOnlyManifest: ComponentManifest = {
+      ...OSSSHELF_COMPONENTS.imageCaption,
+      id: 'plugin.only',
+      title: '代码插件扩展',
+      version: '1.0.0',
+    };
+    const extraV1Record = recordFor('@example/extra', '1.0.0', [extraV1]);
+    mockConsole(
+      builtinPackagesFixture({
+        '@example/extra': {
+          summary: summaryFor('@example/extra', [{ version: '1.1.0' }, { version: '1.0.0' }]),
+          records: {
+            '1.0.0': extraV1Record,
+            '1.1.0': recordFor('@example/extra', '1.1.0', [extraV2]),
+          },
+        },
+        '@example/plugin-only': {
+          summary: summaryFor('@example/plugin-only', [
+            { version: '2.0.0', plugin: true },
+            { version: '1.0.0', compatible: false },
+          ]),
+          records: {},
+        },
+      })
+    );
+    const { db, rows } = createFakeDb([
+      {
+        name: '@example/extra',
+        version: '1.0.0',
+        spec_version: '0.1',
+        description: '@example/extra 测试包',
+        manifests_json: JSON.stringify((extraV1Record as { manifests: unknown }).manifests),
+        installed_at: '2026-12-28T00:00:00.000Z',
+        updated_at: '2026-12-28T00:00:00.000Z',
+      },
+      {
+        name: '@example/plugin-only',
+        version: '1.0.0',
+        spec_version: '0.1',
+        description: '@example/plugin-only 测试包',
+        manifests_json: JSON.stringify([{ path: 'plugin.json', manifest: pluginOnlyManifest }]),
+        installed_at: '2026-12-28T00:00:00.000Z',
+        updated_at: '2026-12-28T00:00:00.000Z',
+      },
+    ]);
+    const env = makeEnv(db);
+    const first = await syncSocleDeclarativePackages(env);
+    expect(first.sync.updated).toBe(2);
+    expect(first.sync.skipped).toBe(1);
+    expect(first.sync.failed).toBe(0);
+    expect(first.sync.items.find(item => item.name === '@example/plugin-only')?.message).toContain('代码插件');
+    expect(rows.get('@socle/ossshelf-ai')?.version).toBe('1.1.0');
+    expect(rows.get('@example/extra')?.version).toBe('1.1.0');
+    const extraView = first.overview.declarativePackages.find(item => item.name === '@example/extra');
+    expect(extraView?.installedVersion).toBe('1.1.0');
+    expect(extraView?.components[0]?.title).toBe('扩展图片描述 v2');
+
+    const second = await syncSocleDeclarativePackages(env);
+    expect(second.sync.updated).toBe(0);
+    expect(second.sync.upToDate).toBe(2);
+    expect(second.sync.skipped).toBe(1);
   });
 
   it('读取覆盖记录失败时回落内置 manifest', async () => {

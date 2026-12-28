@@ -711,6 +711,8 @@ curl https://ossshelf.your-subdomain.workers.dev/api/auth/registration-config
 | 构建监视路径     | 包含 `__none__`，排除 `*`                                                                |
 | 构建期环境变量   | 无需配置                                                                                 |
 
+构建命令中的 `pnpm build:web` 会先执行 `socle:auto-sync`（`scripts/socle-sync.mjs --if-outdated --auto-install --soft`）：每次部署自动检查控制台 `@socle/*` 代码包最新启用版本，有新版本时同步到 `vendor/socle/` 并刷新依赖后继续构建；控制台不可达时只告警并沿用现有 vendor。需保证 `wrangler.toml` 的 `vars.SOCLE_CONSOLE_URL` 指向 Socle 控制台；完整集成说明见控制台公开页 `/docs`。
+
 `wrangler.toml` 已入库（`apps/api/wrangler.toml`），包含全部绑定、`[vars]`、`[assets]` 与 cron，
 是唯一配置源；`npx wrangler deploy` 在 `apps/api` 下直接读取它。D1 / KV 的 id 属于资源标识，
 随文件一起入库；密钥走 Worker Secrets，不入库。

@@ -4,16 +4,25 @@
  * 用法：
  *   node scripts/socle-sync.mjs --packages core,adapters,catalog,components
  *   node scripts/socle-sync.mjs --console http://127.0.0.1:8787 --all --out vendor/socle --package-json apps/api/package.json
+ *   node scripts/socle-sync.mjs --packages core,adapters,components --out vendor/socle --package-json apps/api/package.json --if-outdated --auto-install --soft
  *   node scripts/socle-sync.mjs --component-packages @socle/inkseek-ai --components-out apps/api/src/providers/inkseek-ai --check
  * 控制台地址优先级：--console > 环境变量 SOCLE_CONSOLE_URL > wrangler 配置 vars.SOCLE_CONSOLE_URL
  *   （--wrangler 指定文件；缺省自动探测 apps/api/wrangler.jsonc / apps/api/wrangler.toml / wrangler.*）
+ * 自动更新标志（供客户端部署构建调用）：
+ *   --if-outdated   逐包比较注册中心最新版本与本地 socle-lock.json，只有注册中心更高或有缺失时才同步（本地更高视为领先，不降级）
+ *   --auto-install  同步完成后执行 pnpm install --frozen-lockfile --prefer-offline 刷新 node_modules 中的 file: 依赖
+ *   --soft          读取代码包索引失败（网络 / 超时 / 控制台不可用）时只告警退出 0，保留现有 vendor 不阻塞部署
  * 约束：零依赖；代码包校验 sha512；组件包只读注册中心公开接口（含 --check 漂移校验，不写文件）；
  * 只写入 out / components-out 目录；不调用 npm / .npmrc，也不需要注册中心写入密钥（分发口公开只读）
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
+
+let SOFT = false;
+const FETCH_TIMEOUT_MS = 10000;
 
 const BUILTIN_SHORT_NAMES = [
   'spec',
@@ -39,6 +48,9 @@ function parseArgs(argv) {
     check: false,
     all: false,
     clean: false,
+    ifOutdated: false,
+    autoInstall: false,
+    soft: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -70,11 +82,18 @@ function parseArgs(argv) {
       args.all = true;
     } else if (arg === '--clean') {
       args.clean = true;
+    } else if (arg === '--if-outdated') {
+      args.ifOutdated = true;
+    } else if (arg === '--auto-install') {
+      args.autoInstall = true;
+    } else if (arg === '--soft') {
+      args.soft = true;
     } else if (arg === '--help' || arg === '-h') {
       console.log(
         [
           '用法：',
           '  代码包：node scripts/socle-sync.mjs [--console <url>] (--packages core,adapters,... | --all) [--out vendor/socle] [--package-json apps/api/package.json] [--clean]',
+          '  自动更新：在上述命令追加 [--if-outdated] [--auto-install] [--soft]（供客户端部署构建自动检查并跟随最新代码包）',
           '  组件包：node scripts/socle-sync.mjs [--console <url>] --component-packages @socle/<name>[,<name>] --components-out <dir> [--check]',
           '控制台地址优先级：--console > 环境变量 SOCLE_CONSOLE_URL > wrangler 配置 vars.SOCLE_CONSOLE_URL（--wrangler <file> 指定，缺省自动探测）',
         ].join('\n')
@@ -88,6 +107,28 @@ function parseArgs(argv) {
 function fail(message) {
   console.error(`socle-sync: ${message}`);
   process.exit(1);
+}
+
+/** 自动部署模式下索引读取失败只告警跳过，保留现有 vendor 继续构建 */
+function softOrFail(message) {
+  if (SOFT) {
+    console.warn(`socle-sync: ${message}（--soft：跳过本次自动同步，继续使用现有 vendor）`);
+    process.exit(0);
+  }
+  fail(message);
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw new Error(`请求超时（${timeoutMs}ms）`);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** 逐字符去掉 JSONC 注释（保留字符串内的 // 与 /*），并移除尾随逗号后按 JSON 解析 */
@@ -379,9 +420,10 @@ async function syncComponentPackages(args, consoleUrl) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  SOFT = args.soft;
   const consoleUrl = resolveConsoleUrl(args).replace(/\/+$/, '');
   if (!consoleUrl) {
-    fail(
+    softOrFail(
       '缺少控制台地址：传 --console <url>、设置 SOCLE_CONSOLE_URL，或在 wrangler 配置的 vars.SOCLE_CONSOLE_URL 中配置'
     );
   }
@@ -395,16 +437,21 @@ async function main() {
 
   let indexResponse;
   try {
-    indexResponse = await fetch(`${consoleUrl}/registry/code-packages/index.json`, {
+    indexResponse = await fetchWithTimeout(`${consoleUrl}/registry/code-packages/index.json`, {
       headers: { accept: 'application/json' },
     });
   } catch (error) {
-    fail(`无法连接控制台 ${consoleUrl}：${error instanceof Error ? error.message : String(error)}`);
+    softOrFail(`无法连接控制台 ${consoleUrl}：${error instanceof Error ? error.message : String(error)}`);
   }
-  if (!indexResponse.ok) fail(`读取代码包索引失败（HTTP ${indexResponse.status}）`);
-  const payload = await indexResponse.json();
+  if (!indexResponse.ok) softOrFail(`读取代码包索引失败（HTTP ${indexResponse.status}）`);
+  let payload;
+  try {
+    payload = await indexResponse.json();
+  } catch (error) {
+    softOrFail(`解析代码包索引失败：${error instanceof Error ? error.message : String(error)}`);
+  }
   if (!payload || payload.ok !== true || !payload.data || !Array.isArray(payload.data.packages)) {
-    fail('控制台返回的代码包索引格式无效');
+    softOrFail('控制台返回的代码包索引格式无效');
   }
   const available = payload.data.packages;
 
@@ -432,6 +479,33 @@ async function main() {
     }
   }
 
+  if (args.ifOutdated) {
+    const lockPath = join(outDir, 'socle-lock.json');
+    let localLock = null;
+    try {
+      localLock = JSON.parse(readFileSync(lockPath, 'utf8'));
+    } catch {
+      localLock = null;
+    }
+    const outdated = [];
+    for (const [name, entry] of selected) {
+      const localVersion = localLock?.packages?.[name]?.version;
+      const localDir = join(outDir, shortNameOf(name));
+      if (typeof localVersion !== 'string' || !existsSync(localDir)) {
+        outdated.push(`${name}@${entry.version}`);
+        continue;
+      }
+      if (compareSemver(entry.version, localVersion) > 0) {
+        outdated.push(`${name}@${entry.version}（本地 ${localVersion}）`);
+      }
+    }
+    if (outdated.length === 0) {
+      console.log(`socle-sync: 代码包已是最新（${selected.size} 个），跳过同步`);
+      return;
+    }
+    console.log(`socle-sync: 检测到代码包更新：${outdated.join('、')}`);
+  }
+
   if (args.clean && existsSync(outDir)) {
     rmSync(outDir, { recursive: true, force: true });
   }
@@ -444,7 +518,7 @@ async function main() {
 
   for (const [name, entry] of [...selected.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const downloadUrl = new URL(entry.downloadPath, `${consoleUrl}/`).toString();
-    const response = await fetch(downloadUrl);
+    const response = await fetchWithTimeout(downloadUrl, {}, 30000);
     if (!response.ok) fail(`下载 ${name}@${entry.version} 失败（HTTP ${response.status}）`);
     const bytes = Buffer.from(await response.arrayBuffer());
     const sha1 = hashHex('sha1', bytes);
@@ -505,7 +579,22 @@ async function main() {
     writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
     console.log(`updated ${relative(process.cwd(), packageJsonPath)} dependencies -> file:${relative(process.cwd(), outDir).replace(/\\/g, '/')}/*`);
   }
-  console.log(`done：${selected.size} 个代码包已同步到 ${relative(process.cwd(), outDir) || '.'}；随后执行 pnpm install`);
+  if (args.autoInstall) {
+    console.log('socle-sync: 刷新本地依赖（pnpm install --frozen-lockfile --prefer-offline）');
+    const install = spawnSync(
+      process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+      ['install', '--frozen-lockfile', '--prefer-offline'],
+      { cwd: process.cwd(), encoding: 'utf8', shell: process.platform === 'win32' }
+    );
+    if (install.status !== 0) {
+      fail(`刷新依赖失败：${(install.stderr || install.stdout || '').trim()}`);
+    }
+  }
+  console.log(
+    `done：${selected.size} 个代码包已同步到 ${relative(process.cwd(), outDir) || '.'}；${
+      args.autoInstall ? '依赖已刷新' : '随后执行 pnpm install'
+    }`
+  );
 }
 
 main().catch(error => {

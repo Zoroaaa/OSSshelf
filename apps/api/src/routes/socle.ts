@@ -16,6 +16,7 @@ import {
   buildSocleOverview,
   getSocleManagerInfo,
   installSoclePackage,
+  syncSocleDeclarativePackages,
   uninstallSoclePackage,
   updateSoclePackage,
 } from '../lib/ai/socleManager';
@@ -49,6 +50,29 @@ app.get('/manager', async (c) => {
 
 app.get('/overview', async (c) => {
   return c.json({ success: true, data: await buildSocleOverview(c.env) });
+});
+
+app.post('/sync', async (c) => {
+  const result = await syncSocleDeclarativePackages(c.env);
+  if (result.sync.updated > 0) {
+    await createAuditLog({
+      env: c.env,
+      userId: c.get('userId') ?? null,
+      action: 'socle.package_sync',
+      resourceType: 'socle_package',
+      resourceId: 'declarative',
+      details: {
+        updated: result.sync.items
+          .filter(item => item.status === 'updated')
+          .map(item => `${item.name}@${item.toVersion ?? ''}`),
+        failed: result.sync.failed,
+        skipped: result.sync.skipped,
+      },
+      ipAddress: getClientIp(c),
+      userAgent: getUserAgent(c),
+    });
+  }
+  return c.json({ success: true, data: result });
 });
 
 app.post('/packages/install', async (c) => {

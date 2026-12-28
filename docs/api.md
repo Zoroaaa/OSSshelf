@@ -86,11 +86,12 @@ GET /health
 
 - `GET /api/socle/manager`：读取控制台 `/client-manager/manifest.json`，返回管理组件版本与脚本地址。
 - `GET /api/socle/overview`：返回代码包版本（来自 `vendor/socle/socle-lock.json` 与注册中心索引对比）、声明式组件包（内置与 D1 安装覆盖）及注册中心可用包列表；控制台不可达时仍返回本地状态并带错误信息。
+- `POST /api/socle/sync`：一键同步声明式组件包，把内置与已安装包逐个升级到注册中心最新兼容非插件版本（不降级、单个失败不影响其余），返回 `{ overview, sync: { items, updated, upToDate, skipped, failed } }`；有更新时写审计日志。
 - `POST /api/socle/packages/install`：`{ name, version? }` 安装注册中心 manifest-only 组件包（缺省最新兼容非插件版本），写 D1 `socle_component_packages` 并返回最新概览。
 - `POST /api/socle/packages/update`：`{ name, version? }` 更新已有组件包或覆盖内置包，拒绝同版本与降级。
 - `DELETE /api/socle/packages?name=<包名>`：卸载动态安装的组件包，或移除内置包的覆盖版本恢复内置。
 
-拒绝声明代码插件的包、与宿主 `specVersion` 主版本不兼容的版本与组件 id 冲突（409）；所有变更写审计日志。
+拒绝声明代码插件的包、与宿主 `specVersion` 主版本不兼容的版本与组件 id 冲突（409）；所有变更写审计日志。`@socle/*` 代码包不在此接口更新，客户端部署构建时会自动执行 `socle:auto-sync`（`scripts/socle-sync.mjs --if-outdated --auto-install --soft`）检查并跟随控制台最新启用版本。
 
 ---
 
