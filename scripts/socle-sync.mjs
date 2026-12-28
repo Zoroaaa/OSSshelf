@@ -472,7 +472,7 @@ async function main() {
     const latest = candidates[candidates.length - 1];
     if (!latest) {
       const reason = args.all ? '控制台尚未发布该包的任何启用版本' : `控制台没有可用的 ${name} 版本`;
-      fail(reason);
+      softOrFail(reason);
     }
     selected.set(name, latest);
     for (const dep of latest.dependencies ?? []) {
